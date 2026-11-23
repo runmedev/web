@@ -8,7 +8,7 @@ it('saves a vault name and mounted notebook after explicit opt-in', async () => 
   localStorage.clear()
   mockGraderSources()
   render(<SuggestionGraderSettings />)
-  fireEvent.change(screen.getByLabelText('OpenAI key in Key Vault'), {
+  fireEvent.change(screen.getByLabelText('OpenAI key'), {
     target: { value: 'review' },
   })
   const picker = screen.getByRole('combobox', { name: 'Instructions notebook' })

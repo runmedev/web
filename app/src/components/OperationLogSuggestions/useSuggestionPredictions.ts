@@ -149,7 +149,7 @@ export function useSuggestionPredictions(
           : !settings.hasApiKey
             ? {
                 status: 'none' as const,
-                text: 'AI: no prediction — unlock Key Vault and select an API key in AI grader settings',
+                text: 'AI: no prediction — select an available OpenAI key in AI grader settings',
               }
             : rubric?.error
               ? { status: 'error' as const, text: rubric.error }

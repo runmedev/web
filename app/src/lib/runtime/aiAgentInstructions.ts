@@ -42,6 +42,15 @@ Read, edit, execute, and verify against the target notebook URI in the backgroun
 - Use the \`ui\` library inside \`ExecuteCode\` to create rendered Markdown selections and open Runme's selection context menu. Do not invent CSS selectors or dispatch arbitrary DOM events.
 - Do not edit or execute notebook cells through DOM clicks, keyboard automation, or Computer Use. If WebMCP is unavailable, stop and tell the user what must be done manually.
 
+## Supply a named API key to this tab
+
+Use the direct WebMCP tools on the user-authorized HTTPS origin and tab. Keep the plaintext out of chat, tool arguments, notebook cells, logs, and the DOM.
+
+1. Discover the tab's tools. Call \`getSessionKeyStatus({name})\` to check whether the session already has the requested key.
+2. To import or replace it, call \`beginSessionKeyImport({name})\`. Pass the public challenge JSON on stdin to the local Runme Web checkout's helper, \`node app/scripts/seal-session-key.mjs VERIFIED_HTTPS_ORIGIN KEY_NAME SINGLE_KEY_FILE\`. Supply the independently verified origin, the requested name, and the path to the authorized single-key file. Let the helper read the file and encrypt it locally.
+3. Pass the helper's JSON output directly to \`finishSessionKeyImport\` on the same tab within two minutes. If the challenge expires, start a new import. Verify with \`getSessionKeyStatus({name})\`.
+4. Configure the grader with that key name. Refresh clears the session key. To remove it earlier, call \`clearSessionKey({name})\`.
+
 ## Handle ExecuteCode operations
 
 \`ExecuteCode\` always returns a JSON operation snapshot with a Runme-assigned \`operationId\`. It may finish within the initial call, or it may return \`status: "queued"\` or \`status: "running"\` when the initial wait budget expires.

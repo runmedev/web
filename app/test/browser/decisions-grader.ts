@@ -126,7 +126,7 @@ try {
   await page.getByRole('button', { name: 'Save key', exact: true }).click()
   await page.getByText('review-key', { exact: true }).first().waitFor()
   await page.getByLabel('Toggle AI grader settings panel').click()
-  await page.getByLabel('OpenAI key in Key Vault').selectOption('review-key')
+  await page.getByLabel('OpenAI key').selectOption('review-key')
   await page.getByLabel('Instructions notebook').selectOption(target.uri)
   await page.getByLabel('Enable automatic predictions when reviewing').check()
   await page.getByRole('button', { name: 'Save grader settings' }).click()

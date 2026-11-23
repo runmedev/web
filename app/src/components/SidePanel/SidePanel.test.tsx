@@ -670,7 +670,7 @@ describe('SidePanelContent', () => {
     activePanelState = 'grader'
     render(<SidePanelContent />)
     expect(screen.getByRole('heading', { name: 'AI grader' })).toBeTruthy()
-    expect(screen.getByLabelText('OpenAI key in Key Vault')).toBeTruthy()
+    expect(screen.getByLabelText('OpenAI key')).toBeTruthy()
     expect(screen.getByLabelText('Instructions notebook')).toBeTruthy()
   })
 

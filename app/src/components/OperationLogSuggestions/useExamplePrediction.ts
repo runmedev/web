@@ -84,7 +84,7 @@ export function useExamplePrediction(
   if (!settings.hasApiKey)
     return {
       status: 'none',
-      text: 'Unlock Key Vault and select an API key in AI grader settings.',
+      text: 'Select an available OpenAI key in AI grader settings.',
     }
   if (rubric?.error) return { status: 'error', text: rubric.error }
   if (!input) return { status: 'none', text: 'Waiting for example input…' }
