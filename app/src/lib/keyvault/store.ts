@@ -282,7 +282,7 @@ export class KeyVault {
   /** Read only a file supplied by the browser chooser. No path, handle or bytes
    * go to storage. New imports, clears and navigation cancel pending reads.
    */
-  async importSessionKey(name: string, file: File) {
+  async importSessionKey(name: string, file: Blob) {
     name = name.trim()
     if (!name || name.length > 128 || /[\r\n]/.test(name))
       throw new Error('Enter a key name of 1–128 characters.')
