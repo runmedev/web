@@ -8,13 +8,19 @@ it('saves a vault name and mounted notebook after explicit opt-in', async () => 
   localStorage.clear()
   mockGraderSources()
   render(<SuggestionGraderSettings />)
-  await screen.findByRole('option', { name: 'Editorial/rules.runme' })
   fireEvent.change(screen.getByLabelText('OpenAI key in Key Vault'), {
     target: { value: 'review' },
   })
-  fireEvent.change(screen.getByLabelText('Instructions notebook'), {
-    target: { value: 'local://file/rules' },
-  })
+  const picker = screen.getByRole('combobox', { name: 'Instructions notebook' })
+  fireEvent.change(picker, { target: { value: 'rls' } })
+  await screen.findByRole('option', { name: 'Editorial/rules.runme' })
+  fireEvent.keyDown(picker, { key: 'Enter' })
+  expect(screen.queryByRole('listbox')).toBeNull()
+  expect((picker as HTMLInputElement).value).toBe('rules.runme')
+  fireEvent.change(picker, { target: { value: 'nonexistent' } })
+  await screen.findByText('No matching notebooks.')
+  fireEvent.keyDown(picker, { key: 'Escape' })
+  expect((picker as HTMLInputElement).value).toBe('rules.runme')
   fireEvent.click(
     screen.getByLabelText('Enable automatic predictions when reviewing')
   )

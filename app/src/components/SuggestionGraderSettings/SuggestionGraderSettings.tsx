@@ -1,4 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import {
   getGraderSettings,
   saveGraderSettings,
@@ -7,26 +13,155 @@ import {
 } from '../../lib/suggestionGrader'
 
 import { keyVault } from '../../lib/keyvault/store'
-import type { ExplorerNotebook } from '../../lib/explorerNotebookSearch'
+import {
+  matchExplorerNotebooks,
+  type ExplorerNotebook,
+} from '../../lib/explorerNotebookSearch'
 
 const fieldClass =
   'mt-1 block w-full rounded border border-nb-border bg-nb-surface p-2 text-nb-text'
+
+/** Search text is temporary. A click or Enter selects the mounted file by URI. */
+function InstructionsNotebookField({
+  files,
+  uri,
+  onSelect,
+  loaded,
+}: {
+  files: ExplorerNotebook[]
+  uri: string
+  onSelect: (uri: string) => void
+  loaded: boolean
+}) {
+  const id = useId()
+  const listId = id + '-matches'
+  const [query, setQuery] = useState<string | null>(null)
+  const [activeUri, setActiveUri] = useState('')
+  const selected = files.find((file) => file.uri === uri)
+  const matches = useMemo(
+    () => matchExplorerNotebooks(files, query ?? ''),
+    [files, query]
+  )
+  const index = Math.max(
+    0,
+    matches.findIndex((file) => file.uri === activeUri)
+  )
+  const active = matches[index]
+  useEffect(() => {
+    if (activeUri)
+      document
+        .getElementById(listId + index)
+        ?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeUri, index, listId])
+
+  function choose(file: ExplorerNotebook) {
+    onSelect(file.uri)
+    setQuery(null)
+  }
+
+  return (
+    <div id="grader-instructions-picker" className="relative text-sm">
+      <label htmlFor={id}>Instructions notebook</label>
+      <input
+        id={id}
+        className={fieldClass}
+        role="combobox"
+        autoComplete="off"
+        aria-autocomplete="list"
+        aria-expanded={!!active}
+        aria-controls={listId}
+        aria-activedescendant={active ? listId + index : undefined}
+        placeholder="Search mounted notebooks by name"
+        title={
+          selected
+            ? [selected.folder, selected.name].filter(Boolean).join('/')
+            : uri
+        }
+        value={query ?? selected?.name ?? uri}
+        onFocus={(event) => event.target.select()}
+        onBlur={() => setQuery(null)}
+        onChange={(event) => {
+          setQuery(event.target.value)
+          setActiveUri('')
+          if (!event.target.value) onSelect('')
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            setQuery(null)
+          } else if (active && event.key === 'Enter') {
+            event.preventDefault()
+            choose(active)
+          } else if (
+            active &&
+            (event.key === 'ArrowDown' || event.key === 'ArrowUp')
+          ) {
+            event.preventDefault()
+            const step = event.key === 'ArrowDown' ? 1 : -1
+            setActiveUri(
+              matches[(index + step + matches.length) % matches.length].uri
+            )
+          }
+        }}
+      />
+      <ul
+        id={listId}
+        role="listbox"
+        aria-label="Matching notebooks"
+        hidden={!active}
+        className="absolute z-10 mt-1 max-h-64 w-full overflow-auto rounded border border-nb-border bg-nb-surface shadow"
+      >
+        {matches.map((file, i) => (
+          <li
+            key={file.uri}
+            id={listId + i}
+            role="option"
+            aria-label={[file.folder, file.name].filter(Boolean).join('/')}
+            aria-selected={i === index}
+            className={
+              'cursor-pointer px-2 py-1 hover:bg-nb-accent-soft ' +
+              (i === index ? 'bg-nb-accent-soft' : '')
+            }
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => choose(file)}
+          >
+            <span className="block break-all">{file.name}</span>
+            <span className="block break-all text-xs text-nb-text-muted">
+              {file.folder}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {query?.trim() && !active && (
+        <p role="status" className="text-xs text-nb-text-muted">
+          {loaded ? 'No matching notebooks.' : 'Searching mounted notebooks…'}
+        </p>
+      )}
+    </div>
+  )
+}
 
 /** Local drafts are only persisted by Save. Secrets never populate a saved-key input. */
 export function SuggestionGraderSettings() {
   const [settings, setSettings] = useState(getGraderSettings)
   const vault = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot)
   const [files, setFiles] = useState<ExplorerNotebook[]>([])
-  const [query, setQuery] = useState('')
+  const [loaded, setLoaded] = useState(false)
   const [message, setMessage] = useState('')
   useEffect(() => {
     const controller = new AbortController()
     async function list() {
       for await (const batch of listRubrics(controller.signal)) {
-        if (!controller.signal.aborted) setFiles(old => [...old, ...batch])
+        if (!controller.signal.aborted) setFiles((old) => [...old, ...batch])
       }
     }
-    void list().catch(() => setMessage('Unable to list mounted notebooks.'))
+    void list()
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setMessage('Unable to list mounted notebooks.')
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoaded(true)
+      })
     return () => controller.abort()
   }, [])
   const save = async () => {
@@ -77,46 +212,14 @@ export function SuggestionGraderSettings() {
       <p className="text-xs text-nb-text-muted">
         Add your OpenAI API key in Key Vault and unlock it to grade.
       </p>
-      <label className="block text-sm">
-        Search mounted notebooks
-        <input
-          className={fieldClass}
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      <label className="block text-sm">
-        Instructions notebook
-        <select
-          className={fieldClass}
-          value={settings.instructionsUri}
-          onChange={(e) =>
-            setSettings({ ...settings, instructionsUri: e.target.value })
-          }
-        >
-          <option value="">Select a mounted .runme notebook</option>
-          {settings.instructionsUri &&
-            !files.some((f) => f.uri === settings.instructionsUri) && (
-              <option value={settings.instructionsUri}>
-                {settings.instructionsUri}
-              </option>
-            )}
-          {files
-            .filter(
-              (f) =>
-                f.uri === settings.instructionsUri ||
-                (f.folder + '/' + f.name)
-                  .toLowerCase()
-                  .includes(query.toLowerCase())
-            )
-            .map((f) => (
-              <option key={f.uri} value={f.uri}>
-                {[f.folder, f.name].filter(Boolean).join('/')}
-              </option>
-            ))}
-        </select>
-      </label>
+      <InstructionsNotebookField
+        files={files}
+        loaded={loaded}
+        uri={settings.instructionsUri}
+        onSelect={(instructionsUri) =>
+          setSettings({ ...settings, instructionsUri })
+        }
+      />
       {(['organization', 'project'] as const).map((field) => (
         <label key={field} className="block text-sm">
           {field === 'organization'
