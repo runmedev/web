@@ -116,6 +116,7 @@ const DEFAULT_SANDBOX_ALLOWED_METHODS = [
   'suggestionGrader.gradeExample',
   'suggestionGrader.gradePhrase',
   'suggestionGrader.help',
+  'trainingExamples.prepareOriginalEdit',
   'trainingExamples.prepare',
   'trainingExamples.preview',
   'trainingExamples.show',
@@ -521,6 +522,7 @@ export function buildSandboxSrcDoc(options: {
         const suggestions = { list: (args) => hostCall("suggestions.list", [args]) };
         const trainingExamples = {
           extract: (args) => hostCall("trainingExamples.extract", [args]),
+          prepareOriginalEdit: (args) => hostCall("trainingExamples.prepareOriginalEdit", [args]),
           prepare: (example) => hostCall("trainingExamples.prepare", [example]),
           preview: (example) => hostCall("trainingExamples.preview", [example]),
           show: (examples) => hostCall("trainingExamples.show", [examples]),

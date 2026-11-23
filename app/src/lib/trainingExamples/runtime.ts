@@ -13,6 +13,7 @@ import { showWorkspaceDocument } from '../workspaceDocuments/workspaceDocumentCo
 import { getOperationLogSuggestionDocumentUri } from '../workspaceDocuments/workspaceDocumentTypes'
 import {
   cancelTrainingExamples,
+  loadOriginalEdit,
   loadTrainingExamplePreview,
   loadTrainingExamples,
 } from './client'
@@ -153,6 +154,25 @@ export function createTrainingExamplesApi(deps: {
   }
   return {
     extract,
+    prepareOriginalEdit: async ({
+      source,
+      operationId,
+      cellId,
+    }: {
+      source: { driveFileId: string }
+      operationId: string
+      cellId: string
+    }) => {
+      if (!source?.driveFileId || !operationId || !cellId)
+        throw new Error('Expected source.driveFileId, operationId and cellId')
+      const job = await jobFor(source)
+      if (job.driveFileId !== source.driveFileId)
+        return {
+          status: 'unsupported' as const,
+          reason: 'Source Drive identity mismatch',
+        }
+      return loadOriginalEdit(job, { operationId, cellId }, deps.signal)
+    },
     prepare: async (example: TrainingExample) => (await inspect(example)).input,
     preview: (examples: TrainingExample[]) => show(examples),
     show,
@@ -168,6 +188,7 @@ export function createTrainingExamplesApi(deps: {
     help: () =>
       [
         'await trainingExamples.extract({ source: { driveFileId }, sources?: ["named-revision", "cell-decision", "comment"], syntheticReverse?: false })',
+        'await trainingExamples.prepareOriginalEdit({source: {driveFileId}, operationId, cellId}) // original journal IDs. Returns {status: "prepared", base, diff, provenance} for one visible create/update at its dependency frontier, or {status: "unsupported", reason}. Pass base and diff to suggestionGrader.gradeExample with a rubric. Transaction members are unsupported.',
         'await trainingExamples.prepare(example) // native content payloads; no labels or attribution',
         'await trainingExamples.extract(notebookUrl) // cell examples; empty notebook is the initial baseline',
         'await trainingExamples.preview(examples) // open viewer with notebook/cell filters',

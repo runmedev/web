@@ -689,6 +689,8 @@ async function handleSandboxAppKernelBridgeCall({
       return globals.suggestionGrader.grade(args[0] as any)
     case 'suggestionGrader.help':
       return globals.suggestionGrader.help()
+    case 'trainingExamples.prepareOriginalEdit':
+      return globals.trainingExamples.prepareOriginalEdit(args[0] as any)
     case 'trainingExamples.prepare':
       return globals.trainingExamples.prepare(args[0] as any)
     case 'trainingExamples.preview':

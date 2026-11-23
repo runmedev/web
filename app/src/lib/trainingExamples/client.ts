@@ -1,4 +1,5 @@
 import type { TrainingExample } from './model'
+import type { OriginalEditBinding } from './originalEdit'
 import type {
   ExampleIndex,
   ExampleJob,
@@ -22,6 +23,7 @@ const pending = new Map<
 function request(
   request:
     | Omit<Extract<ExampleRequest, { kind: 'generate' }>, 'id'>
+    | Omit<Extract<ExampleRequest, { kind: 'originalEdit' }>, 'id'>
     | Omit<Extract<ExampleRequest, { kind: 'preview' }>, 'id'>,
   signal?: AbortSignal
 ): Promise<ExampleResponse> {
@@ -90,6 +92,17 @@ export async function loadTrainingExamples(
     signal
   )
   if (response.kind !== 'generate')
+    throw new Error('Unexpected example worker response')
+  return response.result
+}
+
+export async function loadOriginalEdit(
+  job: ExampleJob,
+  binding: OriginalEditBinding,
+  signal?: AbortSignal
+) {
+  const response = await request({ kind: 'originalEdit', job, binding }, signal)
+  if (response.kind !== 'originalEdit')
     throw new Error('Unexpected example worker response')
   return response.result
 }
