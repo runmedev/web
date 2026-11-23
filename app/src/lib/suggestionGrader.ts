@@ -151,10 +151,13 @@ export async function prepareGrader() {
 }
 type Grader = Awaited<ReturnType<typeof prepareGrader>>
 
+type ChoiceOrder = 'accept-first' | 'reject-first'
+
 async function requestDecision(
   candidate: string,
   { settings, instructions }: Grader,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  choiceOrder: ChoiceOrder = 'accept-first'
 ) {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (settings.organization)
@@ -174,7 +177,10 @@ async function requestDecision(
             type: 'choice',
             name: 'review',
             instructions,
-            choices: [{ value: 'accept' }, { value: 'reject' }],
+            choices: (choiceOrder === 'reject-first'
+              ? ['reject', 'accept']
+              : ['accept', 'reject']
+            ).map((value) => ({ value })),
           },
         ],
       }),
@@ -234,10 +240,14 @@ function editDecisionInput(input: PreparedExample, requestText?: string) {
 export async function gradeExample(
   args: Parameters<typeof prepareRecordExample>[0] & {
     requestText?: string
+    choiceOrder?: ChoiceOrder
     rubric: { version: string; instructions: string }
   },
   signal?: AbortSignal
 ) {
+  const { choiceOrder = 'accept-first' } = args ?? {}
+  if (choiceOrder !== 'accept-first' && choiceOrder !== 'reject-first')
+    throw new Error('choiceOrder must be accept-first or reject-first.')
   const settings = readSettings()
   if (!settings.enabled)
     throw new Error(
@@ -257,7 +267,8 @@ export async function gradeExample(
   const { result, accepted, model, requestId } = await requestDecision(
     editDecisionInput(input, args.requestText),
     { settings, instructions },
-    signal
+    signal,
+    choiceOrder
   )
   const distribution = result.answers[0].probabilities
   const entries = Array.isArray(distribution)

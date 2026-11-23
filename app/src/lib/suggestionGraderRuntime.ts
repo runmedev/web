@@ -57,7 +57,7 @@ export function createSuggestionGraderApi(deps: {
         'suggestionGrader.getSettings() // no secrets returned',
         'suggestionGrader.setSettings({enabled, instructionsUri, organization, project}) // select the Key Vault entry in AI grader settings',
         'await suggestionGrader.grade({target:{uri}, comparison:{startRevisionId,endRevisionId}, cellId, requestText?}) // sends content to OpenAI; advisory only',
-        'await suggestionGrader.gradeExample({base, diff, requestText?, rubric: {version, instructions}}) // frozen records and rubric; returns acceptProbability, accepted, model, requestId, rubricVersion',
+        'await suggestionGrader.gradeExample({base, diff, requestText?, choiceOrder?: "accept-first" | "reject-first", rubric: {version, instructions}}) // accept-first by default. acceptProbability always refers to the accept label. Returns acceptProbability, accepted, model, requestId, rubricVersion',
         'await suggestionGrader.gradePhrase({text, context?}) // advisory Decisions classification',
       ].join('\n'),
   }
