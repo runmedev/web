@@ -144,6 +144,11 @@ function InstructionsNotebookField({
 export function SuggestionGraderSettings() {
   const [settings, setSettings] = useState(getGraderSettings)
   const vault = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot)
+  const [sessionName, setSessionName] = useState(settings.keyName)
+  const [importing, setImporting] = useState(false)
+  const keyNames = [
+    ...new Set([...vault.names, ...(vault.sessionNames ?? [])]),
+  ].sort()
   const [files, setFiles] = useState<ExplorerNotebook[]>([])
   const [loaded, setLoaded] = useState(false)
   const [message, setMessage] = useState('')
@@ -167,7 +172,7 @@ export function SuggestionGraderSettings() {
   const save = async () => {
     try {
       if (settings.enabled) {
-        if (!vault.names.includes(settings.keyName))
+        if (!keyNames.includes(settings.keyName))
           throw new Error('Unlock Key Vault and select an API key.')
         if (!settings.instructionsUri)
           throw new Error('Select a mounted instructions notebook.')
@@ -199,12 +204,12 @@ export function SuggestionGraderSettings() {
           }
         >
           <option value="">Select a key</option>
-          {settings.keyName && !vault.names.includes(settings.keyName) && (
+          {settings.keyName && !keyNames.includes(settings.keyName) && (
             <option value={settings.keyName}>
               {settings.keyName} (unavailable)
             </option>
           )}
-          {vault.names.map((name) => (
+          {keyNames.map((name) => (
             <option key={name}>{name}</option>
           ))}
         </select>
@@ -212,6 +217,60 @@ export function SuggestionGraderSettings() {
       <p className="text-xs text-nb-text-muted">
         Add your OpenAI API key in Key Vault and unlock it to grade.
       </p>
+      <details className="text-sm">
+        <summary>Tab-only API key</summary>
+        <p className="my-2 text-xs">
+          Import a single-key text file for this tab. Import again to replace
+          it. Refresh clears imported keys.
+        </p>
+        <label className="block">
+          Session key name
+          <input
+            className={fieldClass}
+            value={sessionName}
+            onChange={(event) => setSessionName(event.target.value)}
+          />
+        </label>
+        <label className="my-2 block">
+          Import session key file
+          <input
+            className={fieldClass}
+            type="file"
+            disabled={!sessionName.trim() || importing}
+            onChange={async (event) => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (!file) return
+              const name = sessionName.trim()
+              setImporting(true)
+              try {
+                await keyVault.importSessionKey(name, file)
+                setSettings((old) => ({ ...old, keyName: name }))
+                setMessage('Session key loaded.')
+              } catch {
+                setMessage(
+                  'Import failed. Choose a single-key text file (up to 4 KiB) and a valid key name.'
+                )
+              } finally {
+                setImporting(false)
+              }
+            }}
+          />
+        </label>
+        {(vault.sessionNames ?? []).map((name) => (
+          <button
+            key={name}
+            type="button"
+            className="block text-nb-accent"
+            onClick={() => {
+              keyVault.clearSessionKey(name)
+              setMessage('Session key cleared.')
+            }}
+          >
+            Clear session key {name}
+          </button>
+        ))}
+      </details>
       <InstructionsNotebookField
         files={files}
         loaded={loaded}

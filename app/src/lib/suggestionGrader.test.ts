@@ -200,23 +200,21 @@ it('encodes the same optional proposal evidence for comparison and frozen replay
     ],
   })
   const records = contentRecords(input)
-  const transport = vi
-    .spyOn(globalThis, 'fetch')
-    .mockImplementation(
-      async () =>
-        new Response(
-          JSON.stringify({
-            answers: [
-              {
-                type: 'choice',
-                name: 'review',
-                choice: 'accept',
-                probabilities: [{ value: 'accept', probability: 1 }],
-              },
-            ],
-          })
-        )
-    )
+  const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify({
+          answers: [
+            {
+              type: 'choice',
+              name: 'review',
+              choice: 'accept',
+              probabilities: [{ value: 'accept', probability: 1 }],
+            },
+          ],
+        })
+      )
+  )
   const rubric = { version: 'v1', instructions: 'Accept clear prose.' }
   const bodies = () =>
     transport.mock.calls.map((call) => JSON.parse(String(call[1]?.body)))
@@ -236,4 +234,53 @@ it('encodes the same optional proposal evidence for comparison and frozen replay
     } else
       expect(live.input).toBe(JSON.stringify(normalizePreparedExample(input)))
   }
+})
+
+it('uses an imported session key for a Decisions call with a locked vault', async () => {
+  const file = { size: 20, text: async () => 'dummy-session-key' } as File
+  saveGraderSettings(settings)
+  await keyVault.importSessionKey(settings.keyName, file)
+  try {
+    const transport = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          answers: [
+            {
+              name: 'review',
+              type: 'choice',
+              choice: 'accept',
+              probabilities: [{ value: 'accept', probability: 1 }],
+            },
+          ],
+        })
+      )
+    )
+    const records = contentRecords(
+      planContentExample({
+        initial: [],
+        operations: [
+          {
+            kind: 'insert',
+            cell: 'cell-1',
+            after: null,
+            content: { kind: 'markup', language: 'markdown', value: 'test' },
+          },
+        ],
+      })
+    )
+    expect(getGraderSettings().hasSessionKey).toBe(true)
+    await gradeExample({
+      ...records,
+      rubric: { version: 'v', instructions: 'Accept clear prose.' },
+    })
+    const [url, init] = transport.mock.calls[0]
+    expect(url).toBe('https://api.openai.com/v1/decisions')
+    expect(new Headers(init?.headers).get('Authorization')).toBe(
+      'Bearer dummy-session-key'
+    )
+    expect(String(init?.body)).not.toContain('dummy-session-key')
+  } finally {
+    keyVault.clearSessionKey(settings.keyName)
+  }
+  expect(getGraderSettings().hasSessionKey).toBe(false)
 })

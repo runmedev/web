@@ -49,9 +49,12 @@ function readSettings(): GraderSettings {
 
 export function getGraderSettings() {
   const settings = readSettings()
+  const vault = keyVault.getSnapshot()
+  const hasSessionKey = vault.sessionNames?.includes(settings.keyName) ?? false
   return {
     ...settings,
-    hasApiKey: keyVault.getSnapshot().names.includes(settings.keyName),
+    hasSessionKey,
+    hasApiKey: hasSessionKey || vault.names.includes(settings.keyName),
   }
 }
 

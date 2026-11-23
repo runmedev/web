@@ -9,6 +9,7 @@ export type KeyReference = Readonly<{
 }>
 type Snapshot = Readonly<{
   status: 'new' | 'locked' | 'unlocked'
+  sessionNames?: readonly string[]
   names: readonly string[]
 }>
 const references = new WeakMap<
@@ -45,6 +46,8 @@ export class KeyVault {
   private snapshot: Snapshot = Object.freeze({ status: 'locked', names: [] })
   private listeners = new Set<() => void>()
   private values = new Map<string, string>()
+  private sessionValues = new Map<string, string>()
+  private importGeneration = 0
   private key?: CryptoKey
   private salt?: string
   private raw: string | null = null
@@ -74,6 +77,7 @@ export class KeyVault {
   private publish(status: Snapshot['status']) {
     this.snapshot = Object.freeze({
       status,
+      sessionNames: Object.freeze([...this.sessionValues.keys()].sort()),
       names: Object.freeze([...this.values.keys()].sort()),
     })
     this.listeners.forEach((listener) => listener())
@@ -275,8 +279,39 @@ export class KeyVault {
     return reference
   }
 
-  /** Trusted transport/editor access checks lock state and deletion on every read. */
+  /** Read only a file supplied by the browser chooser. No path, handle or bytes
+   * go to storage. New imports, clears and navigation cancel pending reads.
+   */
+  async importSessionKey(name: string, file: File) {
+    name = name.trim()
+    if (!name || name.length > 128 || /[\r\n]/.test(name))
+      throw new Error('Enter a key name of 1–128 characters.')
+    if (!file.size || file.size > 4096)
+      throw new Error('Choose a file containing one API key (up to 4 KiB).')
+    const generation = ++this.importGeneration
+    const value = (await file.text()).trim()
+    if (!/^[A-Za-z0-9_.-]+$/.test(value))
+      throw new Error('Choose a plain text file containing only the API key.')
+    if (generation !== this.importGeneration)
+      throw new Error('Key import cancelled.')
+    this.sessionValues.set(name, value)
+    this.publish(this.snapshot.status)
+  }
+
+  /** Session values take precedence in transports, never in the persistent editor. */
+  clearSessionKey(name?: string) {
+    this.importGeneration++
+    if (name === undefined) this.sessionValues.clear()
+    else this.sessionValues.delete(name)
+    this.publish(this.snapshot.status)
+  }
+
   requireValue(name: string): string {
+    return this.sessionValues.get(name) ?? this.requireStoredValue(name)
+  }
+
+  /** Persistent editor reads only the unlocked encrypted vault. */
+  requireStoredValue(name: string): string {
     if (!this.key)
       throw new Error('Unlock Key Vault in the left navigation first.')
     this.checkCurrent(this.raw, this.generation)
@@ -300,7 +335,10 @@ if (typeof window !== 'undefined') {
     if (event.key === VAULT_STORAGE_KEY || event.key === null)
       keyVault.refresh()
   })
-  window.addEventListener('pagehide', () => keyVault.lock())
+  window.addEventListener('pagehide', () => {
+    keyVault.clearSessionKey()
+    keyVault.lock()
+  })
 }
 
 /** Browser notebook API deliberately excludes writes and raw secret retrieval. */
