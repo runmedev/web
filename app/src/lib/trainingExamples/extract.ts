@@ -32,6 +32,7 @@ import { contentRecords } from './recordInput'
 
 interface Candidate {
   cellId: string
+  start?: VersionRef
   end: VersionRef
   accepted: boolean
   labelSource: LabelSource
@@ -188,6 +189,7 @@ export function extractExamples(
     if (record.assessment?.kind === 'cell' && comparison) {
       add({
         cellId: record.assessment.cell_id,
+        start: comparison.start,
         end: comparison.end,
         accepted: record.assessment.decision === 'accept',
         labelSource: 'cell-decision',
@@ -212,11 +214,28 @@ export function extractExamples(
     comment: 1,
     'synthetic-reverse': 0,
   }
+  const groupsToExtract: Candidate[][] = []
   for (const candidates of evidence.values()) {
     const rank = Math.max(...candidates.map((c) => priority[c.labelSource]))
     const selected = candidates.filter((c) => priority[c.labelSource] === rank)
     if (options.sources && !options.sources.includes(selected[0].labelSource))
       continue
+    // Explicit assessments label the reviewed pair. Two reviews of the same
+    // final cell can legitimately differ when their baselines differ.
+    if (selected[0].labelSource === 'cell-decision') {
+      const comparisons = new Map<string, Candidate[]>()
+      for (const assessment of selected) {
+        const key = exampleJson([assessment.start, assessment.end])
+        const group = comparisons.get(key)
+        if (group) group.push(assessment)
+        else comparisons.set(key, [assessment])
+      }
+      groupsToExtract.push(...comparisons.values())
+    } else {
+      groupsToExtract.push(selected)
+    }
+  }
+  for (const selected of groupsToExtract) {
     if (new Set(selected.map((c) => c.accepted)).size > 1) {
       issues.push({
         recordIds: selected.flatMap((c) => c.recordIds),
@@ -234,7 +253,7 @@ export function extractExamples(
       return exampleJson(a.end).localeCompare(exampleJson(b.end))
     })
     for (const candidate of selected) {
-      const nearest = predecessors(candidate.end)
+      const nearest = candidate.start ? [] : predecessors(candidate.end)
       if (nearest.length > 1) {
         issues.push({
           recordIds: candidate.recordIds,
@@ -243,7 +262,7 @@ export function extractExamples(
         })
         break
       }
-      const start = nearest[0]?.version ?? null
+      const start = candidate.start ?? nearest[0]?.version ?? null
       const before = start ? snapshot(start) : []
       const endCells = snapshot(candidate.end)
       const targetCell = endCells.find((c) => c.cell === candidate.cellId)

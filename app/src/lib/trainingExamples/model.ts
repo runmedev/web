@@ -4,7 +4,7 @@ import { type NotebookRecord, type VersionRef } from '../operationLog/records'
 import type { JsonValue, RunmeOperation } from '../operationLog/types'
 import { resolveVersion } from '../operationLog/versions'
 
-export const EXAMPLE_RULE_VERSION = 'cell-version-content-v3'
+export const EXAMPLE_RULE_VERSION = 'cell-version-content-v4'
 
 export type ExampleSource = { driveFileId: string } | { localUri: string }
 export type LabelSource =
