@@ -19,7 +19,8 @@ export type PredictionState =
  */
 export function useSuggestionPredictions(
   preview: ReviewPreview | undefined,
-  active: boolean
+  active: boolean,
+  requestText?: string
 ) {
   const [generation, setGeneration] = useState(0)
   const [states, setStates] = useState<Record<string, PredictionState>>({})
@@ -52,13 +53,18 @@ export function useSuggestionPredictions(
                 return {
                   id,
                   input,
-                  key: JSON.stringify([generation, rubric?.digest, input]),
+                  key: JSON.stringify([
+                    generation,
+                    rubric?.digest,
+                    input,
+                    requestText,
+                  ]),
                 }
               } catch {
                 return { id, key: generation + ':invalid:' + row.id }
               }
             }) ?? []),
-    [preview, generation, instructions, rubric?.digest]
+    [preview, generation, instructions, rubric?.digest, requestText]
   )
   useEffect(() => {
     if (!instructions) return
@@ -94,10 +100,15 @@ export function useSuggestionPredictions(
         publish(task.key, { status: 'loading', text: 'AI: prediction pending' })
         let state: PredictionState
         try {
-          const result = await gradeSuggestion(task.input, controller.signal, {
-            settings,
-            instructions: instructions!,
-          })
+          const result = await gradeSuggestion(
+            task.input,
+            controller.signal,
+            {
+              settings,
+              instructions: instructions!,
+            },
+            requestText
+          )
           state = {
             status: 'ready',
             accepted: result.accepted,
@@ -123,7 +134,7 @@ export function useSuggestionPredictions(
     void worker()
     void worker()
     return () => controller.abort()
-  }, [active, tasks, settings.enabled, settings.hasApiKey])
+  }, [active, tasks, settings.enabled, settings.hasApiKey, requestText])
   const taskKeys = new Map(tasks.map((task) => [task.id, task.key]))
   return new Map(
     (preview?.diff.cells ?? []).map((row) => {

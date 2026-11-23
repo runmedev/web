@@ -11,7 +11,10 @@ import {
   saveGraderSettings,
 } from './suggestionGrader'
 import { mockGraderSources } from './suggestionGraderTestFixture'
-import { planContentExample } from './trainingExamples/payloads'
+import {
+  normalizePreparedExample,
+  planContentExample,
+} from './trainingExamples/payloads'
 import { contentRecords } from './trainingExamples/recordInput'
 
 const settings = {
@@ -157,13 +160,11 @@ it('scores frozen records using the specified rubric and the accept entry on a r
       ],
     },
   ]
-  const transport = vi
-    .spyOn(globalThis, 'fetch')
-    .mockResolvedValueOnce(
-      new Response(JSON.stringify({ model: 'test-model', answers }), {
-        headers: { 'x-request-id': 'req-test' },
-      })
-    )
+  const transport = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    new Response(JSON.stringify({ model: 'test-model', answers }), {
+      headers: { 'x-request-id': 'req-test' },
+    })
+  )
   expect(await gradeExample(args)).toEqual({
     accepted: false,
     acceptProbability: 0.12,
@@ -182,4 +183,57 @@ it('scores frozen records using the specified rubric and the accept entry on a r
     )
   )
   await expect(gradeExample(args)).rejects.toThrow('No accept probability')
+})
+
+it('encodes the same optional proposal evidence for comparison and frozen replay', async () => {
+  mockGraderSources()
+  saveGraderSettings(settings)
+  const input = planContentExample({
+    initial: [],
+    operations: [
+      {
+        kind: 'insert',
+        cell: 'cell-1',
+        after: null,
+        content: { kind: 'markup', language: 'markdown', value: 'New text' },
+      },
+    ],
+  })
+  const records = contentRecords(input)
+  const transport = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            answers: [
+              {
+                type: 'choice',
+                name: 'review',
+                choice: 'accept',
+                probabilities: [{ value: 'accept', probability: 1 }],
+              },
+            ],
+          })
+        )
+    )
+  const rubric = { version: 'v1', instructions: 'Accept clear prose.' }
+  const bodies = () =>
+    transport.mock.calls.map((call) => JSON.parse(String(call[1]?.body)))
+  for (const requestText of [
+    undefined,
+    '',
+    'Rewrite this paragraph.\n```example```',
+  ]) {
+    await gradeSuggestion(input, undefined, undefined, requestText)
+    await gradeExample({ ...records, rubric, requestText })
+    const [live, replay] = bodies().slice(-2)
+    expect(live).toEqual(replay)
+    expect(live.questions[0].instructions).toBe(rubric.instructions)
+    if (requestText) {
+      expect(live.input).toContain('````\n' + requestText + '\n````')
+      expect(live.input.endsWith(bodies()[0].input)).toBe(true)
+    } else
+      expect(live.input).toBe(JSON.stringify(normalizePreparedExample(input)))
+  }
 })

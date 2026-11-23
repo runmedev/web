@@ -30,6 +30,7 @@ export function createSuggestionGraderApi(deps: {
     async grade(args: {
       target: { uri: string }
       comparison: ComparisonSelection
+      requestText?: string
       cellId: string
     }) {
       if (
@@ -46,15 +47,17 @@ export function createSuggestionGraderApi(deps: {
       )
       return gradeSuggestion(
         prepareSuggestionInput(preview, args.cellId),
-        deps.signal
+        deps.signal,
+        undefined,
+        args.requestText
       )
     },
     help: () =>
       [
         'suggestionGrader.getSettings() // no secrets returned',
         'suggestionGrader.setSettings({enabled, instructionsUri, organization, project}) // select the Key Vault entry in AI grader settings',
-        'await suggestionGrader.grade({target:{uri}, comparison:{startRevisionId,endRevisionId}, cellId}) // sends content to OpenAI; advisory only',
-        'await suggestionGrader.gradeExample({base, diff, rubric: {version, instructions}}) // frozen records and rubric; returns acceptProbability, accepted, model, requestId, rubricVersion',
+        'await suggestionGrader.grade({target:{uri}, comparison:{startRevisionId,endRevisionId}, cellId, requestText?}) // sends content to OpenAI; advisory only',
+        'await suggestionGrader.gradeExample({base, diff, requestText?, rubric: {version, instructions}}) // frozen records and rubric; returns acceptProbability, accepted, model, requestId, rubricVersion',
         'await suggestionGrader.gradePhrase({text, context?}) // advisory Decisions classification',
       ].join('\n'),
   }

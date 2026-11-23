@@ -119,7 +119,6 @@ function NotebookComparisonFlow({
   const [records, setRecords] = useState<NotebookComparison[]>([])
   const [comments, setComments] = useState<DriveComment[]>([])
   const [preview, setPreview] = useState<ReviewPreview>()
-  const predictions = useSuggestionPredictions(preview, active)
   const [diffTarget, setDiffTarget] = useState<DiffCommentTarget>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -170,6 +169,15 @@ function NotebookComparisonFlow({
   const identity = preview
     ? JSON.stringify([preview.start.id, preview.end.id, preview.cellIds])
     : ''
+  // Associate supplied evidence with this notebook and comparison only.
+  const requestKey = JSON.stringify([docUri, identity])
+  const [request, setRequest] = useState({ key: '', text: '' })
+  const requestText = request.key === requestKey ? request.text : ''
+  const predictions = useSuggestionPredictions(
+    preview,
+    active,
+    requestText || undefined
+  )
   useEffect(() => {
     setDiffTarget(undefined)
   }, [identity])
@@ -409,6 +417,11 @@ function NotebookComparisonFlow({
           )}
           {preview && (
             <>
+              <ProposalRequest
+                key={requestKey}
+                applied={requestText}
+                onApply={(text) => setRequest({ key: requestKey, text })}
+              />
               <ReviewConversation
                 key={identity}
                 comments={discussion}
@@ -763,5 +776,41 @@ function NotebookComparisonFlow({
         )}
       </main>
     </div>
+  )
+}
+
+/** Apply explicitly so typing a request never starts a paid grading call. */
+function ProposalRequest({
+  applied,
+  onApply,
+}: {
+  applied: string
+  onApply: (text: string) => void
+}) {
+  const [draft, setDraft] = useState(applied)
+  return (
+    <details className="my-2 text-sm">
+      <summary>Proposal-time request (optional)</summary>
+      <label className="block">
+        Request sent with this comparison for grading
+        <textarea
+          className="block w-full rounded border p-2"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        className="text-nb-accent"
+        disabled={draft === applied}
+        onClick={() => {
+          const text = draft.trim() ? draft : ''
+          setDraft(text)
+          onApply(text)
+        }}
+      >
+        Apply request
+      </button>
+    </details>
   )
 }

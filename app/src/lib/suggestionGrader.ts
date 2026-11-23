@@ -204,8 +204,33 @@ async function decide(
   return { accepted, model, requestId }
 }
 
+/** Keep request evidence outside the rubric and preserve the legacy wire input
+ * when omitted. A fence absent from the request also handles pasted Markdown.
+ */
+function editDecisionInput(input: PreparedExample, requestText?: string) {
+  const edit = JSON.stringify(input)
+  if (requestText === undefined) return edit
+  if (typeof requestText !== 'string')
+    throw new Error('Expected requestText to be a string.')
+  if (!requestText.trim()) return edit
+  const width = Array.from(requestText.matchAll(/`+/g)).reduce(
+    (length, run) => Math.max(length, run[0].length + 1),
+    3
+  )
+  const fence = '`'.repeat(width)
+  return [
+    'Proposal-time request (evidence)',
+    fence,
+    requestText,
+    fence,
+    'Proposed edit',
+    edit,
+  ].join('\n')
+}
+
 export async function gradeExample(
   args: Parameters<typeof prepareRecordExample>[0] & {
+    requestText?: string
     rubric: { version: string; instructions: string }
   },
   signal?: AbortSignal
@@ -227,7 +252,7 @@ export async function gradeExample(
   if (!input.operations.length)
     throw new Error('No prediction: no content changes')
   const { result, accepted, model, requestId } = await requestDecision(
-    JSON.stringify(input),
+    editDecisionInput(input, args.requestText),
     { settings, instructions },
     signal
   )
@@ -256,12 +281,13 @@ export async function gradeExample(
 export async function gradeSuggestion(
   input: PreparedExample,
   signal?: AbortSignal,
-  snapshot?: Grader
+  snapshot?: Grader,
+  requestText?: string
 ) {
   if (!input.operations.length)
     throw new Error('No prediction: no content changes')
   return decide(
-    JSON.stringify(normalizePreparedExample(input)),
+    editDecisionInput(normalizePreparedExample(input), requestText),
     signal,
     snapshot
   )

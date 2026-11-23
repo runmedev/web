@@ -162,3 +162,25 @@ it('highlights the recommended action only, with distinct accept/reject colors',
     )
   ).toContain('bg-slate-100')
 })
+
+it('separates and reuses predictions by the supplied proposal request', async () => {
+  vi.mocked(gradeSuggestion).mockResolvedValue({
+    accepted: true,
+    model: 'test',
+    requestId: null,
+  })
+  const comparison = preview('new')
+  const { result, rerender } = renderHook(
+    ({ text }) => useSuggestionPredictions(comparison, true, text),
+    { initialProps: { text: '' } }
+  )
+  for (const text of ['', 'Fix typo', 'Change tense', 'Fix typo']) {
+    rerender({ text })
+    await waitFor(() => expect(result.current.get('c0')?.status).toBe('ready'))
+  }
+  expect(vi.mocked(gradeSuggestion).mock.calls.map((call) => call[3])).toEqual([
+    '',
+    'Fix typo',
+    'Change tense',
+  ])
+})

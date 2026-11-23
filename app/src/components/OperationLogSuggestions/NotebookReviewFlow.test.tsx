@@ -280,7 +280,7 @@ describe('comment-first comparison flow', () => {
   it('renders advisory colors and hover text without accepting or undoing', async () => {
     mockGraderSources()
     saveGraderSettings({ enabled: true, instructionsUri: 'local://file/rules', keyName: 'review', organization: '', project: '' })
-    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ answers: [{type:'choice',name:'review',choice:'reject'}] })))
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ answers: [{type:'choice',name:'review',choice:'reject'}] })))
     try {
       const f = fixture()
       mount(f)
@@ -289,8 +289,19 @@ describe('comment-first comparison flow', () => {
       expect(undo.title).toContain('AI predicts reject')
       expect(undo.getAttribute('aria-description')).toContain('Advisory only')
       expect(f.store.decideNotebookComparisonCell).not.toHaveBeenCalled()
-      fireEvent.click(screen.getByRole('button', { name: 'Training examples' }))
+      fireEvent.click(screen.getByText('Proposal-time request (optional)'))
+      fireEvent.change(screen.getByLabelText('Request sent with this comparison for grading'), {
+        target: { value: 'Preserve the code sample.' },
+      })
       expect(fetcher).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Apply request' }))
+      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+      const bodies = fetcher.mock.calls.map(call => JSON.parse(String(call[1]?.body)))
+      expect(bodies[1].input).toContain('Preserve the code sample.')
+      expect(bodies[1].input.endsWith(bodies[0].input)).toBe(true)
+      expect(bodies[1].questions).toEqual(bodies[0].questions)
+      fireEvent.click(screen.getByRole('button', { name: 'Training examples' }))
+      expect(fetcher).toHaveBeenCalledTimes(2)
     } finally {
       saveGraderSettings({ enabled: false, instructionsUri: 'local://file/rules', keyName: 'review', organization: '', project: '' })
       fetcher.mockRestore()
