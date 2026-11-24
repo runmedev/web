@@ -81,6 +81,9 @@ export function previewComparison(
     }
   }
   return {
+    // Only a single authored group can supply proposal-time page state.
+    proposalPagesAvailable: !!delta.length && !!delta[0].suggestion_id &&
+      delta.every(op => op.suggestion_id === delta[0].suggestion_id && (isSuggestibleOperation(op) || op.kind === 'page.set' || op.kind === 'cell.set_page')),
     ...(suggestionScope && { suggestionScope }),
     ...(proposalRequest && { proposalRequest }),
     start,

@@ -34,6 +34,7 @@ export function createSuggestionGraderApi(deps: {
     },
     async grade(args: {
       target: { uri: string }
+      includePageContext?: boolean
       comparison: ComparisonSelection
       requestText?: string
       cellId: string
@@ -51,7 +52,7 @@ export function createSuggestionGraderApi(deps: {
         args.comparison
       )
       return gradeSuggestion(
-        prepareSuggestionInput(preview, args.cellId),
+        prepareSuggestionInput(preview, args.cellId, (args.includePageContext ?? getGraderSettings().includePageContext) === true && preview.proposalPagesAvailable === true),
         deps.signal,
         undefined,
         args.requestText ?? (preview.proposalRequest && preview.proposalRequest.source !== 'unresolved'
@@ -63,9 +64,9 @@ export function createSuggestionGraderApi(deps: {
         'await suggestionGrader.inspectInstructions() // native prompt SHA-256, sourceCount, selectedCellId and instructionsUri; free of inference calls',
         'suggestionGrader.getSettings() // no secrets returned',
         'suggestionGrader.setSettings({enabled, instructionsUri, organization, project}) // select the Key Vault entry in AI grader settings',
-        'await suggestionGrader.grade({target:{uri}, comparison:{startRevisionId,endRevisionId}, cellId, requestText?}) // sends content to OpenAI; advisory only',
+        'await suggestionGrader.grade({target:{uri}, comparison:{startRevisionId,endRevisionId}, cellId, requestText?, includePageContext?}) // sends content to OpenAI; advisory only',
         'await suggestionGrader.compareVersions({versionA, versionB, requestText?, rubric:{version,instructions}, choiceOrder:["A","B","no_preference"]}) // send all three labels once in the desired order. Returns {choice, probabilities, model, rubricVersion, requestId}. Missing distribution returns null.',
-        'await suggestionGrader.gradeExample({base, diff, requestText?, choiceOrder?: "accept-first" | "reject-first", rubric: {version, instructions}}) // accept-first by default. acceptProbability always refers to the accept label. Returns acceptProbability, accepted, model, requestId, rubricVersion',
+        'await suggestionGrader.gradeExample({base, diff, pageContext?, includePageContext?, requestText?, choiceOrder?: "accept-first" | "reject-first", rubric: {version, instructions}}) // accept-first by default. acceptProbability always refers to the accept label. Returns acceptProbability, accepted, model, requestId, rubricVersion',
         'await suggestionGrader.gradePhrase({text, context?}) // advisory Decisions classification',
       ].join('\n'),
   }

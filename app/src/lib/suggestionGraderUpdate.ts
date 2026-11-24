@@ -3,6 +3,7 @@ import type {
   NotebookCellGrade,
   NotebookDocument,
 } from './runtime/runmeConsole'
+import { hasPageChange } from './trainingExamples/pageContext'
 import { gradeSuggestion, prepareGrader } from './suggestionGrader'
 import { prepareSuggestionInput } from './suggestionGraderInput'
 
@@ -13,7 +14,8 @@ export async function gradeNotebookUpdate(
   before: NotebookDocument,
   after: NotebookDocument,
   signal?: AbortSignal,
-  requestText?: string
+  requestText?: string,
+  includePageContext = false
 ): Promise<NotebookCellGrade[]> {
   const preview = {
     before: before.notebook,
@@ -26,9 +28,9 @@ export async function gradeNotebookUpdate(
     .filter((row) => row.kind !== 'unchanged' || row.moved)
     .map((row) => {
       const cellId = (row.compareCell ?? row.baseCell)!.refId
-      return { cellId, input: prepareSuggestionInput(preview, cellId) }
+      return { cellId, input: prepareSuggestionInput(preview, cellId, includePageContext) }
     })
-    .filter((task) => task.input.operations.length > 0)
+    .filter((task) => task.input.operations.length > 0 || hasPageChange(task.input.pageContext))
   const results: NotebookCellGrade[] = new Array(tasks.length)
   if (!tasks.length) return []
   if (signal?.aborted)

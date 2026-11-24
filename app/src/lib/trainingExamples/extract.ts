@@ -1,5 +1,7 @@
 import md5 from 'md5'
 
+import { materializedLogToNotebook } from '../operationLog/notebook'
+import { proposalPages, hasPageChange } from './pageContext'
 import { materializeOperationLog } from '../operationLog/materialize'
 import { committedOperationIds, orderOperationSet } from '../operationLog/order'
 import {
@@ -83,7 +85,7 @@ function cellEdits(
 export function extractExamples(
   operations: RunmeOperation[],
   notebookId: string,
-  options: { syntheticReverse?: boolean; sources?: LabelSource[] } = {}
+  options: { includePageContext?: boolean; syntheticReverse?: boolean; sources?: LabelSource[] } = {}
 ): ExtractedExamples {
   const issues: ExtractedExamples['issues'] = []
   const examples: TrainingExample[] = []
@@ -143,6 +145,7 @@ export function extractExamples(
     for (const op of resolve(v)) {
       const payload = op.payload as { cell_id?: string; position?: unknown }
       if (payload.cell_id !== cellId) continue
+      if (options.includePageContext === true && op.kind === 'cell.set_page') registers.page = op.op_id
       if (op.kind === 'cell.create' || op.kind === 'cell.update')
         registers.content = op.op_id
       if (
@@ -338,7 +341,15 @@ export function extractExamples(
       const initial = normalize(before),
         final = normalize(after)
       const edits = cellEdits(initial, final, ids.get(candidate.cellId)!)
-      if (!edits.length) continue
+      const endOps = resolve(candidate.end)
+      // A transition containing feedback cannot establish an uncontaminated proposal boundary.
+      const pageContext = options.includePageContext === true && endOps.every(op => baseIds.has(op.op_id) ||
+        ['page.set','notebook.update','cell.create','cell.update','cell.move','cell.delete','cell.restore',
+         'cell.set_page','revision.checkpoint','revision.label','transaction.commit'].includes(op.kind))
+        ? proposalPages(materializedLogToNotebook(materializeOperationLog(start ? resolve(start) : [])),
+            materializedLogToNotebook(materializeOperationLog(endOps)), before.map(c=>c.cell),
+            after.map(c=>c.cell),candidate.cellId) : undefined
+      if (!edits.length && !hasPageChange(pageContext)) continue
       const records = contentRecords(
         planContentExample({ initial, operations: edits })
       )
@@ -357,18 +368,20 @@ export function extractExamples(
           notebookId,
           provenance,
           records,
+          ...(pageContext ? [pageContext] : []),
           candidate.accepted,
         ])
       )
       examples.push({
         id,
         ...records,
+        ...(pageContext && {pageContext}),
         accepted: candidate.accepted,
         provenance,
       })
       // Synthetic reversal is opt-in compatibility, never an automatic label.
       if (
-        options.syntheticReverse &&
+        edits.length > 0 && options.syntheticReverse &&
         candidate.accepted &&
         !candidate.reviewer
       ) {

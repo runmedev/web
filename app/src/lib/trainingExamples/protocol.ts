@@ -15,6 +15,7 @@ export interface ExampleIndex extends ExtractedExamples {
   ruleVersion: string
 }
 export interface ExtractionOptions {
+  includePageContext?: boolean
   sources?: Array<
     'named-revision' | 'cell-decision' | 'blind-cell-verdict' | 'comment'
   >

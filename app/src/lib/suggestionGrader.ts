@@ -7,12 +7,14 @@ import {
   type PreparedExample,
   normalizePreparedExample,
 } from './trainingExamples/payloads'
+import { checkedPages, hasPageChange, type PageContext } from './trainingExamples/pageContext'
 import { prepareRecordExample } from './trainingExamples/recordInput'
 
 const storageKey = 'runme.suggestion-grader.v1'
 const changedEvent = 'runme-suggestion-grader-changed'
 const model = 'gpt-6-luna'
 export interface GraderSettings {
+  includePageContext?: boolean
   enabled: boolean
   instructionsUri: string
   keyName: string
@@ -38,6 +40,7 @@ function readSettings(): GraderSettings {
         saved?.enabled === true &&
         !!text('instructionsUri') &&
         !!text('keyName'),
+      ...(saved?.includePageContext === true && {includePageContext:true}),
       instructionsUri: text('instructionsUri'),
       keyName: text('keyName'),
       organization: text('organization'),
@@ -63,7 +66,7 @@ export function getGraderSettings() {
 export function saveGraderSettings(input: GraderSettings) {
   if (typeof input?.enabled !== 'boolean')
     throw new Error('Choose whether to enable predictions')
-  const settings = { ...defaults, enabled: input.enabled }
+  const settings = { ...defaults, enabled: input.enabled, ...(input.includePageContext === true && {includePageContext:true}) }
   for (const field of [
     'instructionsUri',
     'keyName',
@@ -376,6 +379,8 @@ export async function compareVersions(
 
 export async function gradeExample(
   args: Parameters<typeof prepareRecordExample>[0] & {
+    includePageContext?: boolean
+    pageContext?: PageContext
     requestText?: string
     choiceOrder?: ChoiceOrder
     rubric: { version: string; instructions: string }
@@ -386,8 +391,9 @@ export async function gradeExample(
   if (choiceOrder !== 'accept-first' && choiceOrder !== 'reject-first')
     throw new Error('choiceOrder must be accept-first or reject-first.')
   const { settings, version, instructions } = frozenRubric(args?.rubric)
-  const input = prepareRecordExample(args)
-  if (!input.operations.length)
+  const input = prepareRecordExample(args, args.includePageContext === true)
+  if (args.includePageContext === true && args.pageContext) input.pageContext = checkedPages(args.pageContext, input)
+  if (!input.operations.length && !hasPageChange(input.pageContext))
     throw new Error('No prediction: no content changes')
   const { result, accepted, model, requestId } = await requestDecision(
     editDecisionInput(input, args.requestText),
@@ -423,10 +429,12 @@ export async function gradeSuggestion(
   snapshot?: Grader,
   requestText?: string
 ) {
-  if (!input.operations.length)
+  const normalized = normalizePreparedExample(input)
+  if (input.pageContext) normalized.pageContext = checkedPages(input.pageContext, normalized)
+  if (!normalized.operations.length && !hasPageChange(normalized.pageContext))
     throw new Error('No prediction: no content changes')
   return decide(
-    editDecisionInput(normalizePreparedExample(input), requestText),
+    editDecisionInput(normalized, requestText),
     signal,
     snapshot
   )

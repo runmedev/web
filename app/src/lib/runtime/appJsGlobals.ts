@@ -88,6 +88,7 @@ import {
   normalizeNotebookReferenceUri,
 } from '../shareLinks'
 import { createSuggestionGraderApi } from '../suggestionGraderRuntime'
+import { getGraderSettings } from '../suggestionGrader'
 import { gradeNotebookUpdate } from '../suggestionGraderUpdate'
 import { getClaimedSessionId } from '../tabIdentity'
 import {
@@ -484,7 +485,7 @@ export function createAppJsGlobals({
     listNotebooks,
     refreshNotebook,
     requestNotebookWriteAccess,
-    gradeUpdate: (before, after, requestText) => gradeNotebookUpdate(before, after, signal, requestText),
+    gradeUpdate: (before, after, requestText, includePageContext) => gradeNotebookUpdate(before, after, signal, requestText, (includePageContext ?? getGraderSettings().includePageContext) === true),
   })
   const notebookDiffApi = createNotebookDiffRuntimeApi({
     notebooksApi,

@@ -132,7 +132,7 @@ export function createTrainingExamplesApi(deps: {
       throw new Error('syntheticReverse must be boolean')
     return loadTrainingExamples(
       await jobFor(args.source),
-      { sources: args.sources, syntheticReverse: args.syntheticReverse },
+      { sources: args.sources, syntheticReverse: args.syntheticReverse, ...(args.includePageContext === true && {includePageContext:true}) },
       deps.signal
     )
   }
@@ -164,10 +164,12 @@ export function createTrainingExamplesApi(deps: {
       source,
       operationId,
       cellId,
+      includePageContext,
     }: {
       source: { driveFileId: string }
       operationId: string
       cellId: string
+      includePageContext?: boolean
     }) => {
       if (!source?.driveFileId || !operationId || !cellId)
         throw new Error('Expected source.driveFileId, operationId and cellId')
@@ -177,7 +179,7 @@ export function createTrainingExamplesApi(deps: {
           status: 'unsupported' as const,
           reason: 'Source Drive identity mismatch',
         }
-      return loadOriginalEdit(job, { operationId, cellId }, deps.signal)
+      return loadOriginalEdit(job, { operationId, cellId, ...(includePageContext === true && {includePageContext:true}) }, deps.signal)
     },
     prepare: async (example: TrainingExample) => (await inspect(example)).input,
     preview: (examples: TrainingExample[]) => show(examples),

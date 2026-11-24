@@ -1,3 +1,5 @@
+import { materializedLogToNotebook } from '../operationLog/notebook'
+import { hasPageChange, proposalPages } from './pageContext'
 import { materializeOperationLog } from '../operationLog/materialize'
 import type {
   CellCreatePayload,
@@ -11,6 +13,7 @@ import type { ContentOperation } from './payloads'
 import { contentRecords } from './recordInput'
 
 export interface OriginalEditBinding {
+  includePageContext?: boolean
   operationId: string
   cellId: string
 }
@@ -28,7 +31,8 @@ export function originalEdit(
 ) {
   const op = operations.find((op) => op.op_id === binding.operationId)
   if (!op) return unsupported('Original operation not found in source journal')
-  if (op.kind !== 'cell.create' && op.kind !== 'cell.update')
+  const assignment = binding.includePageContext === true && op.kind === 'cell.set_page'
+  if (!assignment && op.kind !== 'cell.create' && op.kind !== 'cell.update')
     return unsupported('Original operation is not a cell content write')
   const payload = op.payload as unknown as CellUpdatePayload
   if (!binding.cellId || payload.cell_id !== binding.cellId)
@@ -50,7 +54,7 @@ export function originalEdit(
     const target = final.notebook.cells.find(
       (c) => c.cell_id === binding.cellId
     )
-    if (target?.source_operation_id !== op.op_id)
+    if (!target || (!assignment && target.source_operation_id !== op.op_id))
       return unsupported(
         'Original operation is not the visible cell content producer'
       )
@@ -66,19 +70,23 @@ export function originalEdit(
       payload: op.payload,
     } as unknown as ContentOperation
     const baseCells = cells(initial)
-    const proposed = replayContent(baseCells, [edit])
+    const edits = assignment ? [] : [edit]
+    const proposed = replayContent(baseCells, edits)
     const expected = replayContent(cells(final), [])
     // Compare the complete ordered, content-only snapshots using original IDs.
     if (exampleJson(proposed) !== exampleJson(expected))
       return unsupported(
         'Original write does not reproduce the visible notebook'
       )
-    if (exampleJson(proposed) === exampleJson(replayContent(baseCells, [])))
+    const pageContext = binding.includePageContext === true ? proposalPages(materializedLogToNotebook(initial),
+      materializedLogToNotebook(final),baseCells.map(c=>c.cell_id),proposed.map(c=>c.cell_id),binding.cellId) : undefined
+    if (!hasPageChange(pageContext) && exampleJson(proposed) === exampleJson(replayContent(baseCells, [])))
       return unsupported('Original operation has no visible content change')
     return {
       status: 'prepared' as const,
+      ...(pageContext && {pageContext}),
       ...contentRecords(
-        normalizePreparedExample({ initial: baseCells, operations: [edit] })
+        normalizePreparedExample({ initial: baseCells, operations: edits })
       ),
       provenance: {
         scope: 'single-operation' as const,

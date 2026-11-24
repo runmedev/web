@@ -247,6 +247,11 @@ export function SuggestionGraderSettings() {
         />{' '}
         Enable automatic predictions when reviewing
       </label>
+      <label className="block text-sm">
+        <input type="checkbox" checked={settings.includePageContext === true}
+          onChange={e => setSettings({ ...settings, includePageContext: e.target.checked })} />{' '}
+        Include proposal-time page names and cell order in live grading
+      </label>
       <p className="text-xs text-nb-text-muted">
         Grading sends the selected Markdown instructions, baseline text and
         proposed change to OpenAI when you open Compare changes. Comments,

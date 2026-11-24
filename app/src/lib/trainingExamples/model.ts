@@ -38,6 +38,7 @@ export type ExampleEdit =
   | { kind: 'move'; cell: string; after: string | null }
 
 export interface TrainingExample {
+  pageContext?: import('./pageContext').PageContext
   id: string
   /** Self-contained, sanitized records. Never append these to the source log. */
   base: NotebookRecord[]

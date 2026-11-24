@@ -215,6 +215,7 @@ export type NotebooksApi = {
     operations: NotebookMutation[]
     reason?: string
     proposalRequest?: ProposalRequest
+    includePageContext?: boolean
     grade?: boolean
   }) => Promise<NotebookDocument & { grading?: NotebookUpdateGrading }>
   delete: (target: NotebookTarget) => Promise<void>
@@ -719,7 +720,8 @@ export function createNotebooksApi({
   gradeUpdate?: (
     before: NotebookDocument,
     after: NotebookDocument,
-    requestText?: string
+    requestText?: string,
+    includePageContext?: boolean
   ) => Promise<NotebookCellGrade[]>
 }): NotebooksApi {
   const resolveNotebookByTarget = (
@@ -931,7 +933,7 @@ export function createNotebooksApi({
         return { ...after, grading }
       }
       try {
-        grading.cells = await gradeUpdate!(before, after, requestText)
+        grading.cells = await gradeUpdate!(before, after, requestText, args.includePageContext)
         grading.status = grading.cells.some((cell) => cell.status === 'error')
           ? 'error'
           : 'completed'

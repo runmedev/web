@@ -5,6 +5,7 @@ import {
   gradeSuggestion,
   subscribeGraderSettings,
 } from '../../lib/suggestionGrader'
+import { hasPageChange } from '../../lib/trainingExamples/pageContext'
 import { prepareSuggestionInput } from '../../lib/suggestionGraderInput'
 import type { ReviewPreview } from './ReviewRevisionPicker'
 import { useGraderRubric } from './useGraderRubric'
@@ -49,7 +50,7 @@ export function useSuggestionPredictions(
             .map((row) => {
               const id = (row.compareCell ?? row.baseCell)!.refId
               try {
-                const input = prepareSuggestionInput(preview, id)
+                const input = prepareSuggestionInput(preview, id, settings.includePageContext === true && preview.proposalPagesAvailable === true)
                 return {
                   id,
                   input,
@@ -64,7 +65,7 @@ export function useSuggestionPredictions(
                 return { id, key: generation + ':invalid:' + row.id }
               }
             }) ?? []),
-    [preview, generation, instructions, rubric?.digest, requestText]
+    [preview, generation, instructions, rubric?.digest, requestText, settings.includePageContext]
   )
   useEffect(() => {
     if (!instructions) return
@@ -90,7 +91,7 @@ export function useSuggestionPredictions(
           publish(task.key, existing)
           continue
         }
-        if (!task.input?.operations.length) {
+        if (!task.input || (!task.input.operations.length && !hasPageChange(task.input.pageContext))) {
           publish(task.key, {
             status: 'none',
             text: 'AI: no prediction (no supported content change)',
