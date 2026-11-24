@@ -66,7 +66,11 @@ export interface ComparisonContext {
 
 /** Assessments belong to a message, never to a separate Review entity. */
 export type Assessment =
-  | { kind: 'scope'; outcome: 'good_enough' | 'needs_more_work' }
+  | {
+      kind: 'scope'
+      outcome: 'good_enough' | 'needs_more_work'
+      reviewMode?: 'blind'
+    }
   | { kind: 'cell'; cell_id: string; decision: 'accept' | 'undo' }
 
 export interface CommentRecord extends CausalRecord {

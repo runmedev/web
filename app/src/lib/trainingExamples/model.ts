@@ -1,6 +1,10 @@
 import { canonicalJson } from '../operationLog/canonicalJson'
 import { materializeOperationLog } from '../operationLog/materialize'
-import { type NotebookRecord, type VersionRef } from '../operationLog/records'
+import {
+  type Attribution,
+  type NotebookRecord,
+  type VersionRef,
+} from '../operationLog/records'
 import type { JsonValue, RunmeOperation } from '../operationLog/types'
 import { resolveVersion } from '../operationLog/versions'
 
@@ -10,6 +14,7 @@ export type ExampleSource = { driveFileId: string } | { localUri: string }
 export type LabelSource =
   | 'named-revision'
   | 'cell-decision'
+  | 'blind-cell-verdict'
   | 'comment'
   | 'synthetic-reverse'
 
@@ -45,6 +50,7 @@ export interface TrainingExample {
     cellIds: string[]
     start: VersionRef | null
     end: VersionRef
+    reviewer?: Attribution
     derivedFrom?: string
   }
 }

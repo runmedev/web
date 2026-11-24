@@ -63,6 +63,19 @@ export function validateRecordShape(value: any): void {
   if (value.assessment) {
     const a = value.assessment
     if (
+      a.reviewMode !== undefined &&
+      (a.reviewMode !== 'blind' ||
+        a.kind !== 'scope' ||
+        value.comparison?.cell_ids?.length !== 1 ||
+        value.author.kind !== 'human' ||
+        value.author.source !== 'google-drive' ||
+        typeof value.author.authenticatedPrincipal !== 'string' ||
+        !value.author.authenticatedPrincipal.trim())
+    )
+      throw new Error(
+        'Blind verdict requires one cell and an authenticated human reviewer'
+      )
+    if (
       a.kind === 'scope' &&
       ['good_enough', 'needs_more_work'].includes(a.outcome)
     )

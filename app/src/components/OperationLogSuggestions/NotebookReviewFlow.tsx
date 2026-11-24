@@ -29,6 +29,7 @@ import {
 import { type NotebookComparison } from '../../lib/operationLog/comparisons'
 import type { DiffCommentTarget } from '../../lib/operationLog/diffCommentAnchor'
 import {
+  recordBlindCellVerdict,
   assessComparison,
   commentOnComparison,
   decideComparisonCell,
@@ -173,11 +174,25 @@ function NotebookComparisonFlow({
   const requestKey = JSON.stringify([docUri, identity])
   const [request, setRequest] = useState({ key: '', text: '' })
   const requestText = request.key === requestKey ? request.text : ''
+  const [blind, setBlind] = useState(() => sessionStorage.getItem('runme.blind-cell-review') === 'true')
+  const [blindCell, setBlindCell] = useState('')
+  const [recorded, setRecorded] = useState<string[]>([])
+  const changedRows = preview?.diff.cells.filter(row => row.kind !== 'unchanged') ?? []
+  const blindRow = changedRows.find(row => row.id === blindCell) ?? changedRows[0]
+  const blindCellId = (blindRow?.compareCell ?? blindRow?.baseCell)?.refId
+  const verdictKey = JSON.stringify([docUri,identity,blindCellId])
   const predictions = useSuggestionPredictions(
-    preview,
-    active,
+    blind ? undefined : preview,
+    active && !blind,
     requestText || undefined
   )
+  const revealed = useRef(new Set<string>())
+  const cellPairKey = (id: string) => JSON.stringify([docUri, preview?.start.id, preview?.end.id, id])
+  useEffect(() => {
+    if (active && !blind && !commentsCollapsed)
+      for (const [id, prediction] of predictions)
+        if (prediction.status === 'ready') revealed.current.add(cellPairKey(id))
+  })
   useEffect(() => {
     setDiffTarget(undefined)
   }, [identity])
@@ -390,6 +405,13 @@ function NotebookComparisonFlow({
           </button>
         </div>
         <div id="comparison-controls" hidden={panelCollapsed}>
+          <label className="my-2 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={blind} disabled={busy} onChange={event => {
+              setBlind(event.target.checked)
+              sessionStorage.setItem('runme.blind-cell-review', String(event.target.checked))
+            }} />
+            Blind cell review
+          </label>
           {revisions.length > 0 && (
             <ReviewRevisionPicker
               revisions={revisions}
@@ -415,7 +437,7 @@ function NotebookComparisonFlow({
               {error}
             </p>
           )}
-          {preview && (
+          {preview && !blind && (
             <>
               <ProposalRequest
                 key={requestKey}
@@ -501,6 +523,30 @@ function NotebookComparisonFlow({
         )}
         {!preview ? (
           <p>Select start and end revisions to compare changes.</p>
+        ) : blind ? (
+          blindRow && blindCellId ? (
+            <section className="space-y-4" aria-label="Blind cell review">
+              <label className="block">Changed cell
+                <select value={blindRow.id} disabled={busy} onChange={event => setBlindCell(event.target.value)}>
+                  {changedRows.map(row => <option key={row.id} value={row.id}>
+                    Cell {preview.diff.cells.indexOf(row)+1} · {row.kind}
+                  </option>)}
+                </select>
+              </label>
+              <ChangedCell row={blindRow} />
+              <p className="text-sm">Both choices keep the proposed text.</p>
+              {revealed.current.has(cellPairKey(blindCellId)) ? <p>A prediction was shown for this cell comparison. Select another comparison for blind review.</p> : recorded.includes(verdictKey) ? <p role="status">Verdict recorded.</p> : (
+                <div className="flex gap-2">
+                  {(['good_enough','needs_more_work'] as const).map(outcome => (
+                    <button key={outcome} className={button} disabled={busy || readOnly} onClick={() => void run(async () => {
+                      await recordBlindCellVerdict(store, docUri, {...selection(preview), cellId:blindCellId, outcome, author:await author()})
+                      setRecorded(old => [...old, verdictKey])
+                    })}>{outcome === 'good_enough' ? 'Keep as submitted' : 'Request changes'}</button>
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : <p>No changed cells in this comparison.</p>
         ) : (
           <>
             <div

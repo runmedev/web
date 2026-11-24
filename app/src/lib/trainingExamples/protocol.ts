@@ -15,7 +15,9 @@ export interface ExampleIndex extends ExtractedExamples {
   ruleVersion: string
 }
 export interface ExtractionOptions {
-  sources?: Array<'named-revision' | 'cell-decision' | 'comment'>
+  sources?: Array<
+    'named-revision' | 'cell-decision' | 'blind-cell-verdict' | 'comment'
+  >
   syntheticReverse?: boolean
 }
 export type ExampleRequest =

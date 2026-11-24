@@ -220,6 +220,47 @@ async function freezeComparison(
   }
 }
 
+export async function recordBlindCellVerdict(
+  store: LocalNotebooks,
+  uri: string,
+  input: ComparisonAssessment & { cellId: string }
+) {
+  const { author, cellId, outcome } = input
+  if (
+    author?.kind !== 'human' ||
+    author.source !== 'google-drive' ||
+    !author.authenticatedPrincipal
+  )
+    throw new Error(
+      'Sign in with your personal Google Drive account to record a blind review.'
+    )
+  if (!['good_enough', 'needs_more_work'].includes(outcome))
+    throw new Error('Invalid blind verdict')
+  const selection = { ...input, cellIds: [cellId] }
+  const preview = await store.previewNotebookComparison(uri, selection)
+  const row = preview.diff.cells.find(
+    (r) =>
+      (r.compareCell ?? r.baseCell)?.refId === cellId && r.kind !== 'unchanged'
+  )
+  if (!row) throw new Error('Select a changed cell to review')
+  const comparison = await freezeComparison(store, uri, selection)
+  return store.addAnchoredComment(uri, {
+    comparison,
+    author,
+    content:
+      outcome === 'good_enough' ? 'Keep as submitted' : 'Request changes',
+    anchors: [
+      {
+        kind: 'cell',
+        cell_id: cellId,
+        version: row.compareCell ? comparison.end : comparison.start,
+        surface: 'source',
+      },
+    ],
+    assessment: { kind: 'scope', outcome, reviewMode: 'blind' },
+  })
+}
+
 /** Assessments are messages, not mutable review submissions. */
 export async function assessComparison(
   store: LocalNotebooks,

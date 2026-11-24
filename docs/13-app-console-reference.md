@@ -391,3 +391,25 @@ head and checks Drive metadata before and after downloading. A changed head or
 unavailable requested revision raises an error. The returned revision ID is
 `null` when Drive provides only a version or checksum for the head. This method
 uses read-only Drive requests and works independently of the local notebook mirror.
+
+### Blind review of a changed cell
+
+In **Compare changes**, enable **Blind cell review**, choose the start and end
+revisions, and select a changed cell. Sign in with a personal Google Drive
+account. **Keep as submitted** records a positive verdict and **Request changes**
+records a negative verdict. Both preserve the proposed text. The mode hides
+predictions and review discussions and stays selected for this browser tab.
+
+```js
+const { examples, issues } = await trainingExamples.extract({
+  source: { driveFileId },
+  sources: ['blind-cell-verdict'],
+})
+```
+
+Each example includes the boolean `accepted`, the original cell ID, start and
+end version references, assessment record IDs, and the Drive reviewer identity
+in `provenance.reviewer`. Use its `authenticatedPrincipal` to select one reviewer.
+Conflicting verdicts from the same reviewer on the same pair are reported in
+`issues`. The blind verdict is an authenticated UI submission recorded in the
+journal. It does not provide a cryptographic signature over the file.

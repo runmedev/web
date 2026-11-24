@@ -115,7 +115,13 @@ export function createTrainingExamplesApi(deps: {
       args.sources &&
       (!Array.isArray(args.sources) ||
         args.sources.some(
-          (s) => !['named-revision', 'cell-decision', 'comment'].includes(s)
+          (s) =>
+            ![
+              'named-revision',
+              'cell-decision',
+              'blind-cell-verdict',
+              'comment',
+            ].includes(s)
         ))
     )
       throw new Error('Unknown extraction source')
@@ -187,7 +193,7 @@ export function createTrainingExamplesApi(deps: {
     cancel: () => cancelTrainingExamples(),
     help: () =>
       [
-        'await trainingExamples.extract({ source: { driveFileId }, sources?: ["named-revision", "cell-decision", "comment"], syntheticReverse?: false })',
+        'await trainingExamples.extract({ source: { driveFileId }, sources?: ["named-revision", "cell-decision", "blind-cell-verdict", "comment"], syntheticReverse?: false })',
         'await trainingExamples.prepareOriginalEdit({source: {driveFileId}, operationId, cellId}) // original journal IDs. Returns {status: "prepared", base, diff, provenance} for one visible create/update at its dependency frontier, or {status: "unsupported", reason}. Pass base and diff to suggestionGrader.gradeExample with a rubric. Transaction members are unsupported.',
         'await trainingExamples.prepare(example) // native content payloads; no labels or attribution',
         'await trainingExamples.extract(notebookUrl) // cell examples; empty notebook is the initial baseline',

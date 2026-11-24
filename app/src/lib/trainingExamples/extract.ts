@@ -36,6 +36,7 @@ interface Candidate {
   end: VersionRef
   accepted: boolean
   labelSource: LabelSource
+  reviewer?: CommentRecord['author']
   recordIds: string[]
 }
 
@@ -179,6 +180,8 @@ export function extractExamples(
         recordIds: [revision.id],
       })
   }
+  const blindVersions = new Set<string>()
+  const blind = new Map<string, Candidate[]>()
   const roots = new Map<string, CommentRecord>()
   for (const op of ordered) {
     if (op.kind !== 'comment.record') continue
@@ -186,7 +189,33 @@ export function extractExamples(
     if (!record.parent_comment_id) roots.set(record.thread_id, record)
     const root = roots.get(record.thread_id)
     const comparison = record.comparison ?? root?.comparison
-    if (record.assessment?.kind === 'cell' && comparison) {
+    if (
+      record.assessment?.kind === 'scope' &&
+      record.assessment.reviewMode === 'blind' &&
+      comparison?.cell_ids?.length === 1
+    ) {
+      const cellId = comparison.cell_ids[0]
+      blindVersions.add(
+        exampleJson([cellId, cellVersion(comparison.end, cellId)])
+      )
+      const key = exampleJson([
+        comparison.start,
+        comparison.end,
+        cellId,
+        record.author.authenticatedPrincipal,
+      ])
+      const group = blind.get(key) ?? []
+      group.push({
+        cellId,
+        start: comparison.start,
+        end: comparison.end,
+        accepted: record.assessment.outcome === 'good_enough',
+        labelSource: 'blind-cell-verdict',
+        reviewer: record.author,
+        recordIds: [record.op_id],
+      })
+      blind.set(key, group)
+    } else if (record.assessment?.kind === 'cell' && comparison) {
       add({
         cellId: record.assessment.cell_id,
         start: comparison.start,
@@ -209,14 +238,16 @@ export function extractExamples(
     }
   }
   const priority: Record<LabelSource, number> = {
+    'blind-cell-verdict': 3,
     'cell-decision': 3,
     'named-revision': 2,
     comment: 1,
     'synthetic-reverse': 0,
   }
   const groupsToExtract: Candidate[][] = []
-  for (const candidates of evidence.values()) {
+  for (const [version, candidates] of evidence) {
     const rank = Math.max(...candidates.map((c) => priority[c.labelSource]))
+    if (rank < priority['cell-decision'] && blindVersions.has(version)) continue
     const selected = candidates.filter((c) => priority[c.labelSource] === rank)
     if (options.sources && !options.sources.includes(selected[0].labelSource))
       continue
@@ -235,6 +266,8 @@ export function extractExamples(
       groupsToExtract.push(selected)
     }
   }
+  if (!options.sources || options.sources.includes('blind-cell-verdict'))
+    groupsToExtract.push(...blind.values())
   for (const selected of groupsToExtract) {
     if (new Set(selected.map((c) => c.accepted)).size > 1) {
       issues.push({
@@ -311,6 +344,7 @@ export function extractExamples(
       const provenance: TrainingExample['provenance'] = {
         source,
         labelSource: candidate.labelSource,
+        ...(candidate.reviewer ? { reviewer: candidate.reviewer } : {}),
         recordIds: [...new Set(selected.flatMap((c) => c.recordIds))].sort(),
         cellIds: [candidate.cellId],
         start,
@@ -332,7 +366,11 @@ export function extractExamples(
         provenance,
       })
       // Synthetic reversal is opt-in compatibility, never an automatic label.
-      if (options.syntheticReverse && candidate.accepted) {
+      if (
+        options.syntheticReverse &&
+        candidate.accepted &&
+        !candidate.reviewer
+      ) {
         const reverse = contentRecords(
           planContentExample({
             initial: final,
