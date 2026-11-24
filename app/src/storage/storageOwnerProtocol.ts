@@ -46,6 +46,7 @@ export const STORAGE_METHODS = [
   'loadOperationLogSnapshot',
   'listMountedRubrics',
   'readGradingInstructions',
+  'resolveGradingInstructions',
   'trainingExampleJob',
   'saveContent',
   'resolveConflictWithLocal',

@@ -1025,6 +1025,34 @@ describe('LocalNotebooks operation-log storage', () => {
     expect(driveStore.getVersionMetadata).not.toHaveBeenCalled()
   })
 
+  it('resolves active and legacy grading instructions from the saved journal', async () => {
+    const store = createTestStore({}, { operationLogStorage: new MemoryOperationLogStorage() })
+    await store.folders.put({ id: LOCAL_FOLDER_URI, name: 'Local Notebooks', remoteId: '',
+      children: [], lastSynced: '' })
+    const { uri } = await store.create(LOCAL_FOLDER_URI, 'prompt.runme')
+    const writer = await store.createOperationLogSaveStore(uri, { actorId: 'test' })
+    const marker = '<!-- runme:active-grading-instructions -->'
+    const write = async (...values: string[]) => writer.save(uri, create(parser_pb.NotebookSchema, {
+      cells: values.map((value, i) => create(parser_pb.CellSchema, {
+        kind: parser_pb.CellKind.MARKUP, refId: 'prompt_' + i, languageId: 'markdown', value,
+      })),
+    }))
+    await write(' archived ', 'old prompt\n')
+    expect(await store.resolveGradingInstructions(uri, [uri])).toEqual({
+      instructions: ' archived \n\nold prompt\n', selectedCellId: null, sourceCount: 2,
+    })
+    await write('archived', marker + '\r\n  keep  internal\nspacing  ', 'experiment')
+    expect(await store.resolveGradingInstructions(uri, [uri])).toEqual({
+      instructions: 'keep  internal\nspacing', selectedCellId: 'prompt_1', sourceCount: 1,
+    })
+    await write('archive', marker + '\n  ')
+    await expect(store.readGradingInstructions(uri, [uri])).rejects.toThrow('empty')
+    await write(marker + '\none', marker + '\ntwo')
+    await expect(store.readGradingInstructions(uri, [uri])).rejects.toThrow('Multiple active')
+    await write(marker + '\none\n' + marker)
+    await expect(store.readGradingInstructions(uri, [uri])).rejects.toThrow('Duplicate')
+  })
+
   it('adapts editor snapshots into appended cell operations', async () => {
     const operationLogStorage = new MemoryOperationLogStorage()
     const store = createTestStore({}, { operationLogStorage })

@@ -110,6 +110,7 @@ const DEFAULT_SANDBOX_ALLOWED_METHODS = [
   'notebookDiff.restoreAllDeletedCells',
   'notebookDiff.help',
   'trainingExamples.extract',
+  'suggestionGrader.inspectInstructions',
   'suggestionGrader.getSettings',
   'suggestionGrader.setSettings',
   'suggestionGrader.grade',
@@ -537,6 +538,7 @@ export function buildSandboxSrcDoc(options: {
           help: () => hostCall("trainingExamples.help", []),
         };
         const suggestionGrader = {
+          inspectInstructions: () => hostCall("suggestionGrader.inspectInstructions", []),
           getSettings: () => hostCall("suggestionGrader.getSettings", []),
           setSettings: (args) => hostCall("suggestionGrader.setSettings", [args]),
           grade: (args) => hostCall("suggestionGrader.grade", [args]),

@@ -6,6 +6,7 @@ import {
   gradeExample,
   gradePhrase,
   gradeSuggestion,
+  inspectInstructions,
   saveGraderSettings,
 } from './suggestionGrader'
 import { prepareSuggestionInput } from './suggestionGraderInput'
@@ -23,6 +24,7 @@ export function createSuggestionGraderApi(deps: {
     gradePhrase: (input: Parameters<typeof gradePhrase>[0]) =>
       gradePhrase(input, deps.signal),
     getSettings: getGraderSettings,
+    inspectInstructions,
     // A sandbox caller may update preferences but cannot authorize a different vault secret.
     setSettings(input: Parameters<typeof saveGraderSettings>[0]) {
       const selected = getGraderSettings().keyName
@@ -57,6 +59,7 @@ export function createSuggestionGraderApi(deps: {
     },
     help: () =>
       [
+        'await suggestionGrader.inspectInstructions() // native prompt SHA-256, sourceCount, selectedCellId and instructionsUri; free of inference calls',
         'suggestionGrader.getSettings() // no secrets returned',
         'suggestionGrader.setSettings({enabled, instructionsUri, organization, project}) // select the Key Vault entry in AI grader settings',
         'await suggestionGrader.grade({target:{uri}, comparison:{startRevisionId,endRevisionId}, cellId, requestText?}) // sends content to OpenAI; advisory only',

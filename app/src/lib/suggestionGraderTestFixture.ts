@@ -19,7 +19,7 @@ export function mockGraderSources() {
   ])
   const previous = appState.localNotebooks
   appState.setLocalNotebooks({
-    readGradingInstructions: read,
+    resolveGradingInstructions: async (...args: unknown[]) => ({ instructions: await read(...args), sourceCount: 1, selectedCellId: null }),
     listMountedRubrics: async () => ({rows:[{uri:'local://file/rules', name:'rules.runme', folder:'Editorial'}]}),
     subscribeSync: () => () => {},
   } as unknown as LocalNotebooks)

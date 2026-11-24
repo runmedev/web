@@ -1,4 +1,5 @@
 import { LOCAL_FOLDER_URI } from '../storage/local'
+import { sha256Text } from './markdown/renderedMarkdownProjection'
 import { keyVault } from './keyvault/store'
 import { request } from './openaiTraining'
 import { appState } from './runtime/AppState'
@@ -115,11 +116,23 @@ export async function* listRubrics(signal: AbortSignal) {
   } while (after && !signal.aborted)
 }
 
-export async function readRubric(uri: string, flushEditor = true) {
+async function resolveRubric(uri: string, flushEditor = true) {
   const store = appState.localNotebooks
   if (!store) throw new Error('Local notebook storage is unavailable.')
   if (flushEditor) await appState.flushOpenNotebook?.(uri)
-  return store.readGradingInstructions(uri, rubricRoots())
+  return store.resolveGradingInstructions(uri, rubricRoots())
+}
+
+export async function readRubric(uri: string, flushEditor = true) {
+  return (await resolveRubric(uri, flushEditor)).instructions
+}
+
+/** Fingerprint the configured native prompt without resolving credentials or grading. */
+export async function inspectInstructions() {
+  const instructionsUri = readSettings().instructionsUri
+  if (!instructionsUri) throw new Error('Select a mounted instructions notebook.')
+  const { instructions, sourceCount, selectedCellId } = await resolveRubric(instructionsUri)
+  return { instructionsUri, sha256: await sha256Text(instructions), sourceCount, selectedCellId }
 }
 
 export interface GraderPrediction {

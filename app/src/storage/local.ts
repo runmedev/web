@@ -3659,17 +3659,30 @@ export class LocalNotebooks extends Dexie {
   }
 
   async readGradingInstructions(uri: string, mountedRoots: string[]): Promise<string> {
+    return (await this.resolveGradingInstructions(uri, mountedRoots)).instructions
+  }
+
+  /** Resolve the selected prompt and its provenance from the same OPFS snapshot. */
+  async resolveGradingInstructions(uri: string, mountedRoots: string[]) {
     const file = await this.files.get(uri)
     if (!file || await this.mountedRubricFolder(file, new Set(mountedRoots)) === undefined)
       throw new Error('Mount and sync the instructions notebook in Explorer.')
     const notebook = await this.loadOperationLogSnapshotInner(uri)
-    const text = notebook.cells
-      .filter(cell => cell.kind === parser_pb.CellKind.MARKUP &&
-        (!cell.languageId || cell.languageId === 'markdown') && cell.value.trim())
-      .map(cell => cell.value)
-      .join('\n\n')
-    if (!text) throw new Error('Add Markdown instructions to the selected notebook.')
-    return text
+    const markdown = notebook.cells.filter(cell => cell.kind === parser_pb.CellKind.MARKUP &&
+      (!cell.languageId || cell.languageId === 'markdown') && cell.value.trim())
+    const marker = /^<!-- runme:active-grading-instructions -->[^\S\r\n]*(?:\r?\n|$)/u
+    const active = markdown.filter(cell => marker.test(cell.value.trimStart()))
+    if (active.length > 1) throw new Error('Multiple active grading instructions cells.')
+    if (active.length) {
+      const cell = active[0]
+      const instructions = cell.value.trimStart().replace(marker, '').trim()
+      if (!instructions) throw new Error('The active grading instructions cell is empty.')
+      if (instructions.split(/\r?\n/).some(line => marker.test(line.trim()))) throw new Error('Duplicate active grading instructions marker.')
+      return { instructions, sourceCount: 1, selectedCellId: cell.refId }
+    }
+    if (!markdown.length) throw new Error('Add Markdown instructions to the selected notebook.')
+    return { instructions: markdown.map(cell => cell.value).join('\n\n'),
+      sourceCount: markdown.length, selectedCellId: null }
   }
 
   private async loadOperationLogSnapshotInner(

@@ -679,6 +679,8 @@ async function handleSandboxAppKernelBridgeCall({
       return notebookDiffApi.help()
     case 'trainingExamples.extract':
       return globals.trainingExamples.extract(args[0] as any)
+    case 'suggestionGrader.inspectInstructions':
+      return globals.suggestionGrader.inspectInstructions()
     case 'suggestionGrader.getSettings':
       return globals.suggestionGrader.getSettings()
     case 'suggestionGrader.setSettings':
