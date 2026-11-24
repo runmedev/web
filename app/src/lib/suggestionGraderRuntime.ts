@@ -54,7 +54,8 @@ export function createSuggestionGraderApi(deps: {
         prepareSuggestionInput(preview, args.cellId),
         deps.signal,
         undefined,
-        args.requestText
+        args.requestText ?? (preview.proposalRequest && preview.proposalRequest.source !== 'unresolved'
+          ? preview.proposalRequest.text : undefined)
       )
     },
     help: () =>

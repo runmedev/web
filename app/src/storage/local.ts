@@ -2356,7 +2356,8 @@ export class LocalNotebooks extends Dexie {
       initialDocument?: string
     } = {}
   ): Promise<{
-    save(saveUri: string, notebook: parser_pb.Notebook): Promise<void>
+    supportsProposalRequest: true
+    save(saveUri: string, notebook: parser_pb.Notebook, proposalRequest?: RunmeOperation['proposal_request']): Promise<void>
     getObservedOperationHeads(): string[]
     initialNotebook: parser_pb.Notebook
   }> {
@@ -2384,10 +2385,11 @@ export class LocalNotebooks extends Dexie {
     return {
       // Render the same captured history used as the first save baseline. Keep
       // it detached because editors mutate their notebook model in place.
+      supportsProposalRequest: true,
       initialNotebook: cloneNotebook(previous),
       getObservedOperationHeads: () =>
         snapshotHeads(view.operations, captureReviewRevision(view.operations)),
-      save: async (saveUri: string, notebook: parser_pb.Notebook) => {
+      save: async (saveUri, notebook, proposalRequest) => {
         if (saveUri !== uri) {
           throw new Error(
             `Operation-log save URI changed from ${uri} to ${saveUri}`
@@ -2407,6 +2409,7 @@ export class LocalNotebooks extends Dexie {
                 )
               }
               created = await buildOperationLogDiff({
+                proposalRequest,
                 previous,
                 next,
                 observedOperations: view.operations,

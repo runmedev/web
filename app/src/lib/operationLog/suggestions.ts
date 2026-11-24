@@ -1,3 +1,4 @@
+import { type RequestEvidence, resolveProposalRequest } from './proposalRequest'
 import type { parser_pb } from '../../runme/client'
 import { computeNotebookDiff } from '../notebookDiff/diff'
 import type { CellDiff, NotebookDiff } from '../notebookDiff/model'
@@ -22,6 +23,7 @@ const SUGGESTIBLE_KINDS = new Set([
 
 export interface OperationLogSuggestion {
   id: string
+  proposalRequest?: RequestEvidence
   actorId: string
   createdAt: string
   operationIds: string[]
@@ -132,6 +134,9 @@ export function buildOperationLogSuggestions(
     })
     return {
       id,
+      ...(group[0].proposal_request === undefined ? {} : {
+        proposalRequest: resolveProposalRequest(group[0].proposal_request, before, group[0].deps)
+      }),
       actorId: group[0].actor_id,
       createdAt: group[0].created_at,
       operationIds: group.map((operation) => operation.op_id),

@@ -484,7 +484,7 @@ export function createAppJsGlobals({
     listNotebooks,
     refreshNotebook,
     requestNotebookWriteAccess,
-    gradeUpdate: (before, after) => gradeNotebookUpdate(before, after, signal),
+    gradeUpdate: (before, after, requestText) => gradeNotebookUpdate(before, after, signal, requestText),
   })
   const notebookDiffApi = createNotebookDiffRuntimeApi({
     notebooksApi,

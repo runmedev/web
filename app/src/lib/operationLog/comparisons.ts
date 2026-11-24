@@ -1,9 +1,13 @@
 import md5 from 'md5'
+import { resolveProposalRequest, type RequestEvidence } from './proposalRequest'
+import { isSuggestibleOperation } from './suggestions'
+import { ancestorClosure } from './versions'
 
 import { withCellReviewKeys } from './cellReviewIdentity'
 import { buildReviewRounds } from './legacyReviews'
 import { committedOperationIds, orderOperationSet } from './order'
 import {
+  changesNotebook,
   type Attribution,
   type CommentRecord,
   type ComparisonContext,
@@ -57,7 +61,23 @@ export function previewComparison(
     before,
     after
   )
+  // A range spanning several suggestions has no unique initiating request.
+  const startIds = new Set(start.operationIds)
+  const endIds = new Set(end.operationIds)
+  const delta = operations.filter(op => endIds.has(op.op_id) && !startIds.has(op.op_id) &&
+    (changesNotebook(op) || op.kind === 'page.set'))
+  const bound = delta.find(op => op.proposal_request !== undefined && isSuggestibleOperation(op))
+  let proposalRequest: RequestEvidence | undefined
+  if (bound?.suggestion_id && delta.every(op => op.suggestion_id === bound.suggestion_id)) {
+    const group = operations.filter(op => op.suggestion_id === bound.suggestion_id && isSuggestibleOperation(op))
+    const ancestors = new Set(ancestorClosure(operations, bound.deps).map(op => op.op_id))
+    if (group.every(op => endIds.has(op.op_id) && !startIds.has(op.op_id)) &&
+        operations.every(op => !changesNotebook(op) || startIds.has(op.op_id) === ancestors.has(op.op_id))) {
+      proposalRequest = resolveProposalRequest(bound.proposal_request, before, bound.deps)
+    }
+  }
   return {
+    ...(proposalRequest && { proposalRequest }),
     start,
     end,
     before,

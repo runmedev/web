@@ -174,7 +174,9 @@ function NotebookComparisonFlow({
   // Associate supplied evidence with this notebook and comparison only.
   const requestKey = JSON.stringify([docUri, identity])
   const [request, setRequest] = useState({ key: '', text: '' })
-  const requestText = request.key === requestKey ? request.text : ''
+  const evidence = preview?.proposalRequest
+  const boundText = evidence && evidence.source !== 'unresolved' ? evidence.text : ''
+  const requestText = request.key === requestKey ? request.text : boundText
   const [blind, setBlind] = useState(() => sessionStorage.getItem('runme.blind-cell-review') === 'true')
   const [blindCell, setBlindCell] = useState('')
   const [recorded, setRecorded] = useState<string[]>([])
@@ -438,6 +440,17 @@ function NotebookComparisonFlow({
             <p role="alert" className="my-2 text-sm text-red-700">
               {error}
             </p>
+          )}
+          {preview && (
+            <>
+              <p className="text-sm">{evidence?.source === 'notebook-cell'
+                ? 'Request source: Markdown cell ' + evidence.cellId + ' at the proposal base.'
+                : evidence?.source === 'caller-supplied' ? 'Request source: supplied by the suggestion writer.'
+                : evidence ? 'The linked request could not be resolved.'
+                : 'No originating request is bound to this comparison.'}
+                {request.key === requestKey && ' A reviewer override is active.'}</p>
+              {blind && boundText && <p className="whitespace-pre-wrap">{boundText}</p>}
+            </>
           )}
           {preview && !blind && (
             <>

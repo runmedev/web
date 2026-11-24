@@ -1,3 +1,4 @@
+import type { ProposalRequest } from './operationLog/proposalRequest'
 import { Code } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/code_pb'
 import { clone, create } from '@bufbuild/protobuf'
 import {
@@ -68,7 +69,8 @@ import { showToast } from './toast'
 export interface NotebookSaveStore {
   dispose?(): void
   getObservedOperationHeads?(): string[]
-  save(uri: string, notebook: parser_pb.Notebook): Promise<unknown>
+  supportsProposalRequest?: boolean
+  save(uri: string, notebook: parser_pb.Notebook, proposalRequest?: ProposalRequest): Promise<unknown>
 }
 
 export type NotebookSnapshot = {
@@ -640,12 +642,16 @@ export class NotebookData {
     return this.snapshotCache
   }
 
-  async flushPendingPersist(): Promise<void> {
+  supportsProposalRequest(): boolean {
+    return this.notebookStore?.supportsProposalRequest === true
+  }
+
+  async flushPendingPersist(proposalRequest?: ProposalRequest): Promise<void> {
     if (this.persistTimer) {
       clearTimeout(this.persistTimer)
       this.persistTimer = null
     }
-    await this.persist({ throwOnError: true })
+    await this.persist({ throwOnError: true, proposalRequest })
   }
 
   /**
@@ -2124,16 +2130,18 @@ export class NotebookData {
   }
 
   private async persist({
-    throwOnError = false,
-  }: { throwOnError?: boolean } = {}): Promise<void> {
+    throwOnError = false, proposalRequest,
+  }: { throwOnError?: boolean; proposalRequest?: ProposalRequest } = {}): Promise<void> {
     if (this.isReadOnly() || !this.notebookStore) {
       return
     }
     const store = this.notebookStore
+    const snapshot = clone(parser_pb.NotebookSchema, this.notebook)
     const save = this.persistInFlight
       .catch(() => undefined)
       .then(async () => {
-        await store.save(this.uri, this.notebook)
+        if (proposalRequest) await store.save(this.uri, snapshot, proposalRequest)
+        else await store.save(this.uri, snapshot)
       })
     this.persistInFlight = save.catch((error) => {
       console.error('NotebookData failed to persist notebook', {

@@ -159,7 +159,7 @@ export class EditorSaveSession {
   /** Capture at call time: keystrokes during an acknowledgement wait belong to
    * the next save. Serializing also prevents overlapping actor sequence ranges.
    */
-  save(saveUri: string, notebook: parser_pb.Notebook): Promise<void> {
+  save(saveUri: string, notebook: parser_pb.Notebook, proposalRequest?: RunmeOperation['proposal_request']): Promise<void> {
     if (saveUri !== this.uri)
       return Promise.reject(
         new Error(
@@ -173,6 +173,7 @@ export class EditorSaveSession {
       .then(async () => {
         await this.commitPending()
         const operations = await buildOperationLogDiff({
+          proposalRequest,
           previous: this.baseline,
           next,
           observedOperations: this.observed,

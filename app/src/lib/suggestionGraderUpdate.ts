@@ -12,7 +12,8 @@ import { prepareSuggestionInput } from './suggestionGraderInput'
 export async function gradeNotebookUpdate(
   before: NotebookDocument,
   after: NotebookDocument,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  requestText?: string
 ): Promise<NotebookCellGrade[]> {
   const preview = {
     before: before.notebook,
@@ -51,7 +52,7 @@ export async function gradeNotebookUpdate(
         continue
       }
       try {
-        const prediction = await gradeSuggestion(input, signal, await snapshot)
+        const prediction = await gradeSuggestion(input, signal, await snapshot, requestText)
         results[index] = { cellId, status: 'graded', ...prediction }
       } catch (error) {
         results[index] = {

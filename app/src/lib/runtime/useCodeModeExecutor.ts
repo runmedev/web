@@ -26,6 +26,7 @@ type CodeModeNotebookAdapterSource = Pick<
       | 'isReleasePending'
       | 'isReviewPending'
       | 'isReadOnly'
+      | 'supportsProposalRequest'
       | 'flushPendingPersist'
       | 'getSnapshot'
       | 'setMetadataProperties'
@@ -51,6 +52,7 @@ export function createCodeModeNotebookAdapter(
     removeCell: data.removeCell?.bind(data),
     getSnapshot: data.getSnapshot?.bind(data),
     setMetadataProperties: data.setMetadataProperties?.bind(data),
+    supportsProposalRequest: data.supportsProposalRequest?.bind(data),
     flushPendingPersist: data.flushPendingPersist?.bind(data),
     loadNotebook: data.loadNotebook?.bind(data),
   }

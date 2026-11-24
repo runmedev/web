@@ -1,3 +1,4 @@
+import { isSuggestibleOperation } from './suggestions'
 import { clone, create, toJsonString } from '@bufbuild/protobuf'
 
 import {
@@ -28,6 +29,7 @@ export interface OperationLogDiffInput {
   observedOperations: RunmeOperation[]
   actorId: string
   firstActorSequence: number
+  proposalRequest?: RunmeOperation['proposal_request']
   createdAt?: () => string
 }
 
@@ -127,6 +129,7 @@ export async function buildOperationLogDiff({
   observedOperations,
   actorId,
   firstActorSequence,
+  proposalRequest,
   createdAt = () => new Date().toISOString(),
 }: OperationLogDiffInput): Promise<RunmeOperation[]> {
   const operations = [...observedOperations]
@@ -402,6 +405,9 @@ export async function buildOperationLogDiff({
     }
   }
 
+  // One binding belongs to the first authored operation of this immutable group.
+  const first = created.find(isSuggestibleOperation)
+  if (proposalRequest && first) first.proposal_request = proposalRequest
   return created
 }
 
