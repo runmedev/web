@@ -159,6 +159,7 @@ const DEFAULT_SANDBOX_ALLOWED_METHODS = [
   'credentials.google.setServiceAccountFromFilePath',
   'drive.authorize',
   'drive.refreshAuth',
+  'drive.readJournal',
   'drive.list',
   'drive.search',
   'drive.create',
@@ -619,6 +620,7 @@ export function buildSandboxSrcDoc(options: {
         const drive = {
           authorize: (options) => hostCall("drive.authorize", [options]),
           refreshAuth: (options) => hostCall("drive.refreshAuth", [options]),
+          readJournal: (args) => hostCall("drive.readJournal", [args]),
           list: (folder) => hostCall("drive.list", [folder]),
           search: (request) => hostCall("drive.search", [request]),
           create: (folder, name) => hostCall("drive.create", [folder, name]),
@@ -630,6 +632,7 @@ export function buildSandboxSrcDoc(options: {
           help: () => {
             consoleProxy.log("drive.authorize({ mode?, prompt? })");
             consoleProxy.log("drive.refreshAuth({ mode?, prompt? })");
+            consoleProxy.log("drive.readJournal({fileId, revisionId?, maxBytes?}) returns {text, fileId, revisionId, byteCount, sha256}. Default and maximum 16 MiB. Omit revisionId for a stable head.");
             consoleProxy.log("drive.list(folderIdOrUri)");
             consoleProxy.log("drive.search(filesListRequest)");
             consoleProxy.log("drive.create(folderIdOrUri, name)");

@@ -572,6 +572,8 @@ async function handleSandboxAppKernelBridgeCall({
           : undefined,
       }
     }
+    case 'drive.readJournal':
+      return globals.drive.readJournal(args[0] as Parameters<typeof globals.drive.readJournal>[0])
     case 'drive.list':
       return listDriveFolderItems(String(args[0] ?? ''))
     case 'drive.search':

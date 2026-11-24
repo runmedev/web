@@ -5,6 +5,7 @@ import { OidcConfig, oidcConfigManager } from '../../auth/oidcConfig'
 import { clearRunnerAuth, getRunnerAuthStatus } from '../../auth/runnerAuth'
 import { parser_pb } from '../../runme/client'
 import {
+  type ReadJournalInput,
   driveFileUrl,
   driveFolderUrl,
   isDriveItemUri,
@@ -2095,6 +2096,10 @@ export function createAppJsGlobals({
       },
     },
     drive: {
+      readJournal: (input: ReadJournalInput) => {
+        if (!appState.driveNotebookStore) throw new Error('Google Drive store is not initialized')
+        return appState.driveNotebookStore.readJournal(input)
+      },
       authorize: startGoogleDriveOAuthForRuntime,
       refreshAuth: startGoogleDriveOAuthForRuntime,
       list: async (folder: string) => {
@@ -2219,6 +2224,7 @@ export function createAppJsGlobals({
       },
       help: () => {
         return [
+          'drive.readJournal({fileId, revisionId?, maxBytes?}) - Read exact UTF-8 .runme media (16 MiB limit). Returns {text, fileId, revisionId, byteCount, sha256}. Omit revisionId for a stable head.',
           'drive.list(folder)            - List Drive items in a folder',
           'drive.search(request)         - Run a Google Drive files.list request with native q/list parameters',
           'drive.authorize(options?)      - Start a fresh Google Drive OAuth flow; options: { mode?, prompt? }',

@@ -370,3 +370,24 @@ app.setConfig(app.getDefaultConfigUrl())
 - Prefer `drive.search(...)` over DOM inspection when automation knows a Drive file
   name or can express the intended file with the Drive query grammar. Resolve a
   unique result, then pass its `uri` to `notebooks.open(...)`.
+
+### Read an original Drive journal
+
+An authorized AppKernel cell can read a Drive file directly, including a file
+in a shared drive. Supply the exact Drive file ID. To reproduce an inventory
+entry, also supply its Drive revision ID.
+
+```js
+const { text, byteCount, sha256, revisionId } = await drive.readJournal({
+  fileId: sourceDriveId,
+  revisionId: inventoryRevisionId,
+})
+```
+
+The result includes the file ID, original UTF-8 text, byte count, and lowercase
+SHA-256 hex digest. The default and maximum size is 16 MiB. Set `maxBytes` to a
+smaller positive number to limit a read. Omitting `revisionId` reads the current
+head and checks Drive metadata before and after downloading. A changed head or
+unavailable requested revision raises an error. The returned revision ID is
+`null` when Drive provides only a version or checksum for the head. This method
+uses read-only Drive requests and works independently of the local notebook mirror.
