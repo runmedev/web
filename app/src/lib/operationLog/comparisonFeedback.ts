@@ -9,7 +9,12 @@ import {
 import { materializeOperationLog } from './materialize'
 import { materializedLogToNotebook } from './notebook'
 import type { Anchor, Attribution, ComparisonContext } from './records'
-import { codePointRange, snapshotHeads } from './versions'
+import {
+  codePointRange,
+  exactSuggestionScope,
+  resolveVersion,
+  snapshotHeads,
+} from './versions'
 
 /** Public comparison identity: browsing is read-only; feedback freezes this scope. */
 export type ComparisonSelection = {
@@ -220,12 +225,10 @@ async function freezeComparison(
   }
 }
 
-export async function recordBlindCellVerdict(
-  store: LocalNotebooks,
-  uri: string,
-  input: ComparisonAssessment & { cellId: string }
+function requireBlindReviewer(
+  author: Attribution | undefined,
+  outcome: ComparisonAssessment['outcome']
 ) {
-  const { author, cellId, outcome } = input
   if (
     author?.kind !== 'human' ||
     author.source !== 'google-drive' ||
@@ -236,6 +239,57 @@ export async function recordBlindCellVerdict(
     )
   if (!['good_enough', 'needs_more_work'].includes(outcome))
     throw new Error('Invalid blind verdict')
+}
+
+export async function recordBlindSuggestionVerdict(
+  store: LocalNotebooks,
+  uri: string,
+  input: ComparisonAssessment
+) {
+  const { author, outcome } = input
+  requireBlindReviewer(author, outcome)
+  const preview = await store.previewNotebookComparison(uri, input)
+  const cells = preview.diff.cells
+    .filter((row) => row.kind !== 'unchanged')
+    .map((row) => (row.compareCell ?? row.baseCell)!.refId)
+  const comparison = await freezeComparison(store, uri, {
+    ...input,
+    cellIds: cells,
+  })
+  const history = parseOperationLog(await store.loadContent(uri)).operations
+  const binding = exactSuggestionScope(
+    history,
+    resolveVersion(history, comparison.start),
+    resolveVersion(history, comparison.end),
+    cells
+  )
+  return store.addAnchoredComment(uri, {
+    author,
+    comparison,
+    content:
+      outcome === 'good_enough'
+        ? 'Keep suggestion as submitted'
+        : 'Request changes to suggestion',
+    anchors: [
+      { kind: 'notebook', version: comparison.start },
+      { kind: 'notebook', version: comparison.end },
+    ],
+    assessment: {
+      kind: 'scope',
+      reviewMode: 'blind-suggestion',
+      outcome,
+      ...binding,
+    },
+  })
+}
+
+export async function recordBlindCellVerdict(
+  store: LocalNotebooks,
+  uri: string,
+  input: ComparisonAssessment & { cellId: string }
+) {
+  const { author, cellId, outcome } = input
+  requireBlindReviewer(author, outcome)
   const selection = { ...input, cellIds: [cellId] }
   const preview = await store.previewNotebookComparison(uri, selection)
   const row = preview.diff.cells.find(

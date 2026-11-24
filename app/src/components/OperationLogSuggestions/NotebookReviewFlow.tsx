@@ -29,6 +29,7 @@ import {
 import { type NotebookComparison } from '../../lib/operationLog/comparisons'
 import type { DiffCommentTarget } from '../../lib/operationLog/diffCommentAnchor'
 import {
+  recordBlindSuggestionVerdict,
   recordBlindCellVerdict,
   assessComparison,
   commentOnComparison,
@@ -180,7 +181,8 @@ function NotebookComparisonFlow({
   const changedRows = preview?.diff.cells.filter(row => row.kind !== 'unchanged') ?? []
   const blindRow = changedRows.find(row => row.id === blindCell) ?? changedRows[0]
   const blindCellId = (blindRow?.compareCell ?? blindRow?.baseCell)?.refId
-  const verdictKey = JSON.stringify([docUri,identity,blindCellId])
+  const wholeSuggestion = blindCell === 'whole-suggestion' && changedRows.length > 1
+  const verdictKey = JSON.stringify([docUri,identity,wholeSuggestion ? 'whole-suggestion' : blindCellId])
   const predictions = useSuggestionPredictions(
     blind ? undefined : preview,
     active && !blind,
@@ -527,19 +529,22 @@ function NotebookComparisonFlow({
           blindRow && blindCellId ? (
             <section className="space-y-4" aria-label="Blind cell review">
               <label className="block">Changed cell
-                <select value={blindRow.id} disabled={busy} onChange={event => setBlindCell(event.target.value)}>
+                <select value={wholeSuggestion ? 'whole-suggestion' : blindRow.id} disabled={busy} onChange={event => setBlindCell(event.target.value)}>
+                  {changedRows.length > 1 && <option value="whole-suggestion">Entire suggestion</option>}
                   {changedRows.map(row => <option key={row.id} value={row.id}>
                     Cell {preview.diff.cells.indexOf(row)+1} · {row.kind}
                   </option>)}
                 </select>
               </label>
-              <ChangedCell row={blindRow} />
+              {wholeSuggestion ? changedRows.map(row => <ChangedCell key={row.id} row={row} />) : <ChangedCell row={blindRow} />}
               <p className="text-sm">Both choices keep the proposed text.</p>
-              {revealed.current.has(cellPairKey(blindCellId)) ? <p>A prediction was shown for this cell comparison. Select another comparison for blind review.</p> : recorded.includes(verdictKey) ? <p role="status">Verdict recorded.</p> : (
+              {(wholeSuggestion ? changedRows : [blindRow]).some(row => revealed.current.has(cellPairKey((row.compareCell ?? row.baseCell)!.refId))) ? <p>A prediction was shown for this cell comparison. Select another comparison for blind review.</p> : recorded.includes(verdictKey) ? <p role="status">Verdict recorded.</p> : (
                 <div className="flex gap-2">
                   {(['good_enough','needs_more_work'] as const).map(outcome => (
                     <button key={outcome} className={button} disabled={busy || readOnly} onClick={() => void run(async () => {
-                      await recordBlindCellVerdict(store, docUri, {...selection(preview), cellId:blindCellId, outcome, author:await author()})
+                      const input = {...selection(preview), outcome, author:await author()}
+                      if (wholeSuggestion) await recordBlindSuggestionVerdict(store, docUri, input)
+                      else await recordBlindCellVerdict(store, docUri, {...input,cellId:blindCellId})
                       setRecorded(old => [...old, verdictKey])
                     })}>{outcome === 'good_enough' ? 'Keep as submitted' : 'Request changes'}</button>
                   ))}

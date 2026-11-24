@@ -71,6 +71,13 @@ export type Assessment =
       outcome: 'good_enough' | 'needs_more_work'
       reviewMode?: 'blind'
     }
+  | {
+      kind: 'scope'
+      outcome: 'good_enough' | 'needs_more_work'
+      reviewMode: 'blind-suggestion'
+      suggestion_id: string
+      operation_ids: string[]
+    }
   | { kind: 'cell'; cell_id: string; decision: 'accept' | 'undo' }
 
 export interface CommentRecord extends CausalRecord {

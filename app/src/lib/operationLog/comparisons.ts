@@ -86,6 +86,14 @@ export interface NotebookComparison {
     | 'comment'
     | 'approve'
     | 'request_changes'
+  blindSuggestionVerdicts?: Array<{
+    suggestionId: string
+    operationIds: string[]
+    recordId: string
+    outcome: 'good_enough' | 'needs_more_work'
+    author: Attribution
+    comparison: ComparisonContext
+  }>
   cellDecisions: Array<{
     cellId: string
     decision: 'accept' | 'undo'
@@ -172,6 +180,19 @@ export function buildComparisons(
       comparison.threadIds.push(record.thread_id)
     if (record.assessment?.kind === 'scope')
       comparison.outcome = record.assessment.outcome
+    if (
+      record.assessment?.kind === 'scope' &&
+      record.assessment.reviewMode === 'blind-suggestion'
+    ) {
+      ;(comparison.blindSuggestionVerdicts ??= []).push({
+        suggestionId: record.assessment.suggestion_id,
+        operationIds: record.assessment.operation_ids,
+        recordId: record.op_id,
+        outcome: record.assessment.outcome,
+        author: record.author,
+        comparison: context,
+      })
+    }
     if (record.assessment?.kind === 'cell')
       comparison.cellDecisions.push({
         cellId: record.assessment.cell_id,

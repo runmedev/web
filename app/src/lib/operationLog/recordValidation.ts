@@ -64,17 +64,28 @@ export function validateRecordShape(value: any): void {
     const a = value.assessment
     if (
       a.reviewMode !== undefined &&
-      (a.reviewMode !== 'blind' ||
+      (!['blind', 'blind-suggestion'].includes(a.reviewMode) ||
         a.kind !== 'scope' ||
-        value.comparison?.cell_ids?.length !== 1 ||
+        (a.reviewMode === 'blind'
+          ? value.comparison?.cell_ids?.length !== 1
+          : !(value.comparison?.cell_ids?.length >= 2)) ||
         value.author.kind !== 'human' ||
         value.author.source !== 'google-drive' ||
         typeof value.author.authenticatedPrincipal !== 'string' ||
         !value.author.authenticatedPrincipal.trim())
     )
       throw new Error(
-        'Blind verdict requires one cell and an authenticated human reviewer'
+        'Blind verdict requires the selected review scope and an authenticated human reviewer'
       )
+    if (a.reviewMode === 'blind-suggestion') {
+      if (
+        value.parent_comment_id ||
+        typeof a.suggestion_id !== 'string' ||
+        !a.suggestion_id
+      )
+        throw new Error('Expected an exact suggestion ID on a root verdict')
+      stringSet(a.operation_ids, 'suggestion operations')
+    }
     if (
       a.kind === 'scope' &&
       ['good_enough', 'needs_more_work'].includes(a.outcome)

@@ -432,3 +432,15 @@ request. Supply each of the three labels exactly once in the desired order.
 The result contains `choice`, `probabilities`, `model`, `rubricVersion`, and
 `requestId`. The probability map contains only the labels supplied by Decisions.
 An absent distribution or request ID is returned as `null`.
+
+For an edit spanning several cells, enable **Blind cell review**, select the
+revisions immediately before and after one suggestion, and choose **Entire
+suggestion** in the changed-cell picker. Review every displayed diff, then
+choose **Keep as submitted** or **Request changes**. Runme checks the reviewed
+cell set, the original suggestion ID, and its complete operation set against
+the journal before recording the verdict. Both choices preserve the edits.
+
+Read whole-suggestion verdicts with
+`(await comparisons.list({target: {uri}})).flatMap(c => c.blindSuggestionVerdicts ?? [])`.
+Each verdict includes the reviewer, outcome, assessment record ID, suggestion ID,
+all original operation IDs, and the comparison's start, end, and cell IDs.
