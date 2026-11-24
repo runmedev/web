@@ -683,6 +683,8 @@ async function handleSandboxAppKernelBridgeCall({
       return globals.suggestionGrader.getSettings()
     case 'suggestionGrader.setSettings':
       return globals.suggestionGrader.setSettings(args[0] as any)
+    case 'suggestionGrader.compareVersions':
+      return globals.suggestionGrader.compareVersions(args[0] as Parameters<typeof globals.suggestionGrader.compareVersions>[0])
     case 'suggestionGrader.gradeExample':
       return globals.suggestionGrader.gradeExample(args[0] as any)
     case 'suggestionGrader.gradePhrase':

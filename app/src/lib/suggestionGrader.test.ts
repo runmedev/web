@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { keyVault } from './keyvault/store'
 import {
+  compareVersions,
   getGraderSettings,
   gradeExample,
   gradePhrase,
@@ -299,4 +300,79 @@ it('uses an imported session key for a Decisions call with a locked vault', asyn
     keyVault.clearSessionKey(settings.keyName)
   }
   expect(getGraderSettings().hasSessionKey).toBe(false)
+})
+
+it('sends one pairwise question in the requested order and preserves all evidence', async () => {
+  mockGraderSources()
+  saveGraderSettings(settings)
+  const args: Parameters<typeof compareVersions>[0] = {
+    versionA: '\n---RUNME-0---\r\nVersion B\n',
+    versionB: ' \u{1F332}\t',
+    requestText: '---RUNME-1---',
+    rubric: { version: 'r1', instructions: 'Prefer clarity.' },
+    choiceOrder: ['B', 'no_preference', 'A'],
+  }
+  const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify({
+          model: 'fixture',
+          answers: [
+            {
+              name: 'preference',
+              type: 'choice',
+              choice: 'B',
+              probabilities: [
+                { value: 'A', probability: 0.1 },
+                { value: 'B', probability: 0.7 },
+                { value: 'no_preference', probability: 0.2 },
+              ],
+            },
+          ],
+        }),
+        { headers: { 'x-request-id': 'pair' } }
+      )
+  )
+  expect(await compareVersions(args)).toEqual({
+    choice: 'B',
+    probabilities: { A: 0.1, B: 0.7, no_preference: 0.2 },
+    model: 'fixture',
+    requestId: 'pair',
+    rubricVersion: 'r1',
+  })
+  const body = JSON.parse(String(transport.mock.calls[0][1]?.body))
+  expect(body.questions).toHaveLength(1)
+  expect(body.questions[0].choices).toEqual(
+    args.choiceOrder.map((value) => ({ value }))
+  )
+  expect(body.input).toBe(
+    [
+      ['Reviewer request', args.requestText],
+      ['Version A', args.versionA],
+      ['Version B', args.versionB],
+    ]
+      .map(([name, value]) =>
+        [name, '---RUNME-2---', value, '---RUNME-2---'].join('\n')
+      )
+      .join('\n\n')
+  )
+  await expect(
+    compareVersions({ ...args, choiceOrder: ['A', 'A', 'B'] })
+  ).rejects.toThrow('exactly once')
+  expect(transport).toHaveBeenCalledTimes(1)
+  transport.mockResolvedValueOnce(
+    new Response(
+      JSON.stringify({
+        answers: [
+          { name: 'preference', type: 'choice', choice: 'no_preference' },
+        ],
+      })
+    )
+  )
+  expect(
+    await compareVersions({ ...args, requestText: undefined, versionA: '' })
+  ).toMatchObject({ choice: 'no_preference', probabilities: null })
+  expect(
+    JSON.parse(String(transport.mock.calls[1][1]?.body)).input
+  ).not.toContain('Reviewer request')
 })

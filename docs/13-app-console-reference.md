@@ -413,3 +413,22 @@ in `provenance.reviewer`. Use its `authenticatedPrincipal` to select one reviewe
 Conflicting verdicts from the same reviewer on the same pair are reported in
 `issues`. The blind verdict is an authenticated UI submission recorded in the
 journal. It does not provide a cryptographic signature over the file.
+
+### Compare two full-text versions
+
+With the AI grader enabled and its named key available, a notebook cell or
+WebMCP ExecuteCode call can submit one Decisions preference question.
+
+```js
+const result = await suggestionGrader.compareVersions({
+  versionA, versionB, requestText,
+  rubric: { version: rubricVersion, instructions },
+  choiceOrder: ['B', 'no_preference', 'A'],
+})
+```
+
+Supply both version strings verbatim. Omit `requestText` when there is no reviewer
+request. Supply each of the three labels exactly once in the desired order.
+The result contains `choice`, `probabilities`, `model`, `rubricVersion`, and
+`requestId`. The probability map contains only the labels supplied by Decisions.
+An absent distribution or request ID is returned as `null`.

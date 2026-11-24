@@ -153,11 +153,12 @@ type Grader = Awaited<ReturnType<typeof prepareGrader>>
 
 type ChoiceOrder = 'accept-first' | 'reject-first'
 
-async function requestDecision(
+async function requestChoice(
   candidate: string,
   { settings, instructions }: Grader,
-  signal?: AbortSignal,
-  choiceOrder: ChoiceOrder = 'accept-first'
+  signal: AbortSignal | undefined,
+  name: string,
+  choices: readonly string[]
 ) {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (settings.organization)
@@ -175,12 +176,9 @@ async function requestDecision(
         questions: [
           {
             type: 'choice',
-            name: 'review',
+            name,
             instructions,
-            choices: (choiceOrder === 'reject-first'
-              ? ['reject', 'accept']
-              : ['accept', 'reject']
-            ).map((value) => ({ value })),
+            choices: choices.map((value) => ({ value })),
           },
         ],
       }),
@@ -194,10 +192,27 @@ async function requestDecision(
   const result = await response.json()
   return {
     result,
-    accepted: parseGraderResponse(result),
     model: result.model ?? model,
     requestId: response.headers.get('x-request-id'),
   }
+}
+
+async function requestDecision(
+  candidate: string,
+  grader: Grader,
+  signal?: AbortSignal,
+  order: ChoiceOrder = 'accept-first'
+) {
+  const choices =
+    order === 'reject-first' ? ['reject', 'accept'] : ['accept', 'reject']
+  const response = await requestChoice(
+    candidate,
+    grader,
+    signal,
+    'review',
+    choices
+  )
+  return { ...response, accepted: parseGraderResponse(response.result) }
 }
 
 async function decide(
@@ -237,6 +252,115 @@ function editDecisionInput(input: PreparedExample, requestText?: string) {
   ].join('\n')
 }
 
+type FrozenRubric = { version: string; instructions: string }
+
+function frozenRubric(rubric: FrozenRubric) {
+  const settings = readSettings()
+  if (!settings.enabled)
+    throw new Error(
+      'Enable the grader and select its Key Vault entry in AI grader settings.'
+    )
+  const { version, instructions } = rubric ?? {}
+  if (
+    typeof version !== 'string' ||
+    !version.trim() ||
+    typeof instructions !== 'string' ||
+    !instructions.trim()
+  )
+    throw new Error('Provide a rubric version and its frozen instructions.')
+  return { settings, version, instructions }
+}
+
+const pairLabels = ['A', 'B', 'no_preference'] as const
+type PairLabel = (typeof pairLabels)[number]
+
+export async function compareVersions(
+  args: {
+    versionA: string
+    versionB: string
+    requestText?: string
+    rubric: FrozenRubric
+    choiceOrder: PairLabel[]
+  },
+  signal?: AbortSignal
+) {
+  const { versionA, versionB, requestText, choiceOrder } = args ?? {}
+  if (
+    typeof versionA !== 'string' ||
+    typeof versionB !== 'string' ||
+    (requestText !== undefined && typeof requestText !== 'string')
+  )
+    throw new Error(
+      'Supply versionA and versionB as text, and optionally requestText.'
+    )
+  if (
+    !Array.isArray(choiceOrder) ||
+    choiceOrder.length !== pairLabels.length ||
+    !pairLabels.every((label) => choiceOrder.includes(label))
+  )
+    throw new Error(
+      'choiceOrder must contain A, B, and no_preference exactly once.'
+    )
+  const { settings, version, instructions } = frozenRubric(args.rubric)
+  const sections: [string, string][] = []
+  if (requestText !== undefined)
+    sections.push(['Reviewer request', requestText])
+  sections.push(['Version A', versionA], ['Version B', versionB])
+  // Choose a delimiter absent from all evidence, preserving every source character.
+  let sequence = 0
+  let boundary = '---RUNME-0---'
+  while (sections.some(([, value]) => value.includes(boundary)))
+    boundary = '---RUNME-' + ++sequence + '---'
+  const evidence = sections
+    .map(([label, value]) => [label, boundary, value, boundary].join('\n'))
+    .join('\n\n')
+  const question =
+    'Which version do you prefer under the rubric? Select the preferred version, or no_preference if neither is preferred.\n\n' +
+    instructions
+  const { result, model, requestId } = await requestChoice(
+    evidence,
+    { settings, instructions: question },
+    signal,
+    'preference',
+    choiceOrder
+  )
+  const answer = result?.answers?.[0]
+  if (
+    !Array.isArray(result?.answers) ||
+    result.answers.length !== 1 ||
+    answer?.name !== 'preference' ||
+    answer.type !== 'choice' ||
+    !pairLabels.includes(answer.choice)
+  )
+    throw new Error('Expected one named pairwise preference answer.')
+  let probabilities: Partial<Record<PairLabel, number>> | null = null
+  if (answer.probabilities != null) {
+    if (!Array.isArray(answer.probabilities))
+      throw new Error('Invalid pairwise probability distribution.')
+    probabilities = {}
+    for (const entry of answer.probabilities) {
+      const label = entry?.value as PairLabel
+      const p = entry?.probability
+      if (
+        !pairLabels.includes(label) ||
+        label in probabilities ||
+        !Number.isFinite(p) ||
+        p < 0 ||
+        p > 1
+      )
+        throw new Error('Invalid pairwise probability entry.')
+      probabilities[label] = p
+    }
+  }
+  return {
+    choice: answer.choice as PairLabel,
+    probabilities,
+    model,
+    rubricVersion: version,
+    requestId,
+  }
+}
+
 export async function gradeExample(
   args: Parameters<typeof prepareRecordExample>[0] & {
     requestText?: string
@@ -248,19 +372,7 @@ export async function gradeExample(
   const { choiceOrder = 'accept-first' } = args ?? {}
   if (choiceOrder !== 'accept-first' && choiceOrder !== 'reject-first')
     throw new Error('choiceOrder must be accept-first or reject-first.')
-  const settings = readSettings()
-  if (!settings.enabled)
-    throw new Error(
-      'Enable the grader and select its Key Vault entry in AI grader settings.'
-    )
-  const { version, instructions } = args?.rubric ?? {}
-  if (
-    typeof version !== 'string' ||
-    !version.trim() ||
-    typeof instructions !== 'string' ||
-    !instructions.trim()
-  )
-    throw new Error('Provide a rubric version and its frozen instructions.')
+  const { settings, version, instructions } = frozenRubric(args?.rubric)
   const input = prepareRecordExample(args)
   if (!input.operations.length)
     throw new Error('No prediction: no content changes')

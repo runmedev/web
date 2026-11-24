@@ -1,6 +1,7 @@
 import type LocalNotebooks from '../storage/local'
 import type { ComparisonSelection } from './operationLog/comparisons'
 import {
+  compareVersions,
   getGraderSettings,
   gradeExample,
   gradePhrase,
@@ -15,6 +16,8 @@ export function createSuggestionGraderApi(deps: {
   signal?: AbortSignal
 }) {
   return {
+    compareVersions: (input: Parameters<typeof compareVersions>[0]) =>
+      compareVersions(input, deps.signal),
     gradeExample: (input: Parameters<typeof gradeExample>[0]) =>
       gradeExample(input, deps.signal),
     gradePhrase: (input: Parameters<typeof gradePhrase>[0]) =>
@@ -57,6 +60,7 @@ export function createSuggestionGraderApi(deps: {
         'suggestionGrader.getSettings() // no secrets returned',
         'suggestionGrader.setSettings({enabled, instructionsUri, organization, project}) // select the Key Vault entry in AI grader settings',
         'await suggestionGrader.grade({target:{uri}, comparison:{startRevisionId,endRevisionId}, cellId, requestText?}) // sends content to OpenAI; advisory only',
+        'await suggestionGrader.compareVersions({versionA, versionB, requestText?, rubric:{version,instructions}, choiceOrder:["A","B","no_preference"]}) // send all three labels once in the desired order. Returns {choice, probabilities, model, rubricVersion, requestId}. Missing distribution returns null.',
         'await suggestionGrader.gradeExample({base, diff, requestText?, choiceOrder?: "accept-first" | "reject-first", rubric: {version, instructions}}) // accept-first by default. acceptProbability always refers to the accept label. Returns acceptProbability, accepted, model, requestId, rubricVersion',
         'await suggestionGrader.gradePhrase({text, context?}) // advisory Decisions classification',
       ].join('\n'),
