@@ -48,7 +48,7 @@ import {
   DiffCommentComposer,
   ReviewConversation,
 } from './ReviewDiscussion'
-import { ChangedCell } from './OperationLogSuggestionView'
+import { ChangedCell, OperationLogSuggestionView } from './OperationLogSuggestionView'
 import { TrainingExamplesView } from './TrainingExamplesView'
 import { predictionButtonClass, useSuggestionPredictions } from './useSuggestionPredictions'
 import { getExampleSelection, subscribeExampleSelections } from '../../lib/trainingExamples/registry'
@@ -67,33 +67,44 @@ const button =
  * Browsing never creates a persisted Review entity.
  */
 export function NotebookReviewFlow(props: Props) {
-  const [examples, setExamples] = useState(Boolean(getExampleSelection(props.docUri)))
+  const [mode, setMode] = useState<'compare' | 'suggestions' | 'examples'>(() =>
+    getExampleSelection(props.docUri) ? 'examples' : 'compare')
+  const examples = mode === 'examples'
+  const displayed = useRef(new Set<string>())
+  const scopeKey = (scope: { id: string; operationIds: string[] }) =>
+    JSON.stringify([props.docUri, scope.id, [...scope.operationIds].sort()])
   const [openedExamples, setOpenedExamples] = useState(Boolean(getExampleSelection(props.docUri)))
   useEffect(() => {
     // A recipe for another notebook must not switch this notebook's review mode.
     let previous = getExampleSelection(props.docUri)
     return subscribeExampleSelections(() => {
       const selection = getExampleSelection(props.docUri)
-      if (selection && selection !== previous) { setExamples(true); setOpenedExamples(true) }
+      if (selection && selection !== previous) { setMode('examples'); setOpenedExamples(true) }
       previous = selection
     })
   }, [props.docUri])
   return (
     <div id="notebook-review-modes" className="flex h-full min-h-0 flex-col">
       <nav aria-label="Review mode" className="flex shrink-0 gap-2 border-b border-nb-border p-2">
-        <button className={button} aria-pressed={!examples} onClick={() => setExamples(false)}>
+        <button className={button} aria-pressed={mode === 'compare'} onClick={() => setMode('compare')}>
           Compare changes
+        </button>
+        <button className={button} aria-pressed={mode === 'suggestions'} onClick={() => setMode('suggestions')}>
+          Suggestions
         </button>
         <button className={button} aria-pressed={examples} onClick={() => {
           setOpenedExamples(true)
-          setExamples(true)
+          setMode('examples')
         }}>
           Training examples
         </button>
       </nav>
-      <div id="notebook-comparison-mode" className="min-h-0 flex-1" style={{ display: examples ? 'none' : undefined }}>
-        <NotebookComparisonFlow {...props} active={(props.active ?? true) && !examples} />
+      <div id="notebook-comparison-mode" className="min-h-0 flex-1" style={{ display: mode === 'compare' ? undefined : 'none' }}>
+        <NotebookComparisonFlow {...props} active={(props.active ?? true) && mode === 'compare'}
+          onPredictionDisplayed={scope => displayed.current.add(scopeKey(scope))} />
       </div>
+      {mode === 'suggestions' && <OperationLogSuggestionView {...props}
+        wasPredictionDisplayed={scope => displayed.current.has(scopeKey(scope))} />}
       {openedExamples && (
         <div id="notebook-examples-mode" className="min-h-0 flex-1" style={{ display: examples ? undefined : 'none' }}>
           <TrainingExamplesView docUri={props.docUri} store={props.store} active={(props.active ?? true) && examples} />
@@ -105,12 +116,13 @@ export function NotebookReviewFlow(props: Props) {
 
 /** Keep comparison controls mounted when switching to dataset inspection. */
 function NotebookComparisonFlow({
+  onPredictionDisplayed,
   active = true,
   docUri,
   store,
   readOnly,
   onClose,
-}: Props) {
+}: Props & { onPredictionDisplayed: (scope: { id: string; operationIds: string[] }) => void }) {
   const [revisions, setRevisions] = useState<NotebookRevision[]>([])
   const viewRoot = useRef<HTMLDivElement>(null)
   // Other mounted notebook tabs can contain the same notebook-local operation IDs.
@@ -193,9 +205,18 @@ function NotebookComparisonFlow({
   const revealed = useRef(new Set<string>())
   const cellPairKey = (id: string) => JSON.stringify([docUri, preview?.start.id, preview?.end.id, id])
   useEffect(() => {
-    if (active && !blind && !commentsCollapsed)
-      for (const [id, prediction] of predictions)
-        if (prediction.status === 'ready') revealed.current.add(cellPairKey(id))
+    const observe = () => {
+      if (!active || blind || commentsCollapsed || document.hidden) return
+      for (const row of changedRows) {
+        const id = (row.compareCell ?? row.baseCell)!.refId
+        if (predictions.get(id)?.status !== 'ready') continue
+        revealed.current.add(cellPairKey(id))
+        if (preview?.suggestionScope) onPredictionDisplayed(preview.suggestionScope)
+      }
+    }
+    observe()
+    document.addEventListener('visibilitychange', observe)
+    return () => document.removeEventListener('visibilitychange', observe)
   })
   useEffect(() => {
     setDiffTarget(undefined)

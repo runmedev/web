@@ -444,3 +444,11 @@ Read whole-suggestion verdicts with
 `(await comparisons.list({target: {uri}})).flatMap(c => c.blindSuggestionVerdicts ?? [])`.
 Each verdict includes the reviewer, outcome, assessment record ID, suggestion ID,
 all original operation IDs, and the comparison's start, end, and cell IDs.
+
+### Ordinary suggestion decisions
+
+Open **Review suggestions → Suggestions** to accept or reject a complete journal suggestion. Each new `suggestion.review` operation stores `payload.suggestion_id`, `operation_ids`, `decision`, `author` and `grader_exposure`. An authenticated Google Drive reviewer has a stable `author.authenticatedPrincipal` and a `kind` of `human` or `service-account`. An anonymous decision uses `kind: "unknown"`. The operation’s actor ID identifies a journal writer and cannot establish reviewer identity.
+
+`displayed` means the active comparison UI displayed at least one cell prediction for this exact suggestion during this review session. Otherwise exposure is `unknown`. Treat missing historical fields as unknown. Ordinary reviews carry no blind designation.
+
+`await suggestions.list({target})` exposes the effective decision in each suggestion’s `review`, including `reviewOperationId`, `operationIds`, `author` and `graderExposure`. To count individual decisions, use the original journal operations, including superseded decisions.

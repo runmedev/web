@@ -454,11 +454,13 @@ export function SuggestionComments({
 
 /** Render and review operation-log changes as navigable notebook suggestions. */
 export function OperationLogSuggestionView({
+  wasPredictionDisplayed,
   docUri,
   store,
   readOnly,
   onClose,
 }: {
+  wasPredictionDisplayed?: (scope: { id: string; operationIds: string[] }) => boolean
   docUri: string
   store: LocalNotebooks
   readOnly: boolean
@@ -549,7 +551,9 @@ export function OperationLogSuggestionView({
         docUri,
         suggestion.id,
         decision,
-        suggestion.operationIds
+        suggestion.operationIds,
+        { author: await getCommentAuthor(),
+          graderExposure: wasPredictionDisplayed?.(suggestion) ? 'displayed' : 'unknown' }
       )
       reviewCommitted = true
       const { parsed, content } = await load()

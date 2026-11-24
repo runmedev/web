@@ -150,6 +150,8 @@ describe('operation-log suggestions', () => {
     )
     const materialized = materializeOperationLog(operations)
     expect(materialized.notebook.cells[0].value).toBe('Proposed')
+    expect(materialized.suggestionReviews['suggestion:update'].author).toBeUndefined()
+    expect(materialized.suggestionReviews['suggestion:update'].graderExposure).toBeUndefined()
     expect(materialized.suggestionReviews['suggestion:update'].decision).toBe(
       'accept'
     )

@@ -55,6 +55,8 @@ import {
   buildComparisons,
   previewComparison,
 } from '../lib/operationLog/comparisons'
+import { committedOperationIds } from '../lib/operationLog/order'
+import { isSuggestibleOperation, suggestionId as groupId } from '../lib/operationLog/suggestions'
 import { migrateOperationLogV2 } from '../lib/operationLog/migrateV2'
 import {
   type Anchor,
@@ -2775,7 +2777,7 @@ export class LocalNotebooks extends Dexie {
     suggestionId: string,
     decision: SuggestionDecision,
     operationIds: string[],
-    options: { actorId?: string } = {}
+    options: { actorId?: string; author?: Attribution; graderExposure?: 'displayed' | 'unknown' } = {}
   ): Promise<void> {
     if (operationIds.length === 0) {
       throw new Error(`Suggestion ${suggestionId} has no operations to review`)
@@ -2783,14 +2785,25 @@ export class LocalNotebooks extends Dexie {
     const payload: SuggestionReviewPayload = {
       suggestion_id: suggestionId,
       decision,
-      operation_ids: [...new Set(operationIds)],
+      operation_ids: [...operationIds],
+      author: normalizeAttribution(options.author, true),
+      grader_exposure: options.graderExposure === 'displayed' ? 'displayed' : 'unknown',
     }
     await this.appendOperationLogMutation(
       uri,
       'suggestion.review',
       payload as unknown as JsonValue,
       options.actorId,
-      decision === 'reject' ? payload.operation_ids : undefined
+      decision === 'reject' ? payload.operation_ids : undefined,
+      operations => {
+        const committed = committedOperationIds(operations)
+        const group = operations.filter(op => committed.has(op.op_id) &&
+          isSuggestibleOperation(op) && groupId(op) === suggestionId)
+        const selected = new Set(operationIds)
+        if (selected.size !== operationIds.length || group.length !== selected.size ||
+            group.some(op => !selected.has(op.op_id)))
+          throw new Error('The reviewed operations must match the complete suggestion.')
+      }
     )
   }
 
@@ -3461,7 +3474,8 @@ export class LocalNotebooks extends Dexie {
     kind: string,
     payload: JsonValue,
     suppliedActorId?: string,
-    reverts?: string[]
+    reverts?: string[],
+    validateScope?: (operations: RunmeOperation[]) => void
   ): Promise<void> {
     const record = await this.files.get(uri)
     if (!record?.operationLogRef) {
@@ -3474,6 +3488,7 @@ export class LocalNotebooks extends Dexie {
         record.operationLogRef,
         (currentDocument) => {
           const parsed = parseOperationLog(currentDocument)
+          validateScope?.(parsed.operations)
           const operation = createRunmeOperation({
             actorId,
             actorSequence: highestActorSequence(parsed.operations, actorId) + 1,

@@ -2402,12 +2402,16 @@ describe('LocalNotebooks operation-log storage', () => {
 
     const authored = parseOperationLog(await store.loadContent(created.uri))
       .operations[0]
+    await expect(store.reviewOperationLogSuggestion(created.uri, authored.suggestion_id!, 'accept',
+      [authored.op_id, 'wrong'], {actorId:'actor_review'})).rejects.toThrow('complete suggestion')
+    const reviewer = { displayName: 'Test Reviewer', kind: 'human' as const,
+      source: 'google-drive' as const, authenticatedPrincipal: 'test-reviewer' }
     await store.reviewOperationLogSuggestion(
       created.uri,
       authored.suggestion_id!,
       'reject',
       [authored.op_id],
-      { actorId: 'actor_review' }
+      { actorId: 'actor_review', author: reviewer, graderExposure: 'displayed' }
     )
     expect((await store.load(created.uri)).cells).toHaveLength(0)
 
@@ -2422,6 +2426,10 @@ describe('LocalNotebooks operation-log storage', () => {
     const reviews = parseOperationLog(
       await store.loadContent(created.uri)
     ).operations.filter((operation) => operation.kind === 'suggestion.review')
+    expect(reviews[0].payload).toMatchObject({decision:'reject', operation_ids:[authored.op_id],
+      author:reviewer, grader_exposure:'displayed'})
+    expect(reviews[1].payload).toMatchObject({decision:'accept', operation_ids:[authored.op_id],
+      author:{kind:'unknown', displayName:'unknown'}, grader_exposure:'unknown'})
     expect(reviews.map((operation) => operation.reverts)).toEqual([
       [authored.op_id],
       undefined,

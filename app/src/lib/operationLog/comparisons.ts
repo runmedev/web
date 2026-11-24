@@ -66,17 +66,21 @@ export function previewComparison(
   const endIds = new Set(end.operationIds)
   const delta = operations.filter(op => endIds.has(op.op_id) && !startIds.has(op.op_id) &&
     (changesNotebook(op) || op.kind === 'page.set'))
-  const bound = delta.find(op => op.proposal_request !== undefined && isSuggestibleOperation(op))
+  const bound = delta.find(isSuggestibleOperation)
+  let suggestionScope: { id: string; operationIds: string[] } | undefined
   let proposalRequest: RequestEvidence | undefined
   if (bound?.suggestion_id && delta.every(op => op.suggestion_id === bound.suggestion_id)) {
     const group = operations.filter(op => op.suggestion_id === bound.suggestion_id && isSuggestibleOperation(op))
     const ancestors = new Set(ancestorClosure(operations, bound.deps).map(op => op.op_id))
     if (group.every(op => endIds.has(op.op_id) && !startIds.has(op.op_id)) &&
         operations.every(op => !changesNotebook(op) || startIds.has(op.op_id) === ancestors.has(op.op_id))) {
-      proposalRequest = resolveProposalRequest(bound.proposal_request, before, bound.deps)
+      suggestionScope = { id: bound.suggestion_id, operationIds: group.map(op => op.op_id) }
+      if (bound.proposal_request !== undefined)
+        proposalRequest = resolveProposalRequest(bound.proposal_request, before, bound.deps)
     }
   }
   return {
+    ...(suggestionScope && { suggestionScope }),
     ...(proposalRequest && { proposalRequest }),
     start,
     end,

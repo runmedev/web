@@ -28,6 +28,7 @@ export interface OperationLogSuggestion {
   createdAt: string
   operationIds: string[]
   operations: RunmeOperation[]
+  review?: import('./materialize').MaterializedOperationLog['suggestionReviews'][string]
   decision?: SuggestionDecision
   before: parser_pb.Notebook
   proposed: parser_pb.Notebook
@@ -52,7 +53,7 @@ export function isSuggestibleOperation(operation: RunmeOperation): boolean {
   return SUGGESTIBLE_KINDS.has(operation.kind)
 }
 
-function suggestionId(operation: RunmeOperation): string {
+export function suggestionId(operation: RunmeOperation): string {
   return (
     operation.suggestion_id ??
     operation.transaction_id ??
@@ -141,6 +142,7 @@ export function buildOperationLogSuggestions(
       createdAt: group[0].created_at,
       operationIds: group.map((operation) => operation.op_id),
       operations: group,
+      review: current.suggestionReviews[id],
       decision: current.suggestionReviews[id]?.decision,
       before,
       proposed,

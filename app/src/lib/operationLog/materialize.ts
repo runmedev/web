@@ -87,6 +87,8 @@ export interface MaterializedOperationLog {
     {
       decision: SuggestionDecision
       operationIds: string[]
+      author?: SuggestionReviewPayload['author']
+      graderExposure?: SuggestionReviewPayload['grader_exposure']
       reviewOperationId: string
     }
   >
@@ -145,14 +147,7 @@ export function materializeOperationLog(
   )
   const threadStatus = new Map<string, Register<'open' | 'resolved'>>()
   const unknownOperationIds: string[] = []
-  const suggestionReviews = new Map<
-    string,
-    {
-      decision: SuggestionDecision
-      operationIds: string[]
-      reviewOperationId: string
-    }
-  >()
+  const suggestionReviews = new Map<string, MaterializedOperationLog['suggestionReviews'][string]>()
   const operationById = new Map(
     ordered.ordered.map((operation) => [operation.op_id, operation])
   )
@@ -200,6 +195,8 @@ export function materializeOperationLog(
       decision: payload.decision,
       operationIds: payload.operation_ids,
       reviewOperationId: operation.op_id,
+      ...(payload.author && { author: payload.author }),
+      ...(payload.grader_exposure && { graderExposure: payload.grader_exposure }),
     })
   }
   const rejectedOperationIds = new Set(
