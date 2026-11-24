@@ -247,7 +247,7 @@ async function decide(
 /** Keep request evidence outside the rubric and preserve the legacy wire input
  * when omitted. A fence absent from the request also handles pasted Markdown.
  */
-function editDecisionInput(input: PreparedExample, requestText?: string) {
+export function editDecisionInput(input: PreparedExample, requestText?: string) {
   const edit = JSON.stringify(input)
   if (requestText === undefined) return edit
   if (typeof requestText !== 'string')
@@ -270,7 +270,7 @@ function editDecisionInput(input: PreparedExample, requestText?: string) {
 
 type FrozenRubric = { version: string; instructions: string }
 
-function frozenRubric(rubric: FrozenRubric) {
+export function frozenRubric(rubric: FrozenRubric) {
   const settings = readSettings()
   if (!settings.enabled)
     throw new Error(
@@ -395,8 +395,19 @@ export async function gradeExample(
   if (args.includePageContext === true && args.pageContext) input.pageContext = checkedPages(args.pageContext, input)
   if (!input.operations.length && !hasPageChange(input.pageContext))
     throw new Error('No prediction: no content changes')
+  return gradeFrozenInput(editDecisionInput(input, args.requestText), {settings, version, instructions}, choiceOrder, signal)
+}
+
+export async function gradeFrozenInput(
+  wireInput: string,
+  {settings, version, instructions}: ReturnType<typeof frozenRubric>,
+  choiceOrder: ChoiceOrder,
+  signal?: AbortSignal
+) {
+  if (choiceOrder !== 'accept-first' && choiceOrder !== 'reject-first')
+    throw new Error('Specify choiceOrder as accept-first or reject-first.')
   const { result, accepted, model, requestId } = await requestDecision(
-    editDecisionInput(input, args.requestText),
+    wireInput,
     { settings, instructions },
     signal,
     choiceOrder

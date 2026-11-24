@@ -1,9 +1,13 @@
+import {parseOperationLog} from './operationLog/codec'
+import {prepareWholeSuggestion, type WholeSuggestionSelection} from './wholeSuggestionGrader'
 import type LocalNotebooks from '../storage/local'
 import type { ComparisonSelection } from './operationLog/comparisons'
 import {
   compareVersions,
   getGraderSettings,
   gradeExample,
+  gradeFrozenInput,
+  frozenRubric,
   gradePhrase,
   gradeSuggestion,
   inspectInstructions,
@@ -16,7 +20,26 @@ export function createSuggestionGraderApi(deps: {
   localStore: () => LocalNotebooks | null
   signal?: AbortSignal
 }) {
+  const prepareWhole = async (args: WholeSuggestionSelection) => {
+    if (!args?.target?.uri?.startsWith('local://file/') || !args.comparison?.start || !args.comparison.end)
+      throw new Error('Expected a local target and immutable start and end version references.')
+    const store = deps.localStore()
+    if (!store) throw new Error('Local notebook store unavailable')
+    return prepareWholeSuggestion(parseOperationLog(await store.loadContent(args.target.uri)).operations, args)
+  }
   return {
+    prepareWholeSuggestion: prepareWhole,
+    async gradeWholeSuggestion(args: WholeSuggestionSelection & {
+      rubric: {version:string; instructions:string}
+      choiceOrder:'accept-first'|'reject-first'
+      expectedContentSha256?:string
+    }) {
+      const {input,...binding}=await prepareWhole(args)
+      if (args.expectedContentSha256 !== undefined && args.expectedContentSha256 !== binding.contentSha256)
+        throw new Error('Prepared whole-suggestion digest does not match.')
+      const prediction = await gradeFrozenInput(input, frozenRubric(args.rubric),args.choiceOrder,deps.signal)
+      return {...binding,choiceOrder:args.choiceOrder,...prediction}
+    },
     compareVersions: (input: Parameters<typeof compareVersions>[0]) =>
       compareVersions(input, deps.signal),
     gradeExample: (input: Parameters<typeof gradeExample>[0]) =>
@@ -61,6 +84,8 @@ export function createSuggestionGraderApi(deps: {
     },
     help: () =>
       [
+        'await suggestionGrader.prepareWholeSuggestion({target:{uri},comparison:{start,end},requestText?,includePageContext?}) // exact wire input, contentSha256, suggestionId, operationIds, cellIds; no inference',
+        'await suggestionGrader.gradeWholeSuggestion({...selection,rubric:{version,instructions},choiceOrder,expectedContentSha256?}) // one whole-suggestion decision',
         'await suggestionGrader.inspectInstructions() // native prompt SHA-256, sourceCount, selectedCellId and instructionsUri; free of inference calls',
         'suggestionGrader.getSettings() // no secrets returned',
         'suggestionGrader.setSettings({enabled, instructionsUri, organization, project}) // select the Key Vault entry in AI grader settings',

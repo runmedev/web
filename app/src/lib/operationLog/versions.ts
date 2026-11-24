@@ -54,18 +54,32 @@ export function exactSuggestionScope(
   head: RunmeOperation[],
   cells: string[]
 ) {
+  const scope = completeSuggestionBinding(history, base, head)
+  if (cells.length < 2 || !sameIds(scope.cellIds, cells))
+    throw new Error('Review all changed cells in this suggestion.')
+  return { suggestion_id: scope.suggestionId, operation_ids: scope.operationIds }
+}
+
+export function completeSuggestionBinding(
+  history: RunmeOperation[],
+  base: RunmeOperation[],
+  head: RunmeOperation[],
+  options: { allowLegacySingleton?: boolean; includePageContext?: boolean } = {}
+) {
   const stateOps = (ops: RunmeOperation[]) =>
     ops.filter((op) => changesNotebook(op) || op.kind === 'page.set')
   const baseIds = new Set(stateOps(base).map((op) => op.op_id))
   const delta = stateOps(head).filter((op) => !baseIds.has(op.op_id))
   const first = delta[0]
-  const id = first?.suggestion_id ?? first?.transaction_id
+  const groupId = (op: RunmeOperation) => op.suggestion_id ?? op.transaction_id ??
+    (options.allowLegacySingleton ? `legacy:${op.op_id}` : undefined)
+  const id = first && groupId(first)
   if (!id)
     throw new Error(
       'Select the revisions immediately before and after one multi-cell suggestion.'
     )
   const group = stateOps(history).filter(
-    (op) => (op.suggestion_id ?? op.transaction_id) === id
+    (op) => groupId(op) === id
   )
   const operationIds = delta.map((op) => op.op_id)
   if (
@@ -89,6 +103,7 @@ export function exactSuggestionScope(
         'cell.move',
         'cell.restore',
         'cell.delete',
+        ...(options.includePageContext ? ['cell.set_page'] : []),
       ].includes(op.kind) ||
       !cellId
     )
@@ -97,9 +112,7 @@ export function exactSuggestionScope(
       )
     touched.add(cellId)
   }
-  if (cells.length < 2 || !sameIds([...touched], cells))
-    throw new Error('Review all changed cells in this suggestion.')
-  return { suggestion_id: id, operation_ids: operationIds }
+  return { suggestionId: id, operationIds, cellIds: [...touched] }
 }
 
 /** Minimize an already validated snapshot, including transaction commits. */

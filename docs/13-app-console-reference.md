@@ -474,3 +474,20 @@ Call `const {examples} = await trainingExamples.extract({source, includeReviewEv
 A `suggestion` entry is a separate review of the complete group of authored operations between the example’s frozen versions. It may cover several cells. Named saves and comments remain inferences even when an exact matching group was reviewed. An empty array means no matching ordinary evidence. Synthetic reversals carry only their existing derivation. Re-extract from the same journal and with the same extraction options to compare IDs.
 
 Reviewer values are `authenticated-human` (a recorded Google Drive human principal), `agent`, `service-account`, or `unknown`. A legacy human display name alone yields `unknown`. Human authentication establishes no notebook ownership. The evidence contains no display names or principal IDs and stays outside grader inputs.
+
+### Grading an entire suggestion
+
+Use the immutable revision references immediately before and after the authored suggestion. Preparation is local. Its SHA-256 covers the exact UTF-8 Decisions `input` string, including optional request and page context. The prediction returns the same digest, notebook URI, endpoints, suggestion ID, complete operation IDs, and touched cell IDs for joining to a human verdict.
+
+```js
+const selection = { target: { uri }, comparison: { start, end }, includePageContext: true }
+const prepared = await suggestionGrader.prepareWholeSuggestion(selection)
+const prediction = await suggestionGrader.gradeWholeSuggestion({
+  ...selection,
+  expectedContentSha256: prepared.contentSha256,
+  rubric: { version: rubricVersion, instructions: frozenInstructions },
+  choiceOrder: 'reject-first',
+})
+```
+
+The answer order is required. Supported values are `accept-first` and `reject-first`. An explicit `requestText` overrides the proposal’s shared request. Page context is opt-in per call. Only this explicit grading call sends the complete proposal. Use `prepared.input` to inspect the exact classifier text locally.
