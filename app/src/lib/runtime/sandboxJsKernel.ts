@@ -196,6 +196,7 @@ const DEFAULT_SANDBOX_ALLOWED_METHODS = [
   'comments.help',
   ...SANDBOX_NOTEBOOKS_API_METHODS,
   'notebooks.attach',
+  'notebooks.createScratch',
   'notebooks.createLocal',
   'notebooks.appendCell',
   'notebooks.embed',
@@ -465,6 +466,7 @@ export function buildSandboxSrcDoc(options: {
           movePage: (args) => callHost("notebooks.movePage", [args]),
           renamePage: (args) => callHost("notebooks.renamePage", [args]),
           listPages: (args) => callHost("notebooks.listPages", [args]),
+          createScratch: (name) => callHost("notebooks.createScratch", [name]),
           createLocal: (name, options) => callHost("notebooks.createLocal", [name, options]),
           appendCell: (args) => callHost("notebooks.appendCell", [args]),
           embed: (source, options) => callHost("notebooks.embed", [source, options]),
@@ -679,6 +681,7 @@ export function buildSandboxSrcDoc(options: {
           consoleProxy.log("- notebooks.refresh({ target })");
           consoleProxy.log("- notebooks.requestWriteAccess({ target })");
           consoleProxy.log("- notebooks.help('pages') for page management");
+          consoleProxy.log("- notebooks.createScratch('fixture.runme')");
           consoleProxy.log("- notebooks.createLocal(name, options?)");
           consoleProxy.log("- notebooks.appendCell({ target?, at?, kind, languageId?, value?, metadata?, execute?, reason? })");
           consoleProxy.log("- notebooks.embed(source, { target?, alt?, name? })");

@@ -491,3 +491,24 @@ const prediction = await suggestionGrader.gradeWholeSuggestion({
 ```
 
 The answer order is required. Supported values are `accept-first` and `reject-first`. An explicit `requestText` overrides the proposal’s shared request. Page context is opt-in per call. Only this explicit grading call sends the complete proposal. Use `prepared.input` to inspect the exact classifier text locally.
+
+
+### Browser-local scratch journals
+
+`await notebooks.createScratch('fictional-study.runme')` returns a new notebook document. Every call allocates a distinct local URI, including calls with the same filename. Journal contents persist in this browser profile’s OPFS across refreshes. Runme indexes the local handle in IndexedDB. This method requires no folder mount or Drive account.
+
+```js
+const scratch = await notebooks.createScratch('fictional-study.runme')
+const target = { uri: scratch.handle.uri }
+const start = await revisions.create({ target, name: 'Before proposal' })
+await notebooks.update({
+  target,
+  operations: [{ op: 'insert', at: { index: 0 }, cells: [
+    { kind: 'markup', languageId: 'markdown', value: 'Observe the moons.' },
+    { kind: 'markup', languageId: 'markdown', value: 'Record the count.' },
+  ] }],
+})
+const end = await revisions.create({ target, name: 'After proposal' })
+const selection = { target, comparison: { start, end } }
+const prepared = await suggestionGrader.prepareWholeSuggestion(selection)
+```

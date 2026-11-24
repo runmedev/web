@@ -314,6 +314,21 @@ function notebookJson(value: string): string {
 }
 
 describe('LocalNotebooks operation-log storage', () => {
+  it('creates distinct scratch journals only under the browser-local root', async () => {
+    const store = createTestStore({}, {operationLogStorage: new MemoryOperationLogStorage()})
+    const root = { id: LOCAL_FOLDER_URI, name: 'Local Notebooks', remoteId: LOCAL_FOLDER_URI, children: [], lastSynced: '' }
+    await store.folders.put(root)
+    const first = await store.createScratch('fictional.runme')
+    const second = await store.createScratch('fictional.runme')
+    expect(first.uri).not.toBe(second.uri)
+    expect((await store.getFileRecord(first.uri))?.remoteId).toBe(first.uri)
+    expect(parseOperationLog(await store.loadContent(first.uri)).operations).toHaveLength(0)
+    await expect(store.createScratch('folder/fixture.runme')).rejects.toThrow(/filename/)
+    await expect(store.createScratch('fixture.ipynb')).rejects.toThrow(/filename/)
+    await store.folders.put({...root, remoteId: 'https://drive.google.com/drive/folders/fixture'})
+    await expect(store.createScratch('fictional.runme')).rejects.toThrow(/browser-local root/)
+  })
+
   it('retries failed V2 exports on reconnect even when the source is already synced', async () => {
     vi.useFakeTimers()
     try {

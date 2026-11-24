@@ -725,6 +725,9 @@ async function handleSandboxAppKernelBridgeCall({
     case 'trainingExamples.help':
       return globals.trainingExamples.help()
     default:
+      if (method === 'notebooks.createScratch') {
+        return globals.notebooks.createScratch(args[0] as string)
+      }
       if (method === 'notebooks.createLocal') {
         return (globals.notebooks as any).createLocal(args[0], args[1])
       }

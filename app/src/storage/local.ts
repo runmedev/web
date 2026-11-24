@@ -4193,6 +4193,18 @@ export class LocalNotebooks extends Dexie {
     }
   }
 
+  /** Always allocate a new local identity, even for repeated fixture names. */
+  async createScratch(name: string): Promise<NotebookStoreItem> {
+    const filename = typeof name === 'string' ? name.trim() : ''
+    if (!/^[^/\\\x00-\x1f]+\.runme$/i.test(filename)) {
+      throw new Error('Expected a scratch notebook filename ending in .runme')
+    }
+    return this.createLocalFile(LOCAL_FOLDER_URI, filename, {
+      mimeType: RUNME_OPERATION_LOG_MIME_TYPE,
+      content: '',
+    }, true)
+  }
+
   async create(parentUri: string, name: string): Promise<NotebookStoreItem> {
     const format = detectNotebookFileFormat(name)
     return this.createLocalFile(parentUri, name, {
@@ -4696,7 +4708,8 @@ export class LocalNotebooks extends Dexie {
       content: string
       legacyConversionAttempt?: LocalFileRecord['legacyConversionAttempt']
       autoSync?: boolean
-    }
+    },
+    scratch = false
   ): Promise<NotebookStoreItem> {
     if (!parentUri.startsWith('local://folder/')) {
       throw new Error('LocalNotebooks.create expects a folder parent URI')
@@ -4707,7 +4720,10 @@ export class LocalNotebooks extends Dexie {
       throw new Error(`Parent folder not found for ${parentUri}`)
     }
 
-    if (this.runtime?.owner && !isDriveUri(parent.remoteId) && !isFilesystemUri(parent.remoteId)) {
+    if (scratch && (parent.id !== LOCAL_FOLDER_URI || (parent.remoteId && parent.remoteId !== LOCAL_FOLDER_URI))) {
+      throw new Error('Scratch notebooks require the browser-local root')
+    }
+    if (!scratch && this.runtime?.owner && !isDriveUri(parent.remoteId) && !isFilesystemUri(parent.remoteId)) {
       throw new Error('Choose a mounted local or Google Drive folder for the new notebook')
     }
 

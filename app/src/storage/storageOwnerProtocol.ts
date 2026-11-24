@@ -57,6 +57,7 @@ export const STORAGE_METHODS = [
   'getDriveRevisionDoc',
   'load',
   'create',
+  'createScratch',
   'createContent',
   'convertLegacyNotebookToRunme',
   'createFolder',

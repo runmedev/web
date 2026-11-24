@@ -1126,6 +1126,8 @@ export function createAppJsGlobals({
         ].join('\n')
       if (topic && Object.prototype.hasOwnProperty.call(pageHelp, topic))
         return pageHelp[topic as keyof typeof pageHelp]
+      if (topic === 'createScratch')
+        return 'notebooks.createScratch(name): create a fresh browser-local .runme operation journal in OPFS and return its notebook document. It persists across reloads and requires no mounted folder.'
       if (topic === 'createLocal') {
         return 'notebooks.createLocal(name, options?: { folderUri?: string }): Promise<NotebookDocument>. Creates a notebook in the specified mounted folder (or the only mounted folder), adds it to the open notebook list without changing focus, and returns the notebook document.'
       }
@@ -1166,6 +1168,7 @@ export function createAppJsGlobals({
       return [
         base,
         "- notebooks.help('pages'): list, create, rename, reorder, remove, show pages and assign cells",
+        '- notebooks.createScratch(name): create a browser-local .runme journal',
         '- notebooks.createLocal(name, options?)',
         '- notebooks.appendCell({ target?, pageId?, at?, kind, languageId?, value?, metadata?, execute?, reason? })',
         '- notebooks.embed(source, options?)',
@@ -1179,6 +1182,11 @@ export function createAppJsGlobals({
         '- notebooks.shareUrl(reference?)',
         '- notebooks.markdownLink(reference?)',
       ].join('\n')
+    },
+    createScratch: async (name: string) => {
+      const created = await resolveLocalMirrorStore().createScratch(name)
+      await openNotebookForRuntime(created.uri)
+      return notebooksApi.get({ uri: created.uri })
     },
     createLocal: async (
       name: string,
