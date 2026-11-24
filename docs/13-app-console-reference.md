@@ -466,3 +466,11 @@ To grade a recorded edit with editor pages, pass `includePageContext: true` to b
 For a live proposal, pass `grade: true, includePageContext: true` to `notebooks.update`, or pass `includePageContext: true` to `suggestionGrader.grade` for a frozen authored suggestion. **AI grader → Include proposal-time page names and cell order in live grading** opts automatic review into the same representation. A per-call false overrides the live preference. Recorded experiments opt in per call.
 
 The Decisions input gains a `pageContext` object containing ordered `before` and `after` page groups. Each group has a normalized page alias, an optional editor name, and ordered normalized cell IDs. Unnamed pages omit the name. The original-edit reader uses the selected operation and its dependencies. Separate page assignments must be requested at their own operation boundary. Context is omitted when the frozen source lacks page evidence.
+
+### Joining extracted examples to ordinary review evidence
+
+Call `const {examples} = await trainingExamples.extract({source, includeReviewEvidence: true})`. Join a frozen dataset by `example.id`. Each original example carries a `reviewEvidence` array with one entry per matching journal record: `{recordId, scope, reviewer, decision}`. Use `example.provenance.labelSource` for the label source. For an ordinary explicit label, select `cell-decision` and evidence with `scope === 'cell'`. Preserve multiple reviewers if several assessments contributed to one example.
+
+A `suggestion` entry is a separate review of the complete group of authored operations between the example’s frozen versions. It may cover several cells. Named saves and comments remain inferences even when an exact matching group was reviewed. An empty array means no matching ordinary evidence. Synthetic reversals carry only their existing derivation. Re-extract from the same journal and with the same extraction options to compare IDs.
+
+Reviewer values are `authenticated-human` (a recorded Google Drive human principal), `agent`, `service-account`, or `unknown`. A legacy human display name alone yields `unknown`. Human authentication establishes no notebook ownership. The evidence contains no display names or principal IDs and stays outside grader inputs.

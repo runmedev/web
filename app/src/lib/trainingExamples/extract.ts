@@ -1,4 +1,5 @@
 import md5 from 'md5'
+import { ordinaryReviewIndex } from './reviewEvidence'
 
 import { materializedLogToNotebook } from '../operationLog/notebook'
 import { proposalPages, hasPageChange } from './pageContext'
@@ -85,7 +86,7 @@ function cellEdits(
 export function extractExamples(
   operations: RunmeOperation[],
   notebookId: string,
-  options: { includePageContext?: boolean; syntheticReverse?: boolean; sources?: LabelSource[] } = {}
+  options: { includeReviewEvidence?: boolean; includePageContext?: boolean; syntheticReverse?: boolean; sources?: LabelSource[] } = {}
 ): ExtractedExamples {
   const issues: ExtractedExamples['issues'] = []
   const examples: TrainingExample[] = []
@@ -106,6 +107,7 @@ export function extractExamples(
   if (materializeOperationLog(operations).unknownOperationIds.length)
     throw new Error('Cannot extract examples from unsupported history')
   const ordered = history.ordered.filter((op) => committed.has(op.op_id))
+  const reviewIndex = options.includeReviewEvidence ? ordinaryReviewIndex(ordered) : undefined
   const groups = new Map<
     string,
     ReturnType<typeof buildNotebookRevisions>[number]
@@ -374,6 +376,7 @@ export function extractExamples(
       )
       examples.push({
         id,
+        ...(reviewIndex && { reviewEvidence: reviewIndex(provenance, endOps, baseIds) }),
         ...records,
         ...(pageContext && {pageContext}),
         accepted: candidate.accepted,
