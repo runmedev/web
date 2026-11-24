@@ -1,3 +1,4 @@
+import { BlindNotebookContext } from './BlindNotebookContext'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   historicalAnchors,
@@ -191,6 +192,7 @@ function NotebookComparisonFlow({
   const requestText = request.key === requestKey ? request.text : boundText
   const [blind, setBlind] = useState(() => sessionStorage.getItem('runme.blind-cell-review') === 'true')
   const [blindCell, setBlindCell] = useState('')
+  const [skipped, setSkipped] = useState<string[]>([])
   const [recorded, setRecorded] = useState<string[]>([])
   const changedRows = preview?.diff.cells.filter(row => row.kind !== 'unchanged') ?? []
   const blindRow = changedRows.find(row => row.id === blindCell) ?? changedRows[0]
@@ -570,9 +572,19 @@ function NotebookComparisonFlow({
                   </option>)}
                 </select>
               </label>
+              <h3 className="font-semibold">{wholeSuggestion
+                ? `Review the entire suggestion (${changedRows.length} changed cells)`
+                : `Review the ${blindRow.kind} cell`}</h3>
               {wholeSuggestion ? changedRows.map(row => <ChangedCell key={row.id} row={row} />) : <ChangedCell row={blindRow} />}
-              <p className="text-sm">Both choices keep the proposed text.</p>
-              {(wholeSuggestion ? changedRows : [blindRow]).some(row => revealed.current.has(cellPairKey((row.compareCell ?? row.baseCell)!.refId))) ? <p>A prediction was shown for this cell comparison. Select another comparison for blind review.</p> : recorded.includes(verdictKey) ? <p role="status">Verdict recorded.</p> : (
+              <BlindNotebookContext key={identity} notebook={preview.after}
+                reviewed={new Set(wholeSuggestion ? changedRows.map(row => (row.compareCell ?? row.baseCell)!.refId) : [blindCellId])} />
+              <p className="text-sm">Your rating leaves the notebook text unchanged.</p>
+              {(wholeSuggestion ? changedRows : [blindRow]).some(row => revealed.current.has(cellPairKey((row.compareCell ?? row.baseCell)!.refId))) ? <p>A prediction was shown for this cell comparison. Select another comparison for blind review.</p> : recorded.includes(verdictKey) ? <p role="status">Verdict recorded.</p> : skipped.includes(verdictKey) ? (
+                <div>
+                  <p role="status">Left unrated.</p>
+                  <button type="button" className={button} onClick={() => setSkipped(keys => keys.filter(key => key !== verdictKey))}>Resume rating</button>
+                </div>
+              ) : (
                 <div className="flex gap-2">
                   {(['good_enough','needs_more_work'] as const).map(outcome => (
                     <button key={outcome} className={button} disabled={busy || readOnly} onClick={() => void run(async () => {
@@ -582,6 +594,8 @@ function NotebookComparisonFlow({
                       setRecorded(old => [...old, verdictKey])
                     })}>{outcome === 'good_enough' ? 'Keep as submitted' : 'Request changes'}</button>
                   ))}
+                  <button type="button" className={button} disabled={busy}
+                    onClick={() => setSkipped(keys => [...keys, verdictKey])}>Need more context</button>
                 </div>
               )}
             </section>

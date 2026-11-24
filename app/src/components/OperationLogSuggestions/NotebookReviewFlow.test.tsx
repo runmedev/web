@@ -300,6 +300,43 @@ describe('comment-first comparison flow', () => {
       saveGraderSettings({enabled:false,instructionsUri:'local://file/rules',keyName:'review',organization:'',project:''})
     }
   })
+  it('shows proposed pages and cell scope and leaves either scope unrated without writing', async () => {
+    sessionStorage.setItem('runme.blind-cell-review', 'true')
+    try {
+      const f = fixture()
+      const cells = (last: string) => [
+        { refId: 'sql', value: last, metadata: { 'runme.dev/pageId': 'queries' } },
+        { refId: 'unchanged', value: 'Select count from stars', metadata: { 'runme.dev/pageId': 'queries' } },
+      ].map(c => create(parser_pb.CellSchema, { ...c, kind: parser_pb.CellKind.CODE, languageId: 'sql' }))
+      for (const [notebook, query] of [[f.second.before, 'Old query'], [f.second.after, 'Revised query']] as const) {
+        notebook.metadata = { 'runme.dev/pages/intro/name': 'Overview', 'runme.dev/pages/queries/name': 'Queries' }
+        notebook.cells.unshift(...cells(query))
+      }
+      mount(f)
+      const review = within(await screen.findByRole('region', { name: 'Blind cell review' }))
+      fireEvent.click(review.getByRole('button', { name: 'Show notebook context' }))
+      const context = within(review.getByRole('region', { name: 'Proposed notebook context' }))
+      expect(context.getAllByRole('heading').map(h => h.textContent)).toEqual(['Overview', 'Queries'])
+      expect(context.getByRole('region', { name: 'Queries' }).textContent).toMatch(/Revised query.*Select count from stars/)
+      expect(context.getByText('Clarified')).toBeTruthy()
+      expect(context.queryByText('Old query')).toBeNull()
+      expect(screen.queryByText('Clarify the checks')).toBeNull()
+      expect(context.getAllByText(/Under review/)).toHaveLength(1)
+      fireEvent.click(review.getByRole('button', { name: 'Need more context' }))
+      expect(review.getByText('Left unrated.')).toBeTruthy()
+      fireEvent.change(review.getByRole('combobox'), {target: {value: 'whole-suggestion'}})
+      expect(context.getAllByText(/Under review/)).toHaveLength(2)
+      expect(context.getAllByText(/· Context/)).toHaveLength(1)
+      fireEvent.click(review.getByRole('button', { name: 'Need more context' }))
+      fireEvent.click(review.getByRole('button', { name: 'Resume rating' }))
+      expect(review.getByRole('button', { name: 'Keep as submitted' })).toBeTruthy()
+      expect(f.store.addAnchoredComment).not.toHaveBeenCalled()
+      expect(f.store.checkpointNotebookRevision).not.toHaveBeenCalled()
+      expect(f.store.decideNotebookComparisonCell).not.toHaveBeenCalled()
+    } finally {
+      sessionStorage.removeItem('runme.blind-cell-review')
+    }
+  })
   it('renders advisory colors and hover text without accepting or undoing', async () => {
     mockGraderSources()
     saveGraderSettings({ enabled: true, instructionsUri: 'local://file/rules', keyName: 'review', organization: '', project: '' })
