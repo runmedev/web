@@ -452,3 +452,9 @@ Open **Review suggestions → Suggestions** to accept or reject a complete journ
 `displayed` means the active comparison UI displayed at least one cell prediction for this exact suggestion during this review session. Otherwise exposure is `unknown`. Treat missing historical fields as unknown. Ordinary reviews carry no blind designation.
 
 `await suggestions.list({target})` exposes the effective decision in each suggestion’s `review`, including `reviewOperationId`, `operationIds`, `author` and `graderExposure`. To count individual decisions, use the original journal operations, including superseded decisions.
+
+### Blind review evidence
+
+Use `(await comparisons.list({target})).flatMap(c => c.blindReviews ?? [])` for the event history. Each event identifies the reviewer, frozen comparison and journal record. New events include `provenance: {version: 1, scope: 'cell' | 'suggestion', contextOpened: boolean}`. Opening the source context counts even after collapsing it. Missing provenance means unknown. An open panel records access to the context, not whether someone read every cell.
+
+**Need more context** appends an authenticated `need_more_context` observation. It carries no binary assessment. A later vote by that reviewer for the same frozen scope sets the observation’s derived `supersededBy` to the newer record ID. Read the raw fields `blind_review` and `blind_observation` on the journal comment. Binary votes retain their existing `assessment`. Cell examples can be joined to review events through their provenance record IDs.

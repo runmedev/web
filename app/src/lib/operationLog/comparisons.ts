@@ -1,3 +1,4 @@
+import { operationObserves } from './executionRecovery'
 import md5 from 'md5'
 import { resolveProposalRequest, type RequestEvidence } from './proposalRequest'
 import { isSuggestibleOperation } from './suggestions'
@@ -110,6 +111,16 @@ export interface NotebookComparison {
     | 'comment'
     | 'approve'
     | 'request_changes'
+  blindReviews?: Array<{
+    recordId: string
+    outcome: 'need_more_context' | 'good_enough' | 'needs_more_work'
+    author: Attribution
+    comparison: ComparisonContext
+    provenance?: CommentRecord['blind_review']
+    suggestionId?: string
+    operationIds?: string[]
+    supersededBy?: string
+  }>
   blindSuggestionVerdicts?: Array<{
     suggestionId: string
     operationIds: string[]
@@ -162,6 +173,7 @@ export function buildComparisons(
   const ordered = orderOperationSet(operations).ordered.filter((op) =>
     committed.has(op.op_id)
   )
+  const byId = new Map(ordered.map(op => [op.op_id, op]))
   const roots = new Map<string, CommentRecord>()
   for (const [order, op] of ordered.entries()) {
     if (op.kind !== 'comment.record') continue
@@ -202,6 +214,22 @@ export function buildComparisons(
     }
     if (!comparison.threadIds.includes(record.thread_id))
       comparison.threadIds.push(record.thread_id)
+    const verdict = record.assessment?.kind === 'scope' && record.assessment.reviewMode ? record.assessment : undefined
+    const outcome = verdict?.outcome ?? record.blind_observation?.outcome
+    if (outcome) {
+      const events = comparison.blindReviews ??= []
+      for (const previous of events) {
+        if (verdict && previous.outcome === 'need_more_context' && !previous.supersededBy &&
+            previous.author.authenticatedPrincipal === record.author.authenticatedPrincipal &&
+            JSON.stringify(previous.comparison) === JSON.stringify(context) &&
+            operationObserves(op, previous.recordId, byId))
+          previous.supersededBy = record.op_id
+      }
+      const binding = verdict?.reviewMode === 'blind-suggestion' ? verdict : record.blind_observation
+      events.push({ ...(binding?.suggestion_id && { suggestionId: binding.suggestion_id, operationIds: binding.operation_ids }),
+        recordId: record.op_id, outcome, author: record.author, comparison: context,
+        ...(record.blind_review && { provenance: record.blind_review }) })
+    }
     if (record.assessment?.kind === 'scope')
       comparison.outcome = record.assessment.outcome
     if (

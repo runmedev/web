@@ -292,26 +292,16 @@ export function validateRecordReferences(operations: RunmeOperation[]): void {
           'Comparison end must contain the start content and at least one additional change'
         )
     }
+    const suggestion = record.assessment?.kind === 'scope' && record.assessment.reviewMode === 'blind-suggestion'
+      ? record.assessment : record.blind_review?.scope === 'suggestion' ? record.blind_observation : undefined
+    if (suggestion && comparison) {
+      const binding = exactSuggestionScope(past, resolveVersion(past, comparison.start),
+        resolveVersion(past, comparison.end), comparison.cell_ids ?? [])
+      if (binding.suggestion_id !== suggestion.suggestion_id || !sameIds(binding.operation_ids, suggestion.operation_ids ?? []))
+        throw new Error('Blind review does not identify the reviewed suggestion operations')
+    }
     if (record.assessment) {
       if (!comparison) throw new Error('Assessment requires a comparison')
-      if (
-        record.assessment.kind === 'scope' &&
-        record.assessment.reviewMode === 'blind-suggestion'
-      ) {
-        const binding = exactSuggestionScope(
-          past,
-          resolveVersion(past, comparison.start),
-          resolveVersion(past, comparison.end),
-          comparison.cell_ids ?? []
-        )
-        if (
-          binding.suggestion_id !== record.assessment.suggestion_id ||
-          !sameIds(binding.operation_ids, record.assessment.operation_ids)
-        )
-          throw new Error(
-            'Blind verdict does not identify the reviewed suggestion operations'
-          )
-      }
       if (record.assessment.kind === 'cell') {
         const id = record.assessment.cell_id
         if (comparison.cell_ids && !comparison.cell_ids.includes(id))

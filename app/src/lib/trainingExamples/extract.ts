@@ -189,6 +189,7 @@ export function extractExamples(
     if (!record.parent_comment_id) roots.set(record.thread_id, record)
     const root = roots.get(record.thread_id)
     const comparison = record.comparison ?? root?.comparison
+    if (record.blind_observation || root?.blind_observation) continue
     if (
       record.assessment?.kind === 'scope' &&
       record.assessment.reviewMode === 'blind' &&

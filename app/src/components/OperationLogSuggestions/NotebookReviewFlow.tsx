@@ -1,4 +1,4 @@
-import { BlindNotebookContext } from './BlindNotebookContext'
+import { BlindReviewRating } from './BlindReviewRating'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   historicalAnchors,
@@ -192,8 +192,6 @@ function NotebookComparisonFlow({
   const requestText = request.key === requestKey ? request.text : boundText
   const [blind, setBlind] = useState(() => sessionStorage.getItem('runme.blind-cell-review') === 'true')
   const [blindCell, setBlindCell] = useState('')
-  const [skipped, setSkipped] = useState<string[]>([])
-  const [recorded, setRecorded] = useState<string[]>([])
   const changedRows = preview?.diff.cells.filter(row => row.kind !== 'unchanged') ?? []
   const blindRow = changedRows.find(row => row.id === blindCell) ?? changedRows[0]
   const blindCellId = (blindRow?.compareCell ?? blindRow?.baseCell)?.refId
@@ -254,6 +252,16 @@ function NotebookComparisonFlow({
         JSON.stringify(r.cellIds) ===
           JSON.stringify(preview.cellIds?.slice().sort())
     )
+  const reviewedIds = wholeSuggestion ? changedRows.map(row => (row.compareCell ?? row.baseCell)!.refId).sort()
+    : blindCellId ? [blindCellId] : []
+  const blindEvents = blind && preview ? records.find(r =>
+    contentKey(r.baseOperationIds) === contentKey(preview.start.operationIds) &&
+    contentKey(r.headOperationIds) === contentKey(preview.end.operationIds) &&
+    JSON.stringify(r.cellIds) === JSON.stringify(reviewedIds))?.blindReviews?.filter(event =>
+      (!preview.start.version || preview.start.version.kind !== 'revision' ||
+        JSON.stringify(event.comparison.start) === JSON.stringify(preview.start.version)) &&
+      (!preview.end.version || preview.end.version.kind !== 'revision' ||
+        JSON.stringify(event.comparison.end) === JSON.stringify(preview.end.version))) : undefined
   const selection = (chosen: ReviewPreview) => ({
     startRevisionId: chosen.start.id,
     endRevisionId: chosen.end.id,
@@ -576,28 +584,15 @@ function NotebookComparisonFlow({
                 ? `Review the entire suggestion (${changedRows.length} changed cells)`
                 : `Review the ${blindRow.kind} cell`}</h3>
               {wholeSuggestion ? changedRows.map(row => <ChangedCell key={row.id} row={row} />) : <ChangedCell row={blindRow} />}
-              <BlindNotebookContext key={identity} notebook={preview.after}
-                reviewed={new Set(wholeSuggestion ? changedRows.map(row => (row.compareCell ?? row.baseCell)!.refId) : [blindCellId])} />
-              <p className="text-sm">Your rating leaves the notebook text unchanged.</p>
-              {(wholeSuggestion ? changedRows : [blindRow]).some(row => revealed.current.has(cellPairKey((row.compareCell ?? row.baseCell)!.refId))) ? <p>A prediction was shown for this cell comparison. Select another comparison for blind review.</p> : recorded.includes(verdictKey) ? <p role="status">Verdict recorded.</p> : skipped.includes(verdictKey) ? (
-                <div>
-                  <p role="status">Left unrated.</p>
-                  <button type="button" className={button} onClick={() => setSkipped(keys => keys.filter(key => key !== verdictKey))}>Resume rating</button>
-                </div>
-              ) : (
-                <div className="flex gap-2">
-                  {(['good_enough','needs_more_work'] as const).map(outcome => (
-                    <button key={outcome} className={button} disabled={busy || readOnly} onClick={() => void run(async () => {
-                      const input = {...selection(preview), outcome, author:await author()}
-                      if (wholeSuggestion) await recordBlindSuggestionVerdict(store, docUri, input)
-                      else await recordBlindCellVerdict(store, docUri, {...input,cellId:blindCellId})
-                      setRecorded(old => [...old, verdictKey])
-                    })}>{outcome === 'good_enough' ? 'Keep as submitted' : 'Request changes'}</button>
-                  ))}
-                  <button type="button" className={button} disabled={busy}
-                    onClick={() => setSkipped(keys => [...keys, verdictKey])}>Need more context</button>
-                </div>
-              )}
+              <BlindReviewRating key={verdictKey} notebook={preview.after}
+                reviewed={new Set(reviewedIds)} events={blindEvents}
+                disabled={busy || readOnly} blocked={(wholeSuggestion ? changedRows : [blindRow]).some(row =>
+                  revealed.current.has(cellPairKey((row.compareCell ?? row.baseCell)!.refId)))}
+                submit={(outcome, contextOpened) => run(async () => {
+                  const input = { ...selection(preview), outcome, author: await author(), contextOpened }
+                  if (wholeSuggestion) await recordBlindSuggestionVerdict(store, docUri, input)
+                  else await recordBlindCellVerdict(store, docUri, { ...input, cellId: blindCellId })
+                })} />
             </section>
           ) : <p>No changed cells in this comparison.</p>
         ) : (

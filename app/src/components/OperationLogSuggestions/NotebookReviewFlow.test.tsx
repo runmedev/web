@@ -300,7 +300,7 @@ describe('comment-first comparison flow', () => {
       saveGraderSettings({enabled:false,instructionsUri:'local://file/rules',keyName:'review',organization:'',project:''})
     }
   })
-  it('shows proposed pages and cell scope and leaves either scope unrated without writing', async () => {
+  it('shows proposed pages and requires authentication to save either unrated scope', async () => {
     sessionStorage.setItem('runme.blind-cell-review', 'true')
     try {
       const f = fixture()
@@ -323,13 +323,14 @@ describe('comment-first comparison flow', () => {
       expect(screen.queryByText('Clarify the checks')).toBeNull()
       expect(context.getAllByText(/Under review/)).toHaveLength(1)
       fireEvent.click(review.getByRole('button', { name: 'Need more context' }))
-      expect(review.getByText('Left unrated.')).toBeTruthy()
+      await screen.findByText(/Sign in with your personal Google Drive account/)
       fireEvent.change(review.getByRole('combobox'), {target: {value: 'whole-suggestion'}})
-      expect(context.getAllByText(/Under review/)).toHaveLength(2)
-      expect(context.getAllByText(/· Context/)).toHaveLength(1)
+      fireEvent.click(review.getByRole('button', { name: 'Show notebook context' }))
+      const whole = within(review.getByRole('region', {name: 'Proposed notebook context'}))
+      expect(whole.getAllByText(/Under review/)).toHaveLength(2)
+      expect(whole.getAllByText(/· Context/)).toHaveLength(1)
       fireEvent.click(review.getByRole('button', { name: 'Need more context' }))
-      fireEvent.click(review.getByRole('button', { name: 'Resume rating' }))
-      expect(review.getByRole('button', { name: 'Keep as submitted' })).toBeTruthy()
+      await screen.findByText(/Sign in with your personal Google Drive account/)
       expect(f.store.addAnchoredComment).not.toHaveBeenCalled()
       expect(f.store.checkpointNotebookRevision).not.toHaveBeenCalled()
       expect(f.store.decideNotebookComparisonCell).not.toHaveBeenCalled()

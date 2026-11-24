@@ -4,8 +4,9 @@ import { CELL_PAGE, notebookPages, resolvePage } from '../../lib/notebookPages'
 import type { parser_pb } from '../../runme/client'
 
 /** Only authored cell source from the frozen proposal is rendered. Code and embeds stay inert. */
-export function BlindNotebookContext({ notebook, reviewed }: {
+export function BlindNotebookContext({ notebook, reviewed, onOpen }: {
   notebook: parser_pb.Notebook
+  onOpen: () => void
   reviewed: Set<string>
 }) {
   const [open, setOpen] = useState(false)
@@ -21,7 +22,7 @@ export function BlindNotebookContext({ notebook, reviewed }: {
   }
   return <div>
     <button type="button" aria-expanded={open} className="rounded border px-2 py-1 text-sm"
-      onClick={() => setOpen(value => !value)}>
+      onClick={() => { if (!open) onOpen(); setOpen(!open) }}>
       {open ? 'Hide notebook context' : 'Show notebook context'}
     </button>
     {open && <section aria-label="Proposed notebook context" className="mt-3 space-y-3">

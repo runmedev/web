@@ -225,9 +225,15 @@ async function freezeComparison(
   }
 }
 
+type BlindFeedback = ComparisonSelection & {
+  author?: Attribution
+  outcome: ComparisonAssessment['outcome'] | 'need_more_context'
+  contextOpened: boolean
+}
+
 function requireBlindReviewer(
   author: Attribution | undefined,
-  outcome: ComparisonAssessment['outcome']
+  outcome: BlindFeedback['outcome']
 ) {
   if (
     author?.kind !== 'human' ||
@@ -237,14 +243,14 @@ function requireBlindReviewer(
     throw new Error(
       'Sign in with your personal Google Drive account to record a blind review.'
     )
-  if (!['good_enough', 'needs_more_work'].includes(outcome))
+  if (!['good_enough', 'needs_more_work', 'need_more_context'].includes(outcome))
     throw new Error('Invalid blind verdict')
 }
 
 export async function recordBlindSuggestionVerdict(
   store: LocalNotebooks,
   uri: string,
-  input: ComparisonAssessment
+  input: BlindFeedback
 ) {
   const { author, outcome } = input
   requireBlindReviewer(author, outcome)
@@ -266,7 +272,8 @@ export async function recordBlindSuggestionVerdict(
   return store.addAnchoredComment(uri, {
     author,
     comparison,
-    content:
+    blind_review: { version: 1, scope: 'suggestion', contextOpened: input.contextOpened },
+    content: outcome === 'need_more_context' ? 'Need more context' :
       outcome === 'good_enough'
         ? 'Keep suggestion as submitted'
         : 'Request changes to suggestion',
@@ -274,19 +281,19 @@ export async function recordBlindSuggestionVerdict(
       { kind: 'notebook', version: comparison.start },
       { kind: 'notebook', version: comparison.end },
     ],
-    assessment: {
+    ...(outcome === 'need_more_context' ? { blind_observation: { outcome, ...binding } } : { assessment: {
       kind: 'scope',
       reviewMode: 'blind-suggestion',
       outcome,
       ...binding,
-    },
+    } }),
   })
 }
 
 export async function recordBlindCellVerdict(
   store: LocalNotebooks,
   uri: string,
-  input: ComparisonAssessment & { cellId: string }
+  input: BlindFeedback & { cellId: string }
 ) {
   const { author, cellId, outcome } = input
   requireBlindReviewer(author, outcome)
@@ -301,9 +308,11 @@ export async function recordBlindCellVerdict(
   return store.addAnchoredComment(uri, {
     comparison,
     author,
-    content:
+    blind_review: { version: 1, scope: 'cell', contextOpened: input.contextOpened },
+    content: outcome === 'need_more_context' ? 'Need more context' :
       outcome === 'good_enough' ? 'Keep as submitted' : 'Request changes',
-    anchors: [
+    // Notebook anchors also keep older comment extractors from labeling an abstention.
+    anchors: outcome === 'need_more_context' ? [{ kind: 'notebook', version: comparison.end }] : [
       {
         kind: 'cell',
         cell_id: cellId,
@@ -311,7 +320,8 @@ export async function recordBlindCellVerdict(
         surface: 'source',
       },
     ],
-    assessment: { kind: 'scope', outcome, reviewMode: 'blind' },
+    ...(outcome === 'need_more_context' ? { blind_observation: { outcome } } :
+      { assessment: { kind: 'scope', outcome, reviewMode: 'blind' } }),
   })
 }
 

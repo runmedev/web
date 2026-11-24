@@ -67,3 +67,30 @@ it('extracts both signed cell verdicts at the reviewed pair and rejects supplied
   })
   expect(read).toThrow(/authenticated human/)
 })
+
+it('preserves an unrated observation and only labels its later signed verdict', async () => {
+  const { buildComparisons } = await import('../operationLog/comparisons')
+  const j = exampleJournal()
+  j.cell('a', 'Old', true)
+  const start = j.name('base')
+  j.cell('a', 'New')
+  const end = j.name('proposal')
+  const author = { kind: 'human', displayName: 'Tester', source: 'google-drive', authenticatedPrincipal: 'test' } as const
+  const fields = { author, comparison: { start, end, cell_ids: ['a'] },
+    blind_review: { version: 1, scope: 'cell', contextOpened: true } } as const
+  const observation = { ...j.comment('a', end), ...fields, comparison: {start,end,cell_ids:['a']},
+    anchors: [{kind:'notebook',version:end}], blind_observation: { outcome:'need_more_context' } } satisfies CommentRecord
+  j.operations.pop()
+  j.operations.push(projectRecord(observation))
+  const read = () => parseOperationLog(serializeOperationLog(exampleHeader,j.operations)).operations
+  expect(extractExamples(read(),'fixture',{sources:['comment','blind-cell-verdict']}).examples).toHaveLength(0)
+  const vote = { ...j.comment('a',end), ...fields, comparison: observation.comparison,
+    assessment:{kind:'scope',reviewMode:'blind',outcome:'good_enough'} } satisfies CommentRecord
+  j.operations.pop()
+  j.operations.push(projectRecord(vote))
+  const events = buildComparisons(read()).flatMap(c => c.blindReviews ?? [])
+  expect(events).toMatchObject([{recordId:observation.op_id,outcome:'need_more_context',supersededBy:vote.op_id},
+    {recordId:vote.op_id,outcome:'good_enough',provenance:fields.blind_review}])
+  const result = extractExamples(read(),'fixture',{sources:['comment','blind-cell-verdict']})
+  expect(result.examples.map(e => [e.accepted,e.provenance.recordIds])).toEqual([[true,[vote.op_id]]])
+})

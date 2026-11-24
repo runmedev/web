@@ -3031,6 +3031,8 @@ export class LocalNotebooks extends Dexie {
       anchors: Anchor[]
       comparison?: ComparisonContext
       content: string
+      blind_review?: CommentRecord['blind_review']
+      blind_observation?: CommentRecord['blind_observation']
       assessment?: Assessment
       author?: Attribution
     }
@@ -3061,6 +3063,8 @@ export class LocalNotebooks extends Dexie {
                 },
               }
             : {}),
+          ...(input.blind_review && { blind_review: input.blind_review }),
+          ...(input.blind_observation && { blind_observation: input.blind_observation }),
           ...(input.assessment ? { assessment: input.assessment } : {}),
         }
       }

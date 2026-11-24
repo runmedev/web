@@ -80,6 +80,12 @@ export type Assessment =
     }
   | { kind: 'cell'; cell_id: string; decision: 'accept' | 'undo' }
 
+export interface BlindReviewProvenance {
+  version: 1
+  scope: 'cell' | 'suggestion'
+  contextOpened: boolean
+}
+
 export interface CommentRecord extends CausalRecord {
   record_type: 'runme.comment'
   thread_id: string
@@ -88,6 +94,8 @@ export interface CommentRecord extends CausalRecord {
   body: { format: 'text/markdown'; value: string }
   anchors?: Anchor[]
   comparison?: ComparisonContext
+  blind_review?: BlindReviewProvenance
+  blind_observation?: { outcome: 'need_more_context'; suggestion_id?: string; operation_ids?: string[] }
   assessment?: Assessment
 }
 
