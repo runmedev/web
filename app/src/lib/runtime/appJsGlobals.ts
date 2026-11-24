@@ -2224,7 +2224,7 @@ export function createAppJsGlobals({
       },
       help: () => {
         return [
-          'drive.readJournal({fileId, revisionId?, maxBytes?}) - Read exact UTF-8 .runme media (16 MiB limit). Returns {text, fileId, revisionId, byteCount, sha256}. Omit revisionId for a stable head.',
+          'drive.readJournal({fileId, revisionId?, maxBytes?}) - Read exact UTF-8 .runme media (16 MiB default, 32 MiB maximum). Returns {text, fileId, revisionId, byteCount, sha256}. Omit revisionId for a stable head.',
           'drive.list(folder)            - List Drive items in a folder',
           'drive.search(request)         - Run a Google Drive files.list request with native q/list parameters',
           'drive.authorize(options?)      - Start a fresh Google Drive OAuth flow; options: { mode?, prompt? }',

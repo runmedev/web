@@ -377,7 +377,8 @@ export interface ReadJournalInput {
   maxBytes?: number
 }
 
-const journalByteLimit = 16 * 1024 * 1024
+const defaultJournalBytes = 16 * 1024 * 1024
+const maximumJournalBytes = 32 * 1024 * 1024
 
 async function readJournalText(
   response: Response,
@@ -2837,7 +2838,7 @@ export class DriveNotebookStore {
   async readJournal({
     fileId,
     revisionId,
-    maxBytes = journalByteLimit,
+    maxBytes = defaultJournalBytes,
   }: ReadJournalInput) {
     for (const id of revisionId === undefined
       ? [fileId]
@@ -2848,9 +2849,9 @@ export class DriveNotebookStore {
     if (
       !Number.isSafeInteger(maxBytes) ||
       maxBytes < 1 ||
-      maxBytes > journalByteLimit
+      maxBytes > maximumJournalBytes
     )
-      throw new Error('maxBytes must be between 1 and 16777216')
+      throw new Error(`maxBytes must be between 1 and ${maximumJournalBytes}`)
     const uri = driveFileUrl(fileId)
     const client = await this.getFilesClient()
     const fileMetadata = async () => {

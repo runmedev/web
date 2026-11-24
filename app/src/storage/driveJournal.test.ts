@@ -110,3 +110,34 @@ it('rejects paths and invalid limits before any Drive request', async () => {
   ).rejects.toThrow('maxBytes')
   expect(calls).toEqual([])
 })
+
+it.each([true, false])(
+  'requires opt-in above 16 MiB and accepts exactly 32 MiB, pinned=%s',
+  async (pinned) => {
+    const maxBytes = 32 * 1024 * 1024
+    const body = Buffer.alloc(maxBytes, 'x')
+    const target = {
+      fileId: 'fixture',
+      ...(pinned ? { revisionId: 'old' } : {}),
+    }
+    const metadata = (size: number) =>
+      pinned
+        ? [file, { id: 'old', size: String(size) }]
+        : [{ ...file, size: String(size) }]
+    const calls = fixture([
+      ...metadata(16 * 1024 * 1024 + 1),
+      ...metadata(maxBytes),
+      new Response(body),
+      ...(pinned ? [] : [file]),
+    ])
+    await expect(
+      store.readJournal({ ...target, maxBytes: maxBytes + 1 })
+    ).rejects.toThrow('maxBytes')
+    expect(calls).toHaveLength(0)
+    await expect(store.readJournal(target)).rejects.toThrow('maxBytes')
+    expect(calls.some((path) => path.endsWith(' media'))).toBe(false)
+    const result = await store.readJournal({ ...target, maxBytes })
+    expect(result.byteCount).toBe(maxBytes)
+    expect(result.sha256).toBe(createHash('sha256').update(body).digest('hex'))
+  }
+)

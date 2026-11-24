@@ -385,8 +385,8 @@ const { text, byteCount, sha256, revisionId } = await drive.readJournal({
 ```
 
 The result includes the file ID, original UTF-8 text, byte count, and lowercase
-SHA-256 hex digest. The default and maximum size is 16 MiB. Set `maxBytes` to a
-smaller positive number to limit a read. Omitting `revisionId` reads the current
+SHA-256 hex digest. The default size limit is 16 MiB. Set `maxBytes` to a positive
+integer up to 33,554,432 (32 MiB) for either head or revision reads. Omitting `revisionId` reads the current
 head and checks Drive metadata before and after downloading. A changed head or
 unavailable requested revision raises an error. The returned revision ID is
 `null` when Drive provides only a version or checksum for the head. This method

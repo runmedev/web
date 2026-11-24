@@ -634,7 +634,7 @@ export function buildSandboxSrcDoc(options: {
           help: () => {
             consoleProxy.log("drive.authorize({ mode?, prompt? })");
             consoleProxy.log("drive.refreshAuth({ mode?, prompt? })");
-            consoleProxy.log("drive.readJournal({fileId, revisionId?, maxBytes?}) returns {text, fileId, revisionId, byteCount, sha256}. Default and maximum 16 MiB. Omit revisionId for a stable head.");
+            consoleProxy.log("drive.readJournal({fileId, revisionId?, maxBytes?}) returns {text, fileId, revisionId, byteCount, sha256}. Default 16 MiB, maximum 32 MiB. Omit revisionId for a stable head.");
             consoleProxy.log("drive.list(folderIdOrUri)");
             consoleProxy.log("drive.search(filesListRequest)");
             consoleProxy.log("drive.create(folderIdOrUri, name)");
