@@ -2,6 +2,7 @@ import { reviewer } from '../trainingExamples/reviewEvidence'
 import type LocalNotebooks from '../../storage/local'
 import { OperationLogMutationCommitUncertainError } from '../../storage/local'
 import type { NotebookDataLike } from '../runtime/runmeConsole'
+import type { ComparisonSelection as VersionSelection } from './comparisons'
 import { parseOperationLog } from './codec'
 import {
   type DiffCommentTarget,
@@ -40,14 +41,21 @@ export type ComparisonCellDecision = ComparisonSelection & {
   author?: Attribution
 }
 
+/** The two public comparison selectors use different field names for their scope. */
+function scopeToCells(selection: VersionSelection, cellIds: string[]): VersionSelection {
+  return 'start' in selection
+    ? { start: selection.start, end: selection.end, cell_ids: cellIds }
+    : { startRevisionId: selection.startRevisionId, endRevisionId: selection.endRevisionId, cellIds }
+}
+
 /** Append ordinary feedback on a frozen cell delta without mutating notebook content. */
 export async function requestComparisonCellChanges(
   store: LocalNotebooks, uri: string,
-  input: ComparisonSelection & { cellId: string; author?: Attribution; content: string; displayed: boolean }
+  input: VersionSelection & { cellId: string; author?: Attribution; content: string; displayed: boolean }
 ) {
   if (reviewer(input.author) !== 'authenticated-human')
     throw new Error('Sign in with your personal Google Drive account to request changes.')
-  const selection = { ...input, cellIds: [input.cellId] }
+  const selection = scopeToCells(input, [input.cellId])
   const preview = await store.previewNotebookComparison(uri, selection)
   const row = preview.diff.cells.find(r => (r.compareCell ?? r.baseCell)?.refId === input.cellId)
   if (!row || row.kind === 'unchanged') throw new Error('Select a changed cell to review')
@@ -227,7 +235,7 @@ export async function commentOnComparison(
 async function freezeComparison(
   store: LocalNotebooks,
   uri: string,
-  input: ComparisonSelection,
+  input: VersionSelection,
   selected?: Awaited<ReturnType<LocalNotebooks['previewNotebookComparison']>>
 ): Promise<ComparisonContext> {
   const preview = selected ?? await store.previewNotebookComparison(uri, input)
@@ -249,7 +257,7 @@ async function freezeComparison(
   }
 }
 
-type BlindFeedback = ComparisonSelection & {
+type BlindFeedback = VersionSelection & {
   author?: Attribution
   outcome: ComparisonAssessment['outcome'] | 'need_more_context'
   contextOpened: boolean
@@ -282,10 +290,7 @@ export async function recordBlindSuggestionVerdict(
   const cells = preview.diff.cells
     .filter((row) => row.kind !== 'unchanged')
     .map((row) => (row.compareCell ?? row.baseCell)!.refId)
-  const comparison = await freezeComparison(store, uri, {
-    ...input,
-    cellIds: cells,
-  })
+  const comparison = await freezeComparison(store, uri, scopeToCells(input, cells))
   const history = parseOperationLog(await store.loadContent(uri)).operations
   const binding = exactSuggestionScope(
     history,
@@ -321,14 +326,14 @@ export async function recordBlindCellVerdict(
 ) {
   const { author, cellId, outcome } = input
   requireBlindReviewer(author, outcome)
-  const selection = { ...input, cellIds: [cellId] }
+  const selection = scopeToCells(input, [cellId])
   const preview = await store.previewNotebookComparison(uri, selection)
   const row = preview.diff.cells.find(
     (r) =>
       (r.compareCell ?? r.baseCell)?.refId === cellId && r.kind !== 'unchanged'
   )
   if (!row) throw new Error('Select a changed cell to review')
-  const comparison = await freezeComparison(store, uri, selection)
+  const comparison = await freezeComparison(store, uri, selection, preview)
   return store.addAnchoredComment(uri, {
     comparison,
     author,

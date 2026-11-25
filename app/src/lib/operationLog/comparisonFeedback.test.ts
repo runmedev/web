@@ -4,11 +4,15 @@ import { describe, expect, it, vi } from 'vitest'
 import { parser_pb } from '../../runme/client'
 import type LocalNotebooks from '../../storage/local'
 import {
+  recordBlindCellVerdict,
   requestComparisonCellChanges,
   assessComparison,
   commentOnComparison,
   decideComparisonCell,
 } from './comparisonFeedback'
+import { exampleJournal } from '../trainingExamples/fixtures.test-helper'
+import { previewComparison, type ComparisonSelection } from './comparisons'
+import type { VersionRef } from './records'
 import { computeReviewDiff } from './reviewScope'
 
 function fixture() {
@@ -49,6 +53,29 @@ const selection = {
   cellIds: ['c'],
 }
 describe('direct comparison feedback', () => {
+  it.each(['picker', 'version'] as const)('freezes just the target cell for both review modes with the %s selector', async shape => {
+    const journal = exampleJournal()
+    journal.cell('a','base',true)
+    journal.cell('b','other',true,200)
+    const start = journal.name('Before') as Extract<VersionRef,{kind:'revision'}>
+    journal.cell('a','change')
+    journal.cell('b','second change')
+    const end = journal.name('After') as typeof start
+    const selection = shape === 'version' ? {start,end,cell_ids:['a','b']} :
+      {startRevisionId:start.revision_id,endRevisionId:end.revision_id,cellIds:['a','b']}
+    const {methods} = fixture()
+    const store = {...methods,previewNotebookComparison: async (_uri:string, input:ComparisonSelection) =>
+      previewComparison(journal.operations,input)} as unknown as LocalNotebooks
+    const author = {kind:'human' as const,displayName:'Reviewer',source:'google-drive' as const,authenticatedPrincipal:'owner'}
+    const input = {...selection,cellId:'b',author}
+    await requestComparisonCellChanges(store,'fixture',{...input,content:'',displayed:false})
+    await recordBlindCellVerdict(store,'fixture',{...input,outcome:'needs_more_work',contextOpened:false})
+    for (const [,record] of methods.addAnchoredComment.mock.calls) {
+      expect(record.comparison).toEqual({start,end,cell_ids:['b']})
+      expect(record.anchors).toEqual([{kind:'cell',surface:'source',cell_id:'b',version:end}])
+    }
+    expect(methods.addAnchoredComment).toHaveBeenCalledTimes(2)
+  })
   it('requests a revision as a signed source comment without a cell decision or content write', async () => {
     const {store, methods} = fixture()
     const input = {...selection, cellId:'c', content:'Please clarify', displayed:true}
