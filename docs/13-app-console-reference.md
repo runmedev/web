@@ -546,4 +546,4 @@ await notebooks.update({
 })
 ```
 
-`suggestions.list({target:{uri}})` and an exact `comparisons.preview` return `proposalRequest` with `source: 'notebook-comment'`, `commentOpId`, `threadId`, `cellId`, historical `text`, causal `heads`, and `recordedAuthor`. A reply can inherit its thread’s cell anchor. Select a comment on one identifiable cell changed by the suggestion. The attribution describes what the journal records. An owner relationship and a later accept or reject decision each require independent evidence.
+`suggestions.list({target:{uri}})` and an exact `comparisons.preview` return `proposalRequest` with `source: 'notebook-comment'`, `commentOpId`, `threadId`, `cellId`, historical `text`, causal `heads`, and `recordedAuthor`. A reply can inherit its thread’s cell anchor. Comment-bound updates support edits and removals of existing cells. The referenced cell must have a net change. Individual predictions use the comment only for its target cell. The attribution describes what the journal records. An owner relationship and a later accept or reject decision each require independent evidence.

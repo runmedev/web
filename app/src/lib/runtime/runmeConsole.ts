@@ -1,6 +1,7 @@
+import { sameOperationCell } from '../operationLog/editorJournal'
 import { parseOperationLog } from '../operationLog/codec'
-import { type ProposalRequest, resolveProposalRequest } from '../operationLog/proposalRequest'
-import { create } from '@bufbuild/protobuf'
+import { type GradingRequest, type ProposalRequest, requestForGrading, resolveProposalRequest } from '../operationLog/proposalRequest'
+import { clone, create } from '@bufbuild/protobuf'
 import md5 from 'md5'
 
 import { RunmeMetadataKey, parser_pb } from '../../runme/client'
@@ -601,18 +602,8 @@ function insertCells(
   }
 }
 
-function updateCellPatch(
-  notebook: NotebookDataLike,
-  refId: string,
-  patch: CellPatch
-): void {
-  const existing = notebook
-    .getNotebook()
-    .cells.find((cell) => cell.refId === refId)
-  if (!existing) {
-    throw new Error(`Cell not found: ${refId}`)
-  }
-  const updated = create(parser_pb.CellSchema, existing)
+function patchedCell(existing: parser_pb.Cell, patch: CellPatch): parser_pb.Cell {
+  const updated = clone(parser_pb.CellSchema, existing)
   if (typeof patch.value === 'string') {
     updated.value = patch.value
   }
@@ -628,7 +619,39 @@ function updateCellPatch(
   if (Array.isArray(patch.outputs)) {
     updated.outputs = patch.outputs
   }
-  notebook.updateCell(updated)
+  return updated
+}
+
+function updateCellPatch(notebook: NotebookDataLike, refId: string, patch: CellPatch): void {
+  const existing = notebook
+    .getNotebook()
+    .cells.find((cell) => cell.refId === refId)
+  if (!existing) {
+    throw new Error(`Cell not found: ${refId}`)
+  }
+  notebook.updateCell(patchedCell(existing, patch))
+}
+
+// Evaluate sequential patches on detached cells so a failed binding leaves the editor untouched.
+function changedProposalTargets(base: parser_pb.Notebook, operations: NotebookMutation[]): string[] {
+  const projected = new Map(base.cells.map(cell => [cell.refId, cell]))
+  for (const operation of operations) {
+    if (operation.op === 'update') {
+      const cell = projected.get(operation.refId)
+      if (!cell) throw new Error('Cell not found: ' + operation.refId)
+      projected.set(cell.refId, patchedCell(cell, operation.patch))
+    } else if (operation.op === 'remove') {
+      for (const id of operation.refIds) {
+        if (!projected.delete(id)) throw new Error('Cell not found: ' + id)
+      }
+    } else {
+      throw new Error('A comment-bound proposal supports updates and removals of existing cells.')
+    }
+  }
+  return base.cells.filter(cell => {
+    const next = projected.get(cell.refId)
+    return !next || !sameOperationCell(cell, next)
+  }).map(cell => cell.refId)
 }
 
 function formatNotebookMutationError(
@@ -723,7 +746,7 @@ export function createNotebooksApi({
   gradeUpdate?: (
     before: NotebookDocument,
     after: NotebookDocument,
-    requestText?: string,
+    requestText?: GradingRequest,
     includePageContext?: boolean
   ) => Promise<NotebookCellGrade[]>
 }): NotebooksApi {
@@ -841,7 +864,7 @@ export function createNotebooksApi({
       }
 
       const proposalRequest = structuredClone(args.proposalRequest)
-      let requestText: string | undefined
+      let requestText: GradingRequest | undefined
       if (proposalRequest !== undefined) {
         if (!notebook.supportsProposalRequest?.() || !notebook.flushPendingPersist)
           throw new Error('A mounted .runme journal is required to bind a proposal request.')
@@ -850,13 +873,12 @@ export function createNotebooksApi({
         const heads = isComment ? notebook.getObservedOperationHeads?.() : undefined
         const journal = isComment && heads && loadProposalJournal ? {
           history: parseOperationLog(await loadProposalJournal(notebook.getUri())).operations,
-          cellIds: Array.isArray(args.operations) ? args.operations.flatMap(op =>
-            op.op === 'update' ? [op.refId] : op.op === 'remove' ? op.refIds : []) : [],
+          cellIds: changedProposalTargets(notebook.getNotebook(), args.operations ?? []),
         } : undefined
         const evidence = resolveProposalRequest(proposalRequest, notebook.getNotebook(), heads ?? [], journal)
         if (evidence.source === 'unresolved')
           throw new Error(isComment ? 'Select one authenticated review comment on a cell changed by this edit, already observed by this notebook view.' : 'Supply one shareable text or a nonempty Markdown cellId in the base notebook.')
-        requestText = evidence.text
+        requestText = requestForGrading(evidence)
         // Separate earlier unsaved edits and recheck the baseline after the await.
         if (!isComment) await notebook.flushPendingPersist()
         assertNotebookWritable('update', notebook)

@@ -27,6 +27,20 @@ export type RequestEvidence =
     }
   | { source: 'unresolved' }
 
+export type GradingRequest = string | { cellId: string; text: string }
+
+export function requestForGrading(evidence?: RequestEvidence): GradingRequest | undefined {
+  if (!evidence || evidence.source === 'unresolved') return undefined
+  return evidence.source === 'notebook-comment'
+    ? { cellId: evidence.cellId, text: evidence.text }
+    : evidence.text
+}
+
+export function requestForCell(request: GradingRequest | undefined, cellId: string) {
+  if (typeof request === 'string') return request
+  return request?.cellId === cellId ? request.text : undefined
+}
+
 export function changedRequestCells(group: RunmeOperation[]): string[] {
   return group.flatMap((op) => {
     const id = (op.payload as { cell_id?: string })?.cell_id

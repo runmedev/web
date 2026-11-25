@@ -1,3 +1,4 @@
+import { type GradingRequest, requestForCell } from '../../lib/operationLog/proposalRequest'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -21,7 +22,7 @@ export type PredictionState =
 export function useSuggestionPredictions(
   preview: ReviewPreview | undefined,
   active: boolean,
-  requestText?: string
+  requestText?: GradingRequest
 ) {
   const [generation, setGeneration] = useState(0)
   const [states, setStates] = useState<Record<string, PredictionState>>({})
@@ -54,11 +55,12 @@ export function useSuggestionPredictions(
                 return {
                   id,
                   input,
+                  request: requestForCell(requestText, id),
                   key: JSON.stringify([
                     generation,
                     rubric?.digest,
                     input,
-                    requestText,
+                    requestForCell(requestText, id),
                   ]),
                 }
               } catch {
@@ -108,7 +110,7 @@ export function useSuggestionPredictions(
               settings,
               instructions: instructions!,
             },
-            requestText
+            task.request
           )
           state = {
             status: 'ready',

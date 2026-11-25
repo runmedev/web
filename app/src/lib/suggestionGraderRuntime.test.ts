@@ -26,6 +26,7 @@ it('grades the requested immutable comparison using the same client as the UI, w
     ],
   })
   const previewNotebookComparison = vi.fn(async () => ({
+    proposalRequest: {source:'notebook-comment',cellId:'other',text:'Other cell request'},
     before,
     after,
     diff: computeNotebookDiff(before, after),
@@ -59,6 +60,7 @@ it('grades the requested immutable comparison using the same client as the UI, w
     comparison
   )
   expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).input).not.toContain('Other cell request')
   expect(JSON.stringify(api.getSettings())).not.toContain('secret-key')
   await expect(
     api.grade({ target: { uri: 'remote' }, comparison, cellId: 'a' })

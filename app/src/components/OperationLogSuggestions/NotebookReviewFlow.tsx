@@ -1,3 +1,4 @@
+import { requestForGrading } from '../../lib/operationLog/proposalRequest'
 import { BlindReviewRating } from './BlindReviewRating'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -189,6 +190,7 @@ function NotebookComparisonFlow({
   const [request, setRequest] = useState({ key: '', text: '' })
   const evidence = preview?.proposalRequest
   const boundText = evidence && evidence.source !== 'unresolved' ? evidence.text : ''
+  const boundRequest = useMemo(() => requestForGrading(evidence), [evidence])
   const requestText = request.key === requestKey ? request.text : boundText
   const [blind, setBlind] = useState(() => sessionStorage.getItem('runme.blind-cell-review') === 'true')
   const [blindCell, setBlindCell] = useState('')
@@ -200,7 +202,7 @@ function NotebookComparisonFlow({
   const predictions = useSuggestionPredictions(
     blind ? undefined : preview,
     active && !blind,
-    requestText || undefined
+    request.key === requestKey ? request.text || undefined : boundRequest
   )
   const revealed = useRef(new Set<string>())
   const cellPairKey = (id: string) => JSON.stringify([docUri, preview?.start.id, preview?.end.id, id])

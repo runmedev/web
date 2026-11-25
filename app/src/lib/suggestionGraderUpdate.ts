@@ -1,3 +1,4 @@
+import { type GradingRequest, requestForCell } from './operationLog/proposalRequest'
 import { computeNotebookDiff } from './notebookDiff/diff'
 import type {
   NotebookCellGrade,
@@ -14,7 +15,7 @@ export async function gradeNotebookUpdate(
   before: NotebookDocument,
   after: NotebookDocument,
   signal?: AbortSignal,
-  requestText?: string,
+  requestText?: GradingRequest,
   includePageContext = false
 ): Promise<NotebookCellGrade[]> {
   const preview = {
@@ -54,7 +55,7 @@ export async function gradeNotebookUpdate(
         continue
       }
       try {
-        const prediction = await gradeSuggestion(input, signal, await snapshot, requestText)
+        const prediction = await gradeSuggestion(input, signal, await snapshot, requestForCell(requestText, cellId))
         results[index] = { cellId, status: 'graded', ...prediction }
       } catch (error) {
         results[index] = {

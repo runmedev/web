@@ -1,3 +1,4 @@
+import { requestForCell, requestForGrading } from './operationLog/proposalRequest'
 import {parseOperationLog} from './operationLog/codec'
 import {prepareWholeSuggestion, type WholeSuggestionSelection} from './wholeSuggestionGrader'
 import type LocalNotebooks from '../storage/local'
@@ -81,8 +82,7 @@ export function createSuggestionGraderApi(deps: {
         prepareSuggestionInput(preview, args.cellId, (args.includePageContext ?? getGraderSettings().includePageContext) === true && preview.proposalPagesAvailable === true),
         deps.signal,
         undefined,
-        args.requestText ?? (preview.proposalRequest && preview.proposalRequest.source !== 'unresolved'
-          ? preview.proposalRequest.text : undefined)
+        args.requestText ?? requestForCell(requestForGrading(preview.proposalRequest), args.cellId)
       )
     },
     help: () =>

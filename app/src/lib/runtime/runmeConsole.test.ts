@@ -10,6 +10,9 @@ import {
   createRunmeConsoleApi,
 } from './runmeConsole'
 
+import { exampleHeader, exampleJournal } from '../trainingExamples/fixtures.test-helper'
+import { serializeOperationLog } from '../operationLog/codec'
+
 type FakeCellRunner = {
   run: () => void | Promise<void>
   getRunID: () => string
@@ -1242,4 +1245,37 @@ describe('createNotebooksApi', () => {
       'notebooks.requestWriteAccess requires an explicit target notebook.'
     )
   })
+})
+
+
+it('rejects a net no-op on the comment target before mutating any cell, including on retry', async () => {
+  const j = exampleJournal()
+  j.cell('a', 'original', true)
+  j.cell('b', 'other', true, 200)
+  const record = j.comment('a', j.name('Before'))
+  Object.assign(j.operations.at(-1)!.payload as object, {
+    author: {kind:'human',displayName:'Fixture',source:'google-drive',authenticatedPrincipal:'fixture'},
+  })
+  const model = new FakeNotebookData('local://one', 'One', create(parser_pb.NotebookSchema, {
+    cells: [codeCell('a', 'original'), codeCell('b', 'other')],
+  }))
+  const api = createNotebooksApi({
+    resolveNotebook: () => Object.assign(model, {
+      supportsProposalRequest: () => true,
+      getObservedOperationHeads: () => [record.op_id],
+      flushPendingPersist: async () => {},
+    }),
+    loadProposalJournal: async () => serializeOperationLog(exampleHeader, j.operations),
+  })
+  const target = {uri:'local://one'}
+  const expectedRevision = (await api.get(target)).handle.revision
+  const patch = (refId:string, value:string) => ({op:'update' as const, refId, patch:{value}})
+  const request = {target, expectedRevision, proposalRequest:{commentOpId:record.op_id}}
+  for (const edits of [[patch('a','original')], [patch('a','intermediate'),patch('a','original')]]) {
+    await expect(api.update({...request, operations:[patch('b','other change'), ...edits]})).rejects.toThrow('authenticated review comment')
+    expect(model.updates).toHaveLength(0)
+    expect((await api.get(target)).handle.revision).toBe(expectedRevision)
+  }
+  await api.update({...request, operations:[patch('a','requested change'), patch('b','other change')]})
+  expect(model.updates).toHaveLength(2)
 })

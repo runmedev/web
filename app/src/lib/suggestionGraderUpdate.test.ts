@@ -112,3 +112,13 @@ it('makes no request for metadata-only changes, no-ops, or cancellation', async 
   ).toMatchObject([{ cellId: 'a', status: 'error' }])
   expect(gradeSuggestion).not.toHaveBeenCalled()
 })
+
+it('sends a bound comment only to the grade for its target cell', async () => {
+  await gradeNotebookUpdate(
+    doc([['a','Before'],['b','Before']]),
+    doc([['a','After'],['b','After']]),
+    undefined,
+    {cellId:'a', text:'Plot the moons.'}
+  )
+  expect(vi.mocked(gradeSuggestion).mock.calls.map(call => call[3])).toEqual(['Plot the moons.', undefined])
+})
