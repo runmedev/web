@@ -24,6 +24,17 @@ const JSON_OPTIONS = { emitDefaultValues: true } as unknown as Parameters<
   typeof toJsonString
 >[2]
 
+// Delivered only for this save's successfully committed, nonempty batch.
+export type OnProposalCommit = (notebookId: string, operations: RunmeOperation[],
+  previous: parser_pb.Notebook, next: parser_pb.Notebook) => void
+
+export interface CommittedProposal {
+  notebookId: string
+  suggestionId: string
+  baseHeads: string[]
+  endOpId: string
+}
+
 export interface OperationLogDiffInput {
   previous: parser_pb.Notebook
   next: parser_pb.Notebook

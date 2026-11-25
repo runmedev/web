@@ -1,4 +1,4 @@
-import { sameOperationCell } from '../operationLog/editorJournal'
+import { type CommittedProposal, type OnProposalCommit, sameOperationCell } from '../operationLog/editorJournal'
 import { parseOperationLog } from '../operationLog/codec'
 import { type GradingRequest, type ProposalRequest, requestForGrading, resolveProposalRequest } from '../operationLog/proposalRequest'
 import { clone, create } from '@bufbuild/protobuf'
@@ -105,6 +105,8 @@ export type NotebookCellGrade =
       accepted: boolean
       model: string
       requestId: string | null
+      forecastId?: string
+      responseSha256?: string
     }
   | { cellId: string; status: 'error'; error: string }
 
@@ -736,6 +738,7 @@ export function createNotebooksApi({
   refreshNotebook,
   requestNotebookWriteAccess,
   gradeUpdate,
+  captureUpdateForecasts,
   loadProposalJournal,
 }: {
   resolveNotebook: (target?: unknown) => NotebookDataLike | null
@@ -743,11 +746,13 @@ export function createNotebooksApi({
   refreshNotebook?: (uri: string) => Promise<unknown>
   requestNotebookWriteAccess?: (uri: string) => Promise<unknown>
   loadProposalJournal?: (uri: string) => Promise<string>
+  captureUpdateForecasts?: () => boolean
   gradeUpdate?: (
     before: NotebookDocument,
     after: NotebookDocument,
     requestText?: GradingRequest,
-    includePageContext?: boolean
+    includePageContext?: boolean,
+    committed?: CommittedProposal
   ) => Promise<NotebookCellGrade[]>
 }): NotebooksApi {
   const resolveNotebookByTarget = (
@@ -958,15 +963,25 @@ export function createNotebooksApi({
         status: 'error',
         cells: [],
       }
+      let committed: CommittedProposal | undefined
+      const onCommitted: OnProposalCommit = (notebookId, batch, previous, next) => {
+        const first = batch[0], last = batch.at(-1)
+        // A flush can coalesce earlier unsaved edits. Only attest to this API call's own pair.
+        if (!first?.suggestion_id || !last || stringifyJsonSafe(previous) !== stringifyJsonSafe(before.notebook) ||
+            stringifyJsonSafe(next) !== stringifyJsonSafe(after.notebook)) return
+        committed = {notebookId,suggestionId:first.suggestion_id,baseHeads:[...first.deps],endOpId:last.op_id}
+      }
       try {
-        await notebook.flushPendingPersist!(proposalRequest)
+        if (captureUpdateForecasts?.() && notebook.supportsProposalRequest?.())
+          await notebook.flushPendingPersist!(proposalRequest, onCommitted)
+        else await notebook.flushPendingPersist!(proposalRequest)
       } catch {
         grading.error =
           'Changes were applied but persistence could not be confirmed. Read the notebook and reconcile before retrying; no grading was requested.'
         return { ...after, grading }
       }
       try {
-        grading.cells = await gradeUpdate!(before, after, requestText, args.includePageContext)
+        grading.cells = await gradeUpdate!(before, after, requestText, args.includePageContext, committed)
         grading.status = grading.cells.some((cell) => cell.status === 'error')
           ? 'error'
           : 'completed'

@@ -486,7 +486,11 @@ export function createAppJsGlobals({
     listNotebooks,
     refreshNotebook,
     requestNotebookWriteAccess,
-    gradeUpdate: (before, after, requestText, includePageContext) => gradeNotebookUpdate(before, after, signal, requestText, (includePageContext ?? getGraderSettings().includePageContext) === true),
+    captureUpdateForecasts: () => getGraderSettings().captureForecasts === true,
+    gradeUpdate: (before, after, requestText, includePageContext, committed) =>
+      gradeNotebookUpdate(before, after, signal, requestText,
+        (includePageContext ?? getGraderSettings().includePageContext) === true,
+        committed && appState.localNotebooks ? {store: appState.localNotebooks, proposal: committed} : undefined),
   })
   const notebookDiffApi = createNotebookDiffRuntimeApi({
     notebooksApi,

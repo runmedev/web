@@ -1,3 +1,6 @@
+import md5 from 'md5'
+import type { CommittedProposal } from './operationLog/editorJournal'
+import { revisionKey } from './operationLog/revisions'
 import type LocalNotebooks from '../storage/local'
 import { sha256Text } from './markdown/renderedMarkdownProjection'
 import { parseOperationLog } from './operationLog/codec'
@@ -19,6 +22,7 @@ import type {
   SuggestionReviewPayload,
 } from './operationLog/types'
 import {
+  ancestorClosure,
   completeSuggestionBinding,
   resolveVersion,
 } from './operationLog/versions'
@@ -40,6 +44,7 @@ export type ForecastObserver = (
 ) => Promise<{ forecastId: string; responseSha256: string } | undefined>
 
 interface Forecast {
+  origin?: 'graded-update'
   notebookId: string
   start: string
   end: string
@@ -110,39 +115,50 @@ async function appendOnce(
   return id
 }
 
+function forecastRange(journal: Journal, selection: ComparisonSelection | CommittedProposal) {
+  const history = journal.operations
+  if ('endOpId' in selection) {
+    if (journal.header.notebook_id !== selection.notebookId) throw new Error('Notebook identity changed')
+    const base = ancestorClosure(history, selection.baseHeads)
+    const head = resolveVersion(history,{kind:'operation',op_id:selection.endOpId})
+    const baseKey = revisionKey(base,base.map(op => op.op_id))
+    return {base,head,startId:baseKey === '[]' ? 'empty' : 'revision:' + md5(baseKey),
+      endId:selection.endOpId,startNamed:false,endNamed:false}
+  }
+  const {start,end} = previewComparison(history,selection)
+  const snapshot = (r: typeof start) => {
+    if (r.version) return resolveVersion(history,r.version)
+    const ids = new Set(r.operationIds)
+    return history.filter(op => ids.has(op.op_id))
+  }
+  return {base:snapshot(start),head:snapshot(end),startId:start.id,endId:end.id,
+    startNamed:start.version?.kind === 'revision',endNamed:end.version?.kind === 'revision'}
+}
+
 export function observeForecast(
   store: Store,
   uri: string,
-  selection: ComparisonSelection,
+  selection: ComparisonSelection | CommittedProposal,
   cellId?: string
 ): ForecastObserver {
   return async (answer) => {
     const journal = parseOperationLog(await store.loadContent(uri))
-    const { start, end } = previewComparison(journal.operations, selection)
-    const slice = (ids: string[]) => {
-      const selected = new Set(ids)
-      return journal.operations.filter((op) => selected.has(op.op_id))
-    }
-    const snapshot = (r: typeof start) =>
-      r.version
-        ? resolveVersion(journal.operations, r.version)
-        : slice(r.operationIds)
-    const base = snapshot(start),
-      head = snapshot(end)
+    const {base,head,startId,endId,startNamed,endNamed} = forecastRange(journal,selection)
     const binding = completeSuggestionBinding(journal.operations, base, head, {
       allowLegacySingleton: true,
       includePageContext: true,
     })
+    if ('endOpId' in selection && binding.suggestionId !== selection.suggestionId) return
     if (cellId && !binding.cellIds.includes(cellId)) return
     const scope = cellId ? 'cell' : 'suggestion'
     const cellIds = cellId ? [cellId] : binding.cellIds.sort()
     const providerRequestSha256 = await sha256Text(answer.body)
     const identity = {
       notebookId: journal.header.notebook_id,
-      start: start.id,
-      end: end.id,
-      startNamed: start.version?.kind === 'revision',
-      endNamed: end.version?.kind === 'revision',
+      start: startId,
+      end: endId,
+      startNamed,
+      endNamed,
       baseHeads: causalHeads(base),
       endHeads: causalHeads(head),
       scope,
@@ -163,6 +179,7 @@ export function observeForecast(
     )
     const payload = {
       ...identity,
+      ...('endOpId' in selection && {origin:'graded-update'}),
       responseSha256,
       inputSha256: await sha256Text(answer.input),
       rubricSha256: await sha256Text(answer.instructions),
@@ -337,14 +354,16 @@ export function listForecasts(journal: Journal, ownerPrincipal?: string) {
       ) => {
         if (id === expected) return true
         const checkpoint = byId.get(id)
-        return (
-          !named &&
-          checkpoint?.kind === 'revision.checkpoint' &&
-          sameSet(
-            (checkpoint.payload as { snapshot_heads: string[] }).snapshot_heads,
-            heads
-          )
-        )
+        if (named || checkpoint?.kind !== 'revision.checkpoint') return false
+        const snapshotHeads = (checkpoint.payload as {snapshot_heads:string[]}).snapshot_heads
+        if (sameSet(snapshotHeads,heads)) return true
+        if (f.origin !== 'graded-update') return false
+        // A reviewer can name the submitted pair after receipt creation. Ignore only
+        // annotations that cannot change notebook state; retain every actual edit ID.
+        const stateIds = (frontier:string[]) => ancestorClosure(ops,frontier)
+          .filter(o => !['revision.checkpoint','revision.label','grader.forecast','grader.display','comment.record'].includes(o.kind))
+          .map(o => o.op_id)
+        return sameSet(stateIds(snapshotHeads),stateIds(heads))
       }
       const versionsMatch =
         !d.versions ||

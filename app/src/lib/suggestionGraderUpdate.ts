@@ -1,3 +1,6 @@
+import { observeForecast } from './graderForecasts'
+import type { CommittedProposal } from './operationLog/editorJournal'
+import type LocalNotebooks from '../storage/local'
 import { type GradingRequest, requestForCell } from './operationLog/proposalRequest'
 import { computeNotebookDiff } from './notebookDiff/diff'
 import type {
@@ -16,7 +19,8 @@ export async function gradeNotebookUpdate(
   after: NotebookDocument,
   signal?: AbortSignal,
   requestText?: GradingRequest,
-  includePageContext = false
+  includePageContext = false,
+  capture?: {store: LocalNotebooks; proposal: CommittedProposal}
 ): Promise<NotebookCellGrade[]> {
   const preview = {
     before: before.notebook,
@@ -55,7 +59,10 @@ export async function gradeNotebookUpdate(
         continue
       }
       try {
-        const prediction = await gradeSuggestion(input, signal, await snapshot, requestForCell(requestText, cellId))
+        const grader = await snapshot
+        const observe = capture && grader.settings?.captureForecasts
+          ? observeForecast(capture.store, after.handle.uri, capture.proposal, cellId) : undefined
+        const prediction = await gradeSuggestion(input, signal, grader, requestForCell(requestText, cellId), observe)
         results[index] = { cellId, status: 'graded', ...prediction }
       } catch (error) {
         results[index] = {

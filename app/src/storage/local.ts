@@ -1,3 +1,4 @@
+import type { OnProposalCommit } from '../lib/operationLog/editorJournal'
 import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import Dexie, { Table } from 'dexie'
 import md5 from 'md5'
@@ -2359,7 +2360,7 @@ export class LocalNotebooks extends Dexie {
     } = {}
   ): Promise<{
     supportsProposalRequest: true
-    save(saveUri: string, notebook: parser_pb.Notebook, proposalRequest?: RunmeOperation['proposal_request']): Promise<void>
+    save(saveUri: string, notebook: parser_pb.Notebook, proposalRequest?: RunmeOperation['proposal_request'], onCommitted?: OnProposalCommit): Promise<void>
     getObservedOperationHeads(): string[]
     initialNotebook: parser_pb.Notebook
   }> {
@@ -2391,7 +2392,7 @@ export class LocalNotebooks extends Dexie {
       initialNotebook: cloneNotebook(previous),
       getObservedOperationHeads: () =>
         snapshotHeads(view.operations, captureReviewRevision(view.operations)),
-      save: async (saveUri, notebook, proposalRequest) => {
+      save: async (saveUri, notebook, proposalRequest, onCommitted) => {
         if (saveUri !== uri) {
           throw new Error(
             `Operation-log save URI changed from ${uri} to ${saveUri}`
@@ -2399,6 +2400,7 @@ export class LocalNotebooks extends Dexie {
         }
         const next = cloneNotebook(notebook)
         const operation = queue.then(async () => {
+          const baseline = previous
           let created: RunmeOperation[] = []
           let upgraded = false
           const stored = await this.operationLogStorage.appendTransaction(
@@ -2451,6 +2453,7 @@ export class LocalNotebooks extends Dexie {
             this.enqueueSync(uri)
             this.enqueueMarkdownSync(uri)
           }
+          if (created.length) onCommitted?.(view.header.notebook_id, created, baseline, next)
         })
         queue = operation.catch(() => undefined)
         await operation

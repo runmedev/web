@@ -1,3 +1,4 @@
+import type { OnProposalCommit } from './operationLog/editorJournal'
 import type { ProposalRequest } from './operationLog/proposalRequest'
 import { Code } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/code_pb'
 import { clone, create } from '@bufbuild/protobuf'
@@ -70,7 +71,7 @@ export interface NotebookSaveStore {
   dispose?(): void
   getObservedOperationHeads?(): string[]
   supportsProposalRequest?: boolean
-  save(uri: string, notebook: parser_pb.Notebook, proposalRequest?: ProposalRequest): Promise<unknown>
+  save(uri: string, notebook: parser_pb.Notebook, proposalRequest?: ProposalRequest, onCommitted?: OnProposalCommit): Promise<unknown>
 }
 
 export type NotebookSnapshot = {
@@ -646,12 +647,12 @@ export class NotebookData {
     return this.notebookStore?.supportsProposalRequest === true
   }
 
-  async flushPendingPersist(proposalRequest?: ProposalRequest): Promise<void> {
+  async flushPendingPersist(proposalRequest?: ProposalRequest, onCommitted?: OnProposalCommit): Promise<void> {
     if (this.persistTimer) {
       clearTimeout(this.persistTimer)
       this.persistTimer = null
     }
-    await this.persist({ throwOnError: true, proposalRequest })
+    await this.persist({ throwOnError: true, proposalRequest, onCommitted })
   }
 
   /**
@@ -2130,8 +2131,8 @@ export class NotebookData {
   }
 
   private async persist({
-    throwOnError = false, proposalRequest,
-  }: { throwOnError?: boolean; proposalRequest?: ProposalRequest } = {}): Promise<void> {
+    throwOnError = false, proposalRequest, onCommitted,
+  }: { throwOnError?: boolean; proposalRequest?: ProposalRequest; onCommitted?: OnProposalCommit } = {}): Promise<void> {
     if (this.isReadOnly() || !this.notebookStore) {
       return
     }
@@ -2140,7 +2141,8 @@ export class NotebookData {
     const save = this.persistInFlight
       .catch(() => undefined)
       .then(async () => {
-        if (proposalRequest) await store.save(this.uri, snapshot, proposalRequest)
+        if (onCommitted) await store.save(this.uri, snapshot, proposalRequest, onCommitted)
+        else if (proposalRequest) await store.save(this.uri, snapshot, proposalRequest)
         else await store.save(this.uri, snapshot)
       })
     this.persistInFlight = save.catch((error) => {
