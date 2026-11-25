@@ -1,3 +1,4 @@
+import { parseOperationLog } from '../operationLog/codec'
 import { type ProposalRequest, resolveProposalRequest } from '../operationLog/proposalRequest'
 import { create } from '@bufbuild/protobuf'
 import md5 from 'md5'
@@ -712,11 +713,13 @@ export function createNotebooksApi({
   refreshNotebook,
   requestNotebookWriteAccess,
   gradeUpdate,
+  loadProposalJournal,
 }: {
   resolveNotebook: (target?: unknown) => NotebookDataLike | null
   listNotebooks?: () => NotebookDataLike[]
   refreshNotebook?: (uri: string) => Promise<unknown>
   requestNotebookWriteAccess?: (uri: string) => Promise<unknown>
+  loadProposalJournal?: (uri: string) => Promise<string>
   gradeUpdate?: (
     before: NotebookDocument,
     after: NotebookDocument,
@@ -762,7 +765,7 @@ export function createNotebooksApi({
       return 'notebooks.get(target?: { uri } | { handle: { uri, revision } }): Promise<NotebookDocument>. When target is omitted, returns the current notebook selected in the UI.'
     }
     if (topic === 'update') {
-      return 'notebooks.update({ target, expectedRevision?, operations: NotebookMutation[], proposalRequest?: {cellId} | {text}, grade?: boolean }): Promise<NotebookDocument & { grading? }>. target is required. grade:true opts into content-only per-cell OpenAI predictions after persistence; grading has before/after handles and cells with status graded/error. Grading never accepts or undoes edits. An error in grading does not mean the update failed: do not repeat the mutation. Handles are content hashes, not CRDT VersionRefs.'
+      return 'notebooks.update({ target, expectedRevision?, operations: NotebookMutation[], proposalRequest?: {cellId} | {text} | {commentOpId}, grade?: boolean }): Promise<NotebookDocument & { grading? }>. target is required. grade:true opts into content-only per-cell OpenAI predictions after persistence; grading has before/after handles and cells with status graded/error. Grading never accepts or undoes edits. An error in grading does not mean the update failed: do not repeat the mutation. Handles are content hashes, not CRDT VersionRefs.'
     }
     if (topic === 'delete') {
       return 'notebooks.delete(target): Promise<void>. target is required.'
@@ -842,12 +845,20 @@ export function createNotebooksApi({
       if (proposalRequest !== undefined) {
         if (!notebook.supportsProposalRequest?.() || !notebook.flushPendingPersist)
           throw new Error('A mounted .runme journal is required to bind a proposal request.')
-        const evidence = resolveProposalRequest(proposalRequest, notebook.getNotebook(), [])
+        const isComment = typeof proposalRequest === 'object' && proposalRequest !== null && 'commentOpId' in proposalRequest
+        if (isComment) await notebook.flushPendingPersist()
+        const heads = isComment ? notebook.getObservedOperationHeads?.() : undefined
+        const journal = isComment && heads && loadProposalJournal ? {
+          history: parseOperationLog(await loadProposalJournal(notebook.getUri())).operations,
+          cellIds: Array.isArray(args.operations) ? args.operations.flatMap(op =>
+            op.op === 'update' ? [op.refId] : op.op === 'remove' ? op.refIds : []) : [],
+        } : undefined
+        const evidence = resolveProposalRequest(proposalRequest, notebook.getNotebook(), heads ?? [], journal)
         if (evidence.source === 'unresolved')
-          throw new Error('Supply one shareable text or a nonempty Markdown cellId in the base notebook.')
+          throw new Error(isComment ? 'Select one authenticated review comment on a cell changed by this edit, already observed by this notebook view.' : 'Supply one shareable text or a nonempty Markdown cellId in the base notebook.')
         requestText = evidence.text
         // Separate earlier unsaved edits and recheck the baseline after the await.
-        await notebook.flushPendingPersist()
+        if (!isComment) await notebook.flushPendingPersist()
         assertNotebookWritable('update', notebook)
         if (makeHandle(notebook).revision !== beforeHandle.revision)
           throw new Error('Notebook changed before binding the request. Read it and retry.')

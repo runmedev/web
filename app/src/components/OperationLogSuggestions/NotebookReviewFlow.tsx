@@ -476,6 +476,7 @@ function NotebookComparisonFlow({
             <>
               <p className="text-sm">{evidence?.source === 'notebook-cell'
                 ? 'Request source: Markdown cell ' + evidence.cellId + ' at the proposal base.'
+                : evidence?.source === 'notebook-comment' ? 'Request source: notebook comment ' + evidence.commentOpId + ' on cell ' + evidence.cellId + '.'
                 : evidence?.source === 'caller-supplied' ? 'Request source: supplied by the suggestion writer.'
                 : evidence ? 'The linked request could not be resolved.'
                 : 'No originating request is bound to this comparison.'}

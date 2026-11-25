@@ -1,6 +1,6 @@
 import { operationObserves } from './executionRecovery'
 import md5 from 'md5'
-import { resolveProposalRequest, type RequestEvidence } from './proposalRequest'
+import { resolveProposalRequest, type RequestEvidence, changedRequestCells } from './proposalRequest'
 import { isSuggestibleOperation } from './suggestions'
 import { ancestorClosure } from './versions'
 
@@ -77,7 +77,7 @@ export function previewComparison(
         operations.every(op => !changesNotebook(op) || startIds.has(op.op_id) === ancestors.has(op.op_id))) {
       suggestionScope = { id: bound.suggestion_id, operationIds: group.map(op => op.op_id) }
       if (bound.proposal_request !== undefined)
-        proposalRequest = resolveProposalRequest(bound.proposal_request, before, bound.deps)
+        proposalRequest = resolveProposalRequest(bound.proposal_request, before, bound.deps, {history:operations,cellIds:changedRequestCells(group)})
     }
   }
   return {

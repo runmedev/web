@@ -1,4 +1,4 @@
-import { type RequestEvidence, resolveProposalRequest } from './proposalRequest'
+import { changedRequestCells, type RequestEvidence, resolveProposalRequest } from './proposalRequest'
 import type { parser_pb } from '../../runme/client'
 import { computeNotebookDiff } from '../notebookDiff/diff'
 import type { CellDiff, NotebookDiff } from '../notebookDiff/model'
@@ -136,7 +136,7 @@ export function buildOperationLogSuggestions(
     return {
       id,
       ...(group[0].proposal_request === undefined ? {} : {
-        proposalRequest: resolveProposalRequest(group[0].proposal_request, before, group[0].deps)
+        proposalRequest: resolveProposalRequest(group[0].proposal_request, before, group[0].deps, {history:beforeOperations,cellIds:changedRequestCells(group)})
       }),
       actorId: group[0].actor_id,
       createdAt: group[0].created_at,

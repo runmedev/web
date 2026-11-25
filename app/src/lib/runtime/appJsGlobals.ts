@@ -481,6 +481,7 @@ export function createAppJsGlobals({
 
   const runmeApi = createRunmeApi(runme, sendOutput)
   const notebooksApi = createNotebooksApi({
+    loadProposalJournal: (uri) => resolveLocalMirrorStore().loadContent(uri),
     resolveNotebook: resolveNotebook ?? (() => runme.getCurrentNotebook()),
     listNotebooks,
     refreshNotebook,

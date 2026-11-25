@@ -9,7 +9,8 @@ import { mockGraderSources } from '../suggestionGraderTestFixture'
 import { previewComparison } from './comparisons'
 import { buildOperationLogDiff, cloneNotebook } from './editorJournal'
 import { buildOperationLogSuggestions } from './suggestions'
-import type { ProposalRequest } from './proposalRequest'
+import { exampleJournal } from '../trainingExamples/fixtures.test-helper'
+import { resolveProposalRequest, type ProposalRequest } from './proposalRequest'
 
 afterEach(() => { localStorage.clear(); vi.restoreAllMocks() })
 
@@ -53,4 +54,42 @@ it.each([
   expect(input.startsWith('Proposal-time request (evidence)')).toBe(!!text)
   if (text) expect(input).toContain('\n' + text + '\n')
   expect(input).not.toContain('Rewritten request')
+})
+
+it('binds the exact earlier human review message, its target and recorded identity', () => {
+  const j = exampleJournal()
+  j.cell('draft','Before',true)
+  j.cell('sibling','Another cell',true,200)
+  const start=j.name('baseline')
+  const earlier=j.comment('draft',start)
+  const selected=j.comment('draft',start,earlier)
+  const author={kind:'human' as const,displayName:'Fixture guest',source:'google-drive' as const,authenticatedPrincipal:'fixture-guest'}
+  Object.assign(j.operations.at(-1)!.payload as object,{author,body:{format:'text/markdown',value:'Add the fictional plot.'}})
+  const before=j.operations.slice()
+  const beforeHead=before.at(-1)!.op_id
+  j.cell('draft','After')
+  const edit=j.operations.at(-1)!
+  edit.suggestion_id='fictional-repair'
+  edit.proposal_request={commentOpId:selected.op_id}
+  const end={kind:'operation' as const,op_id:edit.op_id}
+  const later=j.comment('draft',end)
+  Object.assign(j.operations.at(-1)!.payload as object,{author})
+  const comparison={start,end}
+  const view=previewComparison(j.operations,comparison)
+  expect(view.proposalRequest).toEqual({source:'notebook-comment',text:'Add the fictional plot.',commentOpId:selected.op_id,threadId:earlier.thread_id,cellId:'draft',heads:[beforeHead],recordedAuthor:author})
+  expect(buildOperationLogSuggestions(j.operations).find(s=>s.id===edit.suggestion_id)?.proposalRequest).toEqual(view.proposalRequest)
+  const resolve=(value:unknown,cellIds=['draft'],history=j.operations,heads=[beforeHead])=>
+    resolveProposalRequest(value,view.before,heads,{history,cellIds})
+  const binding=edit.proposal_request
+  expect(resolve(binding,['sibling'])).toEqual({source:'unresolved'})
+  expect(resolve({commentOpId:later.op_id})).toEqual({source:'unresolved'})
+  expect(resolve(binding,['draft'],before,[earlier.op_id])).toEqual({source:'unresolved'})
+  expect(resolve({commentOpId:'foreign:123'})).toEqual({source:'unresolved'})
+  expect(resolve({...binding,authenticatedPrincipal:'claimed-owner'})).toEqual({source:'unresolved'})
+  const ambiguous=structuredClone(before)
+  Object.assign(ambiguous.at(-1)!.payload as object,{anchors:[...earlier.anchors!,{...earlier.anchors![0],cell_id:'sibling'}]})
+  expect(resolve(binding,['draft','sibling'],ambiguous)).toEqual({source:'unresolved'})
+  const unsigned=structuredClone(before)
+  Object.assign(unsigned.at(-1)!.payload as object,{author:{kind:'human',displayName:'Fixture guest'}})
+  expect(resolve(binding,['draft'],unsigned)).toEqual({source:'unresolved'})
 })

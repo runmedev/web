@@ -1,23 +1,20 @@
-import { isSuggestibleOperation } from './suggestions'
-import { clone, create, toJsonString } from '@bufbuild/protobuf'
+import { clone, create, toJsonString } from '@bufbuild/protobuf';
 
-import {
-  RunmeExecutionState,
-  RunmeMetadataKey,
-  parser_pb,
-} from '../../runme/client'
-import { CELL_PAGE, PAGE_PREFIX } from '../notebookPages'
-import { isRecoveredOutput } from '../recoveredOutputs'
-import { materializeOperationLog } from './materialize'
-import { causalHeads, createRunmeOperation } from './mutations'
-import { allocatePositionBetween } from './positions'
-import type {
-  JsonValue,
-  NotebookUpdatePayload,
-  OperationCell,
-  PositionId,
-  RunmeOperation,
-} from './types'
+
+
+import { RunmeExecutionState, RunmeMetadataKey, parser_pb } from '../../runme/client';
+import { CELL_PAGE, PAGE_PREFIX } from '../notebookPages';
+import { isRecoveredOutput } from '../recoveredOutputs';
+import { materializeOperationLog } from './materialize';
+import { causalHeads, createRunmeOperation } from './mutations';
+import { allocatePositionBetween } from './positions';
+import { changedRequestCells, resolveProposalRequest } from './proposalRequest';
+import { isSuggestibleOperation } from './suggestions';
+import type { JsonValue, NotebookUpdatePayload, OperationCell, PositionId, RunmeOperation } from './types';
+
+
+
+
 
 const JSON_OPTIONS = { emitDefaultValues: true } as unknown as Parameters<
   typeof toJsonString
@@ -407,6 +404,10 @@ export async function buildOperationLogDiff({
 
   // One binding belongs to the first authored operation of this immutable group.
   const first = created.find(isSuggestibleOperation)
+  if (proposalRequest && 'commentOpId' in proposalRequest &&
+      (!first || resolveProposalRequest(proposalRequest, previous, causalHeads(observedOperations),
+        {history:observedOperations, cellIds:changedRequestCells(created.filter(isSuggestibleOperation))}).source !== 'notebook-comment'))
+    throw new Error('The selected review comment does not bind to the authored edit.')
   if (proposalRequest && first) first.proposal_request = proposalRequest
   return created
 }

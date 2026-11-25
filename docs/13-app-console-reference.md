@@ -531,3 +531,19 @@ console.log(result.choice, result.probabilities, result.model, result.requestId)
 ```
 
 The result also includes `rubricVersion`. Probabilities are keyed by action name. Missing entries remain absent, and a missing distribution returns `null`. The request ID is `null` when the response omits it.
+
+### Binding a revision to a review comment
+
+For a human review comment with a recorded Google Drive principal, pass its immutable message operation ID. The editor must already have observed that record. Refresh or reopen the notebook before preparing the edit if the comment was added in another view, and reread the revision handle.
+
+```js
+const doc = await notebooks.get({ uri })
+await notebooks.update({
+  target: { uri },
+  expectedRevision: doc.handle.revision,
+  operations: [{ op: 'update', refId: reviewedCellId, patch: { value: revisedText } }],
+  proposalRequest: { commentOpId: selectedCommentOpId },
+})
+```
+
+`suggestions.list({target:{uri}})` and an exact `comparisons.preview` return `proposalRequest` with `source: 'notebook-comment'`, `commentOpId`, `threadId`, `cellId`, historical `text`, causal `heads`, and `recordedAuthor`. A reply can inherit its thread’s cell anchor. Select a comment on one identifiable cell changed by the suggestion. The attribution describes what the journal records. An owner relationship and a later accept or reject decision each require independent evidence.
