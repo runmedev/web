@@ -54,6 +54,7 @@ export async function prepareWholeSuggestion(
       baseIds.has(op.op_id) ||
       members.has(op.op_id) ||
       op.kind === 'revision.checkpoint' ||
+      op.kind === 'grader.forecast' || op.kind === 'grader.display' ||
       op.kind === 'revision.label'
     )
       continue

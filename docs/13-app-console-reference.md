@@ -547,3 +547,17 @@ await notebooks.update({
 ```
 
 `suggestions.list({target:{uri}})` and an exact `comparisons.preview` return `proposalRequest` with `source: 'notebook-comment'`, `commentOpId`, `threadId`, `cellId`, historical `text`, causal `heads`, and `recordedAuthor`. A reply can inherit its thread’s cell anchor. Comment-bound updates support edits and removals of existing cells. The referenced cell must have a net change. Individual predictions use the comment only for its target cell. The attribution describes what the journal records. An owner relationship and a later accept or reject decision each require independent evidence.
+
+### Capture a prediction before review
+
+In **AI grader**, enable **Save predictions and display history in the reviewed notebook** and save settings. Capture defaults off. With a configured grader, opening Compare changes records the answer from each ordinary per-cell Decisions call on an exact suggestion. The same setting applies to explicit cell and whole-suggestion grading. Capture adds a typed journal operation, which syncs with the notebook. It stores the decision, model, choice order, source notebook ID, immutable range and membership, plus SHA-256 digests of the actual request body, input, instructions and provider request ID when available. Repeating an identical request keeps its first receipt. Grading still works if capture fails. When a receipt was saved, the API result includes its forecastId.
+
+```js
+const target = {uri}
+const settings = suggestionGrader.getSettings()
+suggestionGrader.setSettings({...settings, captureForecasts:true})
+const answer = await suggestionGrader.grade({target, comparison:{start,end}, cellId})
+const receipts = await suggestionGrader.listForecasts({target, ownerPrincipal})
+```
+
+Supply an independently verified Google Drive owner principal to compare against authenticated review records. Omit it to leave ownership unknown. Readback is local and read-only. Each receipt lists subsequent, prior and concurrent evidence, including scope and version mismatches. A direct suggestion decision identifies its full operation set. A comparison assessment identifies its selected revisions. The first causally subsequent matching owner review has a separate exposure field. A recorded UI display takes precedence over a blind verdict. Ordinary reviews without display evidence have unknown exposure. Use Blind cell review before viewing an answer, or have a separate operator obtain the forecast. The readback contains predictions and is intended for the operator. A recorded UI display describes the notebook UI; it cannot identify who saw an answer outside Runme.

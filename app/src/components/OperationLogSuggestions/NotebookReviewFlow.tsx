@@ -1,3 +1,4 @@
+import { recordForecastDisplay } from '../../lib/graderForecasts'
 import { requestForGrading } from '../../lib/operationLog/proposalRequest'
 import { BlindReviewRating } from './BlindReviewRating'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -202,8 +203,10 @@ function NotebookComparisonFlow({
   const predictions = useSuggestionPredictions(
     blind ? undefined : preview,
     active && !blind,
-    request.key === requestKey ? request.text || undefined : boundRequest
+    request.key === requestKey ? request.text || undefined : boundRequest,
+    readOnly ? undefined : store, docUri
   )
+  const markedForecasts = useRef(new Set<string>())
   const revealed = useRef(new Set<string>())
   const cellPairKey = (id: string) => JSON.stringify([docUri, preview?.start.id, preview?.end.id, id])
   useEffect(() => {
@@ -211,7 +214,13 @@ function NotebookComparisonFlow({
       if (!active || blind || commentsCollapsed || document.hidden) return
       for (const row of changedRows) {
         const id = (row.compareCell ?? row.baseCell)!.refId
-        if (predictions.get(id)?.status !== 'ready') continue
+        const prediction = predictions.get(id)
+        if (prediction?.status !== 'ready') continue
+        const forecastId = prediction.forecastId
+        if (forecastId && !markedForecasts.current.has(forecastId)) {
+          markedForecasts.current.add(forecastId)
+          void recordForecastDisplay(store,docUri,forecastId).catch(() => markedForecasts.current.delete(forecastId))
+        }
         revealed.current.add(cellPairKey(id))
         if (preview?.suggestionScope) onPredictionDisplayed(preview.suggestionScope)
       }

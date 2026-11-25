@@ -17,7 +17,7 @@ export interface ReviewEvidence {
   decision: 'accept' | 'undo' | 'reject'
 }
 
-function reviewer(author?: Attribution): Reviewer {
+export function reviewer(author?: Attribution): Reviewer {
   if (author?.kind === 'agent' || author?.kind === 'service-account')
     return author.kind
   if (

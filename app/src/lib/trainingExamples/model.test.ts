@@ -343,3 +343,21 @@ describe('revision-pair examples', () => {
     )
   })
 })
+
+it('excludes only exact machine forecast markers from editorial example endpoints and baselines', () => {
+  const j = exampleJournal()
+  j.cell('draft','first',true)
+  j.name('First editorial save')
+  j.cell('draft','intermediate')
+  const marker = j.name('Review forecast ' + 'a'.repeat(64) + ' ' + 'b'.repeat(64))
+  j.cell('draft','final')
+  j.name('Review forecast for our human editorial meeting')
+  if (marker.kind !== 'revision') throw Error('Expected checkpoint')
+  const record = j.operations.find(op => op.op_id === marker.revision_id)!
+  const without = j.operations.filter(op => op !== record).map(op => ({
+    ...op, deps:op.deps.flatMap(id => id === record.op_id ? record.deps : [id]),
+  }))
+  const expected = extractExamples(without,'fiction')
+  expect(expected.examples.length).toBe(2)
+  expect(extractExamples(j.operations,'fiction')).toEqual(expected)
+})

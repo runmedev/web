@@ -1,3 +1,4 @@
+import { listForecasts, observeForecast } from './graderForecasts'
 import { requestForCell, requestForGrading } from './operationLog/proposalRequest'
 import {parseOperationLog} from './operationLog/codec'
 import {prepareWholeSuggestion, type WholeSuggestionSelection} from './wholeSuggestionGrader'
@@ -31,6 +32,11 @@ export function createSuggestionGraderApi(deps: {
   }
   return {
     prepareWholeSuggestion: prepareWhole,
+    async listForecasts(args: {target:{uri:string}; ownerPrincipal?:string}) {
+      const store = deps.localStore()
+      if (!store || !args?.target?.uri?.startsWith('local://file/')) throw new Error('Expected a local notebook target.')
+      return listForecasts(parseOperationLog(await store.loadContent(args.target.uri)), args.ownerPrincipal)
+    },
     async gradeWholeSuggestion(args: WholeSuggestionSelection & {
       rubric: {version:string; instructions:string}
       choiceOrder:'accept-first'|'reject-first'
@@ -39,7 +45,9 @@ export function createSuggestionGraderApi(deps: {
       const {input,...binding}=await prepareWhole(args)
       if (args.expectedContentSha256 !== undefined && args.expectedContentSha256 !== binding.contentSha256)
         throw new Error('Prepared whole-suggestion digest does not match.')
-      const prediction = await gradeFrozenInput(input, frozenRubric(args.rubric),args.choiceOrder,deps.signal)
+      const store = deps.localStore()
+      const observe = store && getGraderSettings().captureForecasts ? observeForecast(store,args.target.uri,args.comparison) : undefined
+      const prediction = await gradeFrozenInput(input, frozenRubric(args.rubric),args.choiceOrder,deps.signal,observe)
       return {...binding,choiceOrder:args.choiceOrder,...prediction}
     },
     compareVersions: (input: Parameters<typeof compareVersions>[0]) =>
@@ -82,11 +90,13 @@ export function createSuggestionGraderApi(deps: {
         prepareSuggestionInput(preview, args.cellId, (args.includePageContext ?? getGraderSettings().includePageContext) === true && preview.proposalPagesAvailable === true),
         deps.signal,
         undefined,
-        args.requestText ?? requestForCell(requestForGrading(preview.proposalRequest), args.cellId)
+        args.requestText ?? requestForCell(requestForGrading(preview.proposalRequest), args.cellId),
+        getGraderSettings().captureForecasts ? observeForecast(store,args.target.uri,args.comparison,args.cellId) : undefined
       )
     },
     help: () =>
       [
+        'await suggestionGrader.listForecasts({target:{uri},ownerPrincipal?}) // read durable predictions and causal review evidence',
         'await suggestionGrader.prepareWholeSuggestion({target:{uri},comparison:{start,end},requestText?,includePageContext?}) // exact wire input, contentSha256, suggestionId, operationIds, cellIds; no inference',
         'await suggestionGrader.gradeWholeSuggestion({...selection,rubric:{version,instructions},choiceOrder,expectedContentSha256?}) // one whole-suggestion decision',
         'await suggestionGrader.inspectInstructions() // native prompt SHA-256, sourceCount, selectedCellId and instructionsUri; free of inference calls',

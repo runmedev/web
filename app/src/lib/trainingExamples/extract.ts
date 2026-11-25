@@ -113,7 +113,7 @@ export function extractExamples(
     ReturnType<typeof buildNotebookRevisions>[number]
   >()
   for (const revision of buildNotebookRevisions(ordered)
-    .filter((r) => r.name?.trim() && r.version)
+    .filter((r) => r.name?.trim() && r.version && !/^Review forecast [0-9a-f]{64} [0-9a-f]{64}$/.test(r.name))
     .sort((a, b) => a.id.localeCompare(b.id))) {
     const key = revisionKey(ordered, revision.operationIds)
     if (!groups.has(key)) groups.set(key, revision)
@@ -347,7 +347,7 @@ export function extractExamples(
       // A transition containing feedback cannot establish an uncontaminated proposal boundary.
       const pageContext = options.includePageContext === true && endOps.every(op => baseIds.has(op.op_id) ||
         ['page.set','notebook.update','cell.create','cell.update','cell.move','cell.delete','cell.restore',
-         'cell.set_page','revision.checkpoint','revision.label','transaction.commit'].includes(op.kind))
+         'cell.set_page','revision.checkpoint','revision.label','grader.forecast','grader.display','transaction.commit'].includes(op.kind))
         ? proposalPages(materializedLogToNotebook(materializeOperationLog(start ? resolve(start) : [])),
             materializedLogToNotebook(materializeOperationLog(endOps)), before.map(c=>c.cell),
             after.map(c=>c.cell),candidate.cellId) : undefined

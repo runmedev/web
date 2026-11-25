@@ -252,12 +252,16 @@ export function SuggestionGraderSettings() {
           onChange={e => setSettings({ ...settings, includePageContext: e.target.checked })} />{' '}
         Include proposal-time page names and cell order in live grading
       </label>
+      <label className="block text-sm">
+        <input type="checkbox" checked={settings.captureForecasts === true}
+          onChange={e => setSettings({...settings,captureForecasts:e.target.checked})} />{' '}
+        Save predictions and display history in the reviewed notebook
+      </label>
       <p className="text-xs text-nb-text-muted">
         Grading sends the selected Markdown instructions, baseline text and
         proposed change to OpenAI when you open Compare changes. Comments,
         outputs, authors and labels are excluded. Requests use your API key and
-        may incur charges. Two requests run at a time; predictions are cached
-        for this view only.
+        may incur charges. Saved predictions sync with the notebook.
       </p>
       <button
         type="button"

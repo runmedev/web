@@ -121,6 +121,8 @@ const knownKinds = new Set([
   'review.cell_decision',
   'revision.label',
   'revision.checkpoint',
+  'grader.forecast',
+  'grader.display',
   'comment.record',
   'migration.v2',
 ])

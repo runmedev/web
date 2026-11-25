@@ -1,3 +1,5 @@
+import { observeForecast } from '../../lib/graderForecasts'
+import type LocalNotebooks from '../../storage/local'
 import { type GradingRequest, requestForCell } from '../../lib/operationLog/proposalRequest'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -13,7 +15,7 @@ import { useGraderRubric } from './useGraderRubric'
 
 export type PredictionState =
   | { status: 'none' | 'loading' | 'error'; text: string }
-  | { status: 'ready'; accepted: boolean; text: string }
+  | { status: 'ready'; accepted: boolean; text: string; forecastId?: string }
 
 /** Per-view ephemeral cache: exact input/config matches only. Two requests at a time;
  * hiding the tab or changing revisions cancels old work, never displaying stale results.
@@ -22,7 +24,9 @@ export type PredictionState =
 export function useSuggestionPredictions(
   preview: ReviewPreview | undefined,
   active: boolean,
-  requestText?: GradingRequest
+  requestText?: GradingRequest,
+  store?: LocalNotebooks,
+  uri?: string
 ) {
   const [generation, setGeneration] = useState(0)
   const [states, setStates] = useState<Record<string, PredictionState>>({})
@@ -58,6 +62,7 @@ export function useSuggestionPredictions(
                   request: requestForCell(requestText, id),
                   key: JSON.stringify([
                     generation,
+                    ...(settings.captureForecasts ? [uri,preview.start.id,preview.end.id,id] : []),
                     rubric?.digest,
                     input,
                     requestForCell(requestText, id),
@@ -67,7 +72,7 @@ export function useSuggestionPredictions(
                 return { id, key: generation + ':invalid:' + row.id }
               }
             }) ?? []),
-    [preview, generation, instructions, rubric?.digest, requestText, settings.includePageContext]
+    [uri,settings.captureForecasts,preview, generation, instructions, rubric?.digest, requestText, settings.includePageContext]
   )
   useEffect(() => {
     if (!instructions) return
@@ -110,11 +115,15 @@ export function useSuggestionPredictions(
               settings,
               instructions: instructions!,
             },
-            task.request
+            task.request,
+            settings.captureForecasts && store && uri && preview
+              ? observeForecast(store,uri,{startRevisionId:preview.start.id,endRevisionId:preview.end.id},task.id)
+              : undefined
           )
           state = {
             status: 'ready',
             accepted: result.accepted,
+            forecastId: result.forecastId,
             text: `AI predicts ${result.accepted ? 'accept' : 'reject'} (${result.model}). Advisory only; no confidence score.`,
           }
         } catch (error) {
@@ -137,7 +146,7 @@ export function useSuggestionPredictions(
     void worker()
     void worker()
     return () => controller.abort()
-  }, [active, tasks, settings.enabled, settings.hasApiKey, requestText])
+  }, [active, tasks, settings.enabled, settings.hasApiKey, requestText, store, uri, preview, settings.captureForecasts])
   const taskKeys = new Map(tasks.map((task) => [task.id, task.key]))
   return new Map(
     (preview?.diff.cells ?? []).map((row) => {

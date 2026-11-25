@@ -1,3 +1,4 @@
+import type { ForecastObserver } from './graderForecasts'
 import { LOCAL_FOLDER_URI } from '../storage/local';
 import { keyVault } from './keyvault/store';
 import { sha256Text } from './markdown/renderedMarkdownProjection';
@@ -15,6 +16,7 @@ const storageKey = 'runme.suggestion-grader.v1'
 const changedEvent = 'runme-suggestion-grader-changed'
 const model = 'gpt-6-luna'
 export interface GraderSettings {
+  captureForecasts?: boolean
   includePageContext?: boolean
   enabled: boolean
   instructionsUri: string
@@ -41,6 +43,7 @@ function readSettings(): GraderSettings {
         saved?.enabled === true &&
         !!text('instructionsUri') &&
         !!text('keyName'),
+      ...(saved?.captureForecasts === true && {captureForecasts:true}),
       ...(saved?.includePageContext === true && {includePageContext:true}),
       instructionsUri: text('instructionsUri'),
       keyName: text('keyName'),
@@ -67,7 +70,7 @@ export function getGraderSettings() {
 export function saveGraderSettings(input: GraderSettings) {
   if (typeof input?.enabled !== 'boolean')
     throw new Error('Choose whether to enable predictions')
-  const settings = { ...defaults, enabled: input.enabled, ...(input.includePageContext === true && {includePageContext:true}) }
+  const settings = { ...defaults, enabled: input.enabled, ...(input.captureForecasts === true && {captureForecasts:true}), ...(input.includePageContext === true && {includePageContext:true}) }
   for (const field of [
     'instructionsUri',
     'keyName',
@@ -140,6 +143,7 @@ export async function inspectInstructions() {
 }
 
 export interface GraderPrediction {
+  forecastId?: string
   accepted: boolean
   model: string
   requestId: string | null
@@ -181,13 +185,7 @@ async function requestChoice(
   if (settings.organization)
     headers['OpenAI-Organization'] = settings.organization
   if (settings.project) headers['OpenAI-Project'] = settings.project
-  const timeout = AbortSignal.timeout(120000)
-  const response = await request(
-    '/decisions',
-    {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
+  const body = JSON.stringify({
         model,
         input: candidate,
         questions: [
@@ -198,7 +196,14 @@ async function requestChoice(
             choices: choices.map((value) => ({ value })),
           },
         ],
-      }),
+      })
+  const timeout = AbortSignal.timeout(120000)
+  const response = await request(
+    '/decisions',
+    {
+      method: 'POST',
+      headers,
+      body,
     },
     {
       baseUrl: 'https://api.openai.com/v1',
@@ -208,6 +213,7 @@ async function requestChoice(
   )
   const result = await response.json()
   return {
+    body,
     result,
     model: result.model ?? model,
     requestId: response.headers.get('x-request-id'),
@@ -232,17 +238,26 @@ async function requestDecision(
   return { ...response, accepted: parseGraderResponse(response.result) }
 }
 
-async function decide(
-  candidate: string,
-  signal?: AbortSignal,
-  snapshot?: Grader
-): Promise<GraderPrediction> {
-  const { accepted, model, requestId } = await requestDecision(
-    candidate,
-    snapshot ?? (await prepareGrader()),
-    signal
-  )
-  return { accepted, model, requestId }
+// A capture failure must never turn a successful advisory answer into a failed grade.
+async function captureAnswer(observe: ForecastObserver | undefined, response: Awaited<ReturnType<typeof requestDecision>>,
+  candidate: string, instructions: string, choiceOrder: ChoiceOrder) {
+  if (!observe) return
+  try {
+    const probability = response.result.answers[0].probabilities?.find((p: {value:string}) => p.value === 'accept')?.probability
+    return await observe({body:response.body,input:candidate,instructions,choiceOrder,requestedModel:model,
+      model:response.model,accepted:response.accepted,requestId:response.requestId,
+      ...(typeof probability === 'number' && probability >= 0 && probability <= 1 && {acceptProbability:probability})})
+  } catch {
+    return undefined
+  }
+}
+
+async function decide(candidate: string, signal?: AbortSignal, snapshot?: Grader, observe?: ForecastObserver): Promise<GraderPrediction> {
+  const grader = snapshot ?? await prepareGrader()
+  const response = await requestDecision(candidate, grader, signal)
+  const forecastId = await captureAnswer(observe,response,candidate,grader.instructions,'accept-first')
+  const {accepted,model,requestId} = response
+  return {accepted,model,requestId,...(forecastId && {forecastId})}
 }
 
 /** Keep request evidence outside the rubric and preserve the legacy wire input
@@ -449,16 +464,18 @@ export async function gradeFrozenInput(
   wireInput: string,
   {settings, version, instructions}: ReturnType<typeof frozenRubric>,
   choiceOrder: ChoiceOrder,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  observe?: ForecastObserver
 ) {
   if (choiceOrder !== 'accept-first' && choiceOrder !== 'reject-first')
     throw new Error('Specify choiceOrder as accept-first or reject-first.')
-  const { result, accepted, model, requestId } = await requestDecision(
+  const response = await requestDecision(
     wireInput,
     { settings, instructions },
     signal,
     choiceOrder
   )
+  const { result, accepted, model, requestId } = response
   const distribution = result.answers[0].probabilities
   const entries = Array.isArray(distribution)
     ? distribution.filter((entry) => entry?.value === 'accept')
@@ -472,8 +489,10 @@ export async function gradeFrozenInput(
     probability > 1
   )
     throw new Error('No accept probability in the Decisions answer.')
+  const forecastId = await captureAnswer(observe,response,wireInput,instructions,choiceOrder)
   return {
     accepted,
+    ...(forecastId && {forecastId}),
     acceptProbability: probability,
     model,
     requestId,
@@ -485,7 +504,8 @@ export async function gradeSuggestion(
   input: PreparedExample,
   signal?: AbortSignal,
   snapshot?: Grader,
-  requestText?: string
+  requestText?: string,
+  observe?: ForecastObserver
 ) {
   const normalized = normalizePreparedExample(input)
   if (input.pageContext) normalized.pageContext = checkedPages(input.pageContext, normalized)
@@ -494,7 +514,8 @@ export async function gradeSuggestion(
   return decide(
     editDecisionInput(normalized, requestText),
     signal,
-    snapshot
+    snapshot,
+    observe
   )
 }
 
