@@ -87,6 +87,27 @@ it('keeps the first receipt and classifies bound assessments by versions, member
   const agent = decision(end, 'a', { ...author, kind: 'agent' })
   const wrong = decision(alias)
   const other = decision(end, 'b')
+  const request = (version = end, cellId = 'a', user = author) => {
+    const op = decision(version,cellId,user)
+    const payload = op.payload as Record<string, unknown>
+    delete payload.assessment
+    Object.assign(payload, {
+      comparison:{start,end:version,cell_ids:[cellId]},
+      anchors:[{kind:'cell',surface:'source',version,cell_id:cellId}],
+      cell_revision_request:{version:1,cell_id:cellId,change:'modified',prediction_displayed:true},
+    })
+    return op
+  }
+  const requested = request()
+  const concurrentRequest = request()
+  concurrentRequest.deps = [prior.op_id]
+  concurrentRequest.lamport = prior.lamport + 1
+  const wrongCell = request(end,'b')
+  const wrongVersion = request(alias)
+  const otherSigner = request(end,'a',{...author,authenticatedPrincipal:'other'})
+  const unsigned = request(end,'a',{...author,authenticatedPrincipal:''})
+  const textOnly = request()
+  delete (textOnly.payload as Record<string, unknown>).cell_revision_request
   const rows = listForecasts(
     parseOperationLog(await store.loadContent()),
     'fixture-owner'
@@ -110,6 +131,14 @@ it('keeps the first receipt and classifies bound assessments by versions, member
   expect(review(wrong)?.match).toBe('wrong-versions')
   expect(review(other)?.match).toBe('wrong-scope')
   const group = rows.find((r) => r.recordId === whole)!
+  expect(review(requested)).toMatchObject({outcome:'request_changes',match:'exact',owner:true,order:'later',mode:'ordinary',exposure:'displayed'})
+  expect(review(concurrentRequest)?.order).toBe('concurrent')
+  expect(review(wrongCell)?.match).toBe('wrong-scope')
+  expect(review(wrongVersion)?.match).toBe('wrong-versions')
+  expect(review(otherSigner)?.owner).toBe(false)
+  expect(review(unsigned)).toBeUndefined()
+  expect(review(textOnly)).toBeUndefined()
+  expect(group.reviews.find(r=>r.recordId===requested.op_id)?.match).toBe('wrong-scope')
   expect(group.status).toBe('pending')
   expect(group.displayRecorded).toBe(false)
   expect(group.relatedDisplayRecorded).toBe(true)

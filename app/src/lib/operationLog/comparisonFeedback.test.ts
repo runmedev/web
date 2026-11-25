@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { parser_pb } from '../../runme/client'
 import type LocalNotebooks from '../../storage/local'
 import {
+  requestComparisonCellChanges,
   assessComparison,
   commentOnComparison,
   decideComparisonCell,
@@ -48,6 +49,20 @@ const selection = {
   cellIds: ['c'],
 }
 describe('direct comparison feedback', () => {
+  it('requests a revision as a signed source comment without a cell decision or content write', async () => {
+    const {store, methods} = fixture()
+    const input = {...selection, cellId:'c', content:'Please clarify', displayed:true}
+    await expect(requestComparisonCellChanges(store,'fixture',input)).rejects.toThrow('Sign in')
+    expect(methods.addAnchoredComment).not.toHaveBeenCalled()
+    const author = {kind:'human' as const, displayName:'Reviewer', source:'google-drive' as const,
+      authenticatedPrincipal:'fixture-owner'}
+    const result = await requestComparisonCellChanges(store,'fixture',{...input,author})
+    expect(result).toMatchObject({content:'Request changes\n\nPlease clarify',author,comparison:{cell_ids:['c']},
+      cell_revision_request:{version:1,change:'inserted',cell_id:'c',prediction_displayed:true},
+      anchors:[{kind:'cell',surface:'source',version:{kind:'revision',revision_id:'end'}}]})
+    expect(methods.decideNotebookComparisonCell).not.toHaveBeenCalled()
+    expect(methods.loadContent).not.toHaveBeenCalled()
+  })
   it('refuses undo during execution without cancelling other cells', async () => {
     const { store, methods } = fixture()
     const notebook = {

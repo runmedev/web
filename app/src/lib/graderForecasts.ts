@@ -262,9 +262,8 @@ function reviewOf(op: RunmeOperation): Decision | undefined {
   }
   if (op.kind !== 'comment.record') return
   const r = serializedRecord(op)
-  if (r.record_type !== 'runme.comment' || !r.comparison || !r.assessment)
+  if (r.record_type !== 'runme.comment' || !r.comparison)
     return
-  const a = r.assessment
   const common = {
     op,
     author: r.author,
@@ -273,6 +272,19 @@ function reviewOf(op: RunmeOperation): Decision | undefined {
       string,
     ],
   }
+  const marker = r.cell_revision_request
+  if (marker) {
+    const version = marker.change === 'deleted' ? r.comparison.start : r.comparison.end
+    if (marker.version !== 1 || !['inserted','modified','deleted'].includes(marker.change) ||
+        typeof marker.prediction_displayed !== 'boolean' || reviewer(r.author) !== 'authenticated-human' ||
+        !sameSet(r.comparison.cell_ids ?? [], [marker.cell_id]) ||
+        !r.anchors?.some(a => a.kind === 'cell' && a.surface === 'source' &&
+          a.cell_id === marker.cell_id && refId(a.version) === refId(version))) return
+    return { ...common, scope: 'cell', cellIds: [marker.cell_id], outcome: 'request_changes',
+      displayed: marker.prediction_displayed }
+  }
+  const a = r.assessment
+  if (!a) return
   if (a.kind === 'cell')
     return {
       ...common,

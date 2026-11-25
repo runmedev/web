@@ -94,6 +94,7 @@ export interface CommentRecord extends CausalRecord {
   body: { format: 'text/markdown'; value: string }
   anchors?: Anchor[]
   comparison?: ComparisonContext
+  cell_revision_request?: { version: 1; cell_id: string; change: 'inserted' | 'modified' | 'deleted'; prediction_displayed: boolean }
   blind_review?: BlindReviewProvenance
   blind_observation?: { outcome: 'need_more_context'; suggestion_id?: string; operation_ids?: string[] }
   assessment?: Assessment

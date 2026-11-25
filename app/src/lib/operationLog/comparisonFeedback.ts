@@ -1,3 +1,4 @@
+import { reviewer } from '../trainingExamples/reviewEvidence'
 import type LocalNotebooks from '../../storage/local'
 import { OperationLogMutationCommitUncertainError } from '../../storage/local'
 import type { NotebookDataLike } from '../runtime/runmeConsole'
@@ -37,6 +38,28 @@ export type ComparisonCellDecision = ComparisonSelection & {
   cellId: string
   decision: 'accept' | 'undo'
   author?: Attribution
+}
+
+/** Append ordinary feedback on a frozen cell delta without mutating notebook content. */
+export async function requestComparisonCellChanges(
+  store: LocalNotebooks, uri: string,
+  input: ComparisonSelection & { cellId: string; author?: Attribution; content: string; displayed: boolean }
+) {
+  if (reviewer(input.author) !== 'authenticated-human')
+    throw new Error('Sign in with your personal Google Drive account to request changes.')
+  const selection = { ...input, cellIds: [input.cellId] }
+  const preview = await store.previewNotebookComparison(uri, selection)
+  const row = preview.diff.cells.find(r => (r.compareCell ?? r.baseCell)?.refId === input.cellId)
+  if (!row || row.kind === 'unchanged') throw new Error('Select a changed cell to review')
+  const comparison = await freezeComparison(store, uri, selection, preview)
+  return store.addAnchoredComment(uri, {
+    author: input.author, comparison,
+    content: input.content.trim() ? 'Request changes\n\n' + input.content.trim() : 'Request changes',
+    anchors: [{ kind: 'cell', surface: 'source', cell_id: input.cellId,
+      version: row.compareCell ? comparison.end : comparison.start }],
+    cell_revision_request: { version: 1, cell_id: input.cellId, change: row.kind,
+      prediction_displayed: input.displayed },
+  })
 }
 
 /** Cell acceptance affects presentation; undo appends a guarded inverse. */
@@ -204,9 +227,10 @@ export async function commentOnComparison(
 async function freezeComparison(
   store: LocalNotebooks,
   uri: string,
-  input: ComparisonSelection
+  input: ComparisonSelection,
+  selected?: Awaited<ReturnType<LocalNotebooks['previewNotebookComparison']>>
 ): Promise<ComparisonContext> {
-  const preview = await store.previewNotebookComparison(uri, input)
+  const preview = selected ?? await store.previewNotebookComparison(uri, input)
   const operations =
     preview.start.version?.kind === 'revision' &&
     preview.end.version?.kind === 'revision'

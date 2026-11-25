@@ -32,6 +32,7 @@ import {
 import { type NotebookComparison } from '../../lib/operationLog/comparisons'
 import type { DiffCommentTarget } from '../../lib/operationLog/diffCommentAnchor'
 import {
+  requestComparisonCellChanges,
   recordBlindSuggestionVerdict,
   recordBlindCellVerdict,
   assessComparison,
@@ -814,6 +815,13 @@ function NotebookComparisonFlow({
                           </div>
                         </div>
                         <CellChangeInput
+                          key={cellPairKey(rowCellId!)}
+                          onRequestChanges={blind ? undefined : content => run(async () => {
+                            await requestComparisonCellChanges(store, docUri, {
+                              ...selection(preview), cellId: rowCellId!, content, author: await author(),
+                              displayed: revealed.current.has(cellPairKey(rowCellId!)),
+                            })
+                          })}
                           label={`Comment on changes to cell ${i + 1}`}
                           disabled={busy || readOnly}
                           onSend={(content) =>
