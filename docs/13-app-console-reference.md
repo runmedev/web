@@ -512,3 +512,22 @@ const end = await revisions.create({ target, name: 'After proposal' })
 const selection = { target, comparison: { start, end } }
 const prepared = await suggestionGrader.prepareWholeSuggestion(selection)
 ```
+
+### Choosing an editorial action for a recorded cell edit
+
+Pass the same `base`, `diff`, and optional context you would pass to `gradeExample`. Put the editorial question and decision criteria in the frozen rubric. Runme sends one Decisions question with the two to four distinct actions in the order supplied.
+
+```js
+const result = await suggestionGrader.chooseEditAction({
+  base: example.base,
+  diff: example.diff,
+  rubric: {
+    version: 'editorial-v1',
+    instructions: 'Which action should the editor take? Choose keep_as_written to keep the proposal, presentation_change for wording or layout, substantive_change for a correction to the content, or other_change for another edit.',
+  },
+  actions: ['keep_as_written', 'presentation_change', 'substantive_change', 'other_change'],
+})
+console.log(result.choice, result.probabilities, result.model, result.requestId)
+```
+
+The result also includes `rubricVersion`. Probabilities are keyed by action name. Missing entries remain absent, and a missing distribution returns `null`. The request ID is `null` when the response omits it.

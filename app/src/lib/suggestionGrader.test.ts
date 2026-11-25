@@ -1,22 +1,17 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { keyVault } from './keyvault/store'
-import {
-  compareVersions,
-  getGraderSettings,
-  gradeExample,
-  gradePhrase,
-  gradeSuggestion,
-  parseGraderResponse,
-  saveGraderSettings,
-} from './suggestionGrader'
-import { mockGraderSources } from './suggestionGraderTestFixture'
-import {
-  normalizePreparedExample,
-  planContentExample,
-} from './trainingExamples/payloads'
-import { contentRecords } from './trainingExamples/recordInput'
+
+
+import { keyVault } from './keyvault/store';
+import { chooseEditAction, compareVersions, getGraderSettings, gradeExample, gradePhrase, gradeSuggestion, parseGraderResponse, saveGraderSettings } from './suggestionGrader';
+import { mockGraderSources } from './suggestionGraderTestFixture';
+import { normalizePreparedExample, planContentExample } from './trainingExamples/payloads';
+import { contentRecords } from './trainingExamples/recordInput';
+
+
+
+
 
 const settings = {
   enabled: true,
@@ -375,4 +370,43 @@ it('sends one pairwise question in the requested order and preserves all evidenc
   expect(
     JSON.parse(String(transport.mock.calls[1][1]?.body)).input
   ).not.toContain('Reviewer request')
+})
+
+it('asks one ordered editorial question on the exact recorded edit input', async () => {
+  mockGraderSources()
+  saveGraderSettings(settings)
+  const original = { kind: 'markup' as const, language: 'markdown', value: 'Three moons.' }
+  const records = contentRecords(planContentExample({
+    initial: [{ cell: 'private-note', ...original }],
+    operations: [{ kind: 'update', cell: 'private-note', content: { ...original, value: 'Count three moons.' } }],
+  }))
+  const args = {
+    ...records, requestText: 'Clarify the fictional observation.',
+    includePageContext: true,
+    pageContext: {before:[{page:'page-1',name:'Field notes',cells:['cell-1']}],after:[{page:'page-1',name:'Field notes',cells:['cell-1']}]},
+    rubric: { version: 'editorial-v1', instructions: 'Which editorial action should be taken?' },
+    actions: ['keep_as_written', 'presentation_change', 'substantive_change', 'other_change'],
+  }
+  const send = vi.spyOn(globalThis,'fetch')
+  const reply = (name:string,choice:string,probabilities?:unknown) => new Response(JSON.stringify({
+    model:'fixture', answers:[{type:'choice',name,choice,probabilities}]
+  }),{headers:{'x-request-id':'fixture-id'}})
+  send.mockResolvedValueOnce(reply('review','accept',[{value:'accept',probability:1}]))
+  await gradeExample(args)
+  send.mockResolvedValueOnce(reply('editorial_action','presentation_change',[{value:'presentation_change',probability:0.75}]))
+  expect(await chooseEditAction(args)).toEqual({
+    choice:'presentation_change', probabilities:{presentation_change:0.75}, model:'fixture', requestId:'fixture-id',rubricVersion:'editorial-v1'
+  })
+  const [binary,editorial]=send.mock.calls.map(call=>JSON.parse(String(call[1]?.body)))
+  expect(editorial.input).toBe(binary.input)
+  expect(editorial.questions).toEqual([{type:'choice',name:'editorial_action',instructions:args.rubric.instructions,choices:args.actions.map(value=>({value}))}])
+  for(const actions of [[],['only'],['a','b','c','d','e'],['a','a'],['a',' ']])
+    await expect(chooseEditAction({...args,actions})).rejects.toThrow(/distinct/)
+  expect(send).toHaveBeenCalledTimes(2)
+  send.mockResolvedValueOnce(reply('editorial_action','other_change'))
+  expect(await chooseEditAction({...args,actions:['other_change','keep_as_written']})).toMatchObject({probabilities:null})
+  send.mockResolvedValueOnce(reply('editorial_action','unlisted'))
+  await expect(chooseEditAction(args)).rejects.toThrow(/choice answer/)
+  send.mockResolvedValueOnce(reply('editorial_action','keep_as_written',[{value:'bogus',probability:1}]))
+  await expect(chooseEditAction(args)).rejects.toThrow(/probability/)
 })

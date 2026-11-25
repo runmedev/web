@@ -691,6 +691,8 @@ async function handleSandboxAppKernelBridgeCall({
       return globals.suggestionGrader.prepareWholeSuggestion(args[0] as any)
     case 'suggestionGrader.gradeWholeSuggestion':
       return globals.suggestionGrader.gradeWholeSuggestion(args[0] as any)
+    case 'suggestionGrader.chooseEditAction':
+      return globals.suggestionGrader.chooseEditAction(args[0] as Parameters<typeof globals.suggestionGrader.chooseEditAction>[0])
     case 'suggestionGrader.gradeExample':
       return globals.suggestionGrader.gradeExample(args[0] as any)
     case 'suggestionGrader.gradePhrase':

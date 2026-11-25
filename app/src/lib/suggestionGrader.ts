@@ -1,14 +1,15 @@
-import { LOCAL_FOLDER_URI } from '../storage/local'
-import { sha256Text } from './markdown/renderedMarkdownProjection'
-import { keyVault } from './keyvault/store'
-import { request } from './openaiTraining'
-import { appState } from './runtime/AppState'
-import {
-  type PreparedExample,
-  normalizePreparedExample,
-} from './trainingExamples/payloads'
-import { checkedPages, hasPageChange, type PageContext } from './trainingExamples/pageContext'
-import { prepareRecordExample } from './trainingExamples/recordInput'
+import { LOCAL_FOLDER_URI } from '../storage/local';
+import { keyVault } from './keyvault/store';
+import { sha256Text } from './markdown/renderedMarkdownProjection';
+import { request } from './openaiTraining';
+import { appState } from './runtime/AppState';
+import { type PageContext, checkedPages, hasPageChange } from './trainingExamples/pageContext';
+import { type PreparedExample, normalizePreparedExample } from './trainingExamples/payloads';
+import { prepareRecordExample } from './trainingExamples/recordInput';
+
+
+
+
 
 const storageKey = 'runme.suggestion-grader.v1'
 const changedEvent = 'runme-suggestion-grader-changed'
@@ -340,62 +341,108 @@ export async function compareVersions(
     'preference',
     choiceOrder
   )
-  const answer = result?.answers?.[0]
-  if (
-    !Array.isArray(result?.answers) ||
-    result.answers.length !== 1 ||
-    answer?.name !== 'preference' ||
-    answer.type !== 'choice' ||
-    !pairLabels.includes(answer.choice)
-  )
-    throw new Error('Expected one named pairwise preference answer.')
-  let probabilities: Partial<Record<PairLabel, number>> | null = null
-  if (answer.probabilities != null) {
-    if (!Array.isArray(answer.probabilities))
-      throw new Error('Invalid pairwise probability distribution.')
-    probabilities = {}
-    for (const entry of answer.probabilities) {
-      const label = entry?.value as PairLabel
-      const p = entry?.probability
-      if (
-        !pairLabels.includes(label) ||
-        label in probabilities ||
-        !Number.isFinite(p) ||
-        p < 0 ||
-        p > 1
-      )
-        throw new Error('Invalid pairwise probability entry.')
-      probabilities[label] = p
-    }
-  }
   return {
-    choice: answer.choice as PairLabel,
-    probabilities,
+    ...parseNamedChoice(result, 'preference', pairLabels),
     model,
     rubricVersion: version,
     requestId,
   }
 }
 
+function parseNamedChoice<T extends string>(
+  result: Awaited<ReturnType<typeof requestChoice>>['result'],
+  name: string,
+  labels: readonly T[]
+) {
+  const answer = result?.answers?.[0]
+  if (
+    !Array.isArray(result?.answers) ||
+    result.answers.length !== 1 ||
+    answer?.name !== name ||
+    answer.type !== 'choice' ||
+    !labels.includes(answer.choice)
+  )
+    throw new Error(`Expected one named ${name} choice answer.`)
+  let probabilities: Partial<Record<T, number>> | null = null
+  if (answer.probabilities != null) {
+    if (!Array.isArray(answer.probabilities))
+      throw new Error('Invalid choice probability distribution.')
+    const entries = new Map<T, number>()
+    for (const entry of answer.probabilities) {
+      const label = entry?.value
+      const p = entry?.probability
+      if (
+        !labels.includes(label) ||
+        entries.has(label) ||
+        !Number.isFinite(p) ||
+        p < 0 ||
+        p > 1
+      )
+        throw new Error('Invalid choice probability entry.')
+      entries.set(label, p)
+    }
+    probabilities = Object.fromEntries(entries) as Partial<Record<T, number>>
+  }
+  return { choice: answer.choice as T, probabilities }
+}
+
+type RecordedEdit = Parameters<typeof prepareRecordExample>[0] & {
+  includePageContext?: boolean
+  pageContext?: PageContext
+  requestText?: string
+  rubric: FrozenRubric
+}
+
+function recordedEditInput(args: RecordedEdit) {
+  const input = prepareRecordExample(args, args.includePageContext === true)
+  if (args.includePageContext === true && args.pageContext)
+    input.pageContext = checkedPages(args.pageContext, input)
+  if (!input.operations.length && !hasPageChange(input.pageContext))
+    throw new Error('No prediction: no content changes')
+  return editDecisionInput(input, args.requestText)
+}
+
+export async function chooseEditAction(
+  args: RecordedEdit & { actions: string[] },
+  signal?: AbortSignal
+) {
+  const actions = Array.isArray(args?.actions) ? [...args.actions] : []
+  if (
+    actions.length < 2 ||
+    actions.length > 4 ||
+    actions.some(
+      (value) => typeof value !== 'string' || !value || value !== value.trim()
+    ) ||
+    new Set(actions).size !== actions.length
+  )
+    throw new Error(
+      'Provide 2–4 distinct, nonblank action names without surrounding whitespace.'
+    )
+  const { settings, version, instructions } = frozenRubric(args.rubric)
+  const { result, model, requestId } = await requestChoice(
+    recordedEditInput(args),
+    { settings, instructions },
+    signal,
+    'editorial_action',
+    actions
+  )
+  return {
+    ...parseNamedChoice(result, 'editorial_action', actions),
+    model,
+    requestId,
+    rubricVersion: version,
+  }
+}
+
 export async function gradeExample(
-  args: Parameters<typeof prepareRecordExample>[0] & {
-    includePageContext?: boolean
-    pageContext?: PageContext
-    requestText?: string
-    choiceOrder?: ChoiceOrder
-    rubric: { version: string; instructions: string }
-  },
+  args: RecordedEdit & { choiceOrder?: ChoiceOrder },
   signal?: AbortSignal
 ) {
   const { choiceOrder = 'accept-first' } = args ?? {}
   if (choiceOrder !== 'accept-first' && choiceOrder !== 'reject-first')
     throw new Error('choiceOrder must be accept-first or reject-first.')
-  const { settings, version, instructions } = frozenRubric(args?.rubric)
-  const input = prepareRecordExample(args, args.includePageContext === true)
-  if (args.includePageContext === true && args.pageContext) input.pageContext = checkedPages(args.pageContext, input)
-  if (!input.operations.length && !hasPageChange(input.pageContext))
-    throw new Error('No prediction: no content changes')
-  return gradeFrozenInput(editDecisionInput(input, args.requestText), {settings, version, instructions}, choiceOrder, signal)
+  const rubric = frozenRubric(args?.rubric)
+  return gradeFrozenInput(recordedEditInput(args), rubric, choiceOrder, signal)
 }
 
 export async function gradeFrozenInput(
