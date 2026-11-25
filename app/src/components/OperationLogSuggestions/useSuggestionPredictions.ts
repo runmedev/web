@@ -15,7 +15,7 @@ import { useGraderRubric } from './useGraderRubric'
 
 export type PredictionState =
   | { status: 'none' | 'loading' | 'error'; text: string }
-  | { status: 'ready'; accepted: boolean; text: string; forecastId?: string }
+  | { status: 'ready'; accepted: boolean; text: string; forecastId?: string; responseSha256?:string }
 
 /** Per-view ephemeral cache: exact input/config matches only. Two requests at a time;
  * hiding the tab or changing revisions cancels old work, never displaying stale results.
@@ -124,6 +124,7 @@ export function useSuggestionPredictions(
             status: 'ready',
             accepted: result.accepted,
             forecastId: result.forecastId,
+            responseSha256: result.responseSha256,
             text: `AI predicts ${result.accepted ? 'accept' : 'reject'} (${result.model}). Advisory only; no confidence score.`,
           }
         } catch (error) {

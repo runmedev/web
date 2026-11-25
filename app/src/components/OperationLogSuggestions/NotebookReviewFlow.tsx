@@ -217,9 +217,10 @@ function NotebookComparisonFlow({
         const prediction = predictions.get(id)
         if (prediction?.status !== 'ready') continue
         const forecastId = prediction.forecastId
-        if (forecastId && !markedForecasts.current.has(forecastId)) {
-          markedForecasts.current.add(forecastId)
-          void recordForecastDisplay(store,docUri,forecastId).catch(() => markedForecasts.current.delete(forecastId))
+        const displayKey = JSON.stringify([forecastId,prediction.responseSha256])
+        if (forecastId && prediction.responseSha256 && !markedForecasts.current.has(displayKey)) {
+          markedForecasts.current.add(displayKey)
+          void recordForecastDisplay(store,docUri,forecastId,prediction.responseSha256).catch(() => markedForecasts.current.delete(displayKey))
         }
         revealed.current.add(cellPairKey(id))
         if (preview?.suggestionScope) onPredictionDisplayed(preview.suggestionScope)

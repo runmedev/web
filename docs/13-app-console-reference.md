@@ -554,10 +554,10 @@ In **AI grader**, enable **Save predictions and display history in the reviewed 
 
 ```js
 const target = {uri}
-const settings = suggestionGrader.getSettings()
-suggestionGrader.setSettings({...settings, captureForecasts:true})
+const settings = await suggestionGrader.getSettings()
+await suggestionGrader.setSettings({...settings, captureForecasts:true})
 const answer = await suggestionGrader.grade({target, comparison:{start,end}, cellId})
 const receipts = await suggestionGrader.listForecasts({target, ownerPrincipal})
 ```
 
-Supply an independently verified Google Drive owner principal to compare against authenticated review records. Omit it to leave ownership unknown. Readback is local and read-only. Each receipt lists subsequent, prior and concurrent evidence, including scope and version mismatches. A direct suggestion decision identifies its full operation set. A comparison assessment identifies its selected revisions. The first causally subsequent matching owner review has a separate exposure field. A recorded UI display takes precedence over a blind verdict. Ordinary reviews without display evidence have unknown exposure. Use Blind cell review before viewing an answer, or have a separate operator obtain the forecast. The readback contains predictions and is intended for the operator. A recorded UI display describes the notebook UI; it cannot identify who saw an answer outside Runme.
+Supply an independently verified Google Drive owner principal to compare against authenticated review records. Omit it to leave ownership unknown. Readback is local and read-only. Each receipt lists subsequent, prior and concurrent evidence, including scope and version mismatches. A direct suggestion decision identifies its full operation set. A comparison assessment identifies its selected revisions. The first causally subsequent matching owner review has a separate exposure field. A display of the original provider response is marked displayed. Showing a different response to the same request, an overlapping cell prediction, or a legacy group display flag gives related-displayed exposure and disqualifies a blind match. A whole-document assessment needs an explicit matching cell set to qualify. Ordinary reviews without display evidence have unknown exposure. Use Blind cell review before viewing an answer, or have a separate operator obtain the forecast. The readback contains predictions and is intended for the operator. A recorded UI display describes the notebook UI; it cannot identify who saw an answer outside Runme.

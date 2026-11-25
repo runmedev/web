@@ -18,7 +18,10 @@ import type {
   RunmeOperation,
   SuggestionReviewPayload,
 } from './operationLog/types'
-import { completeSuggestionBinding } from './operationLog/versions'
+import {
+  completeSuggestionBinding,
+  resolveVersion,
+} from './operationLog/versions'
 import { reviewer } from './trainingExamples/reviewEvidence'
 
 export type ForecastAnswer = {
@@ -34,7 +37,7 @@ export type ForecastAnswer = {
 }
 export type ForecastObserver = (
   answer: ForecastAnswer
-) => Promise<string | undefined>
+) => Promise<{ forecastId: string; responseSha256: string } | undefined>
 
 interface Forecast {
   notebookId: string
@@ -51,6 +54,7 @@ interface Forecast {
   inputSha256: string
   rubricSha256: string
   providerRequestSha256: string
+  responseSha256: string
   providerRequestIdSha256?: string
   requestedModel: string
   model: string
@@ -119,8 +123,12 @@ export function observeForecast(
       const selected = new Set(ids)
       return journal.operations.filter((op) => selected.has(op.op_id))
     }
-    const base = slice(start.operationIds),
-      head = slice(end.operationIds)
+    const snapshot = (r: typeof start) =>
+      r.version
+        ? resolveVersion(journal.operations, r.version)
+        : slice(r.operationIds)
+    const base = snapshot(start),
+      head = snapshot(end)
     const binding = completeSuggestionBinding(journal.operations, base, head, {
       allowLegacySingleton: true,
       includePageContext: true,
@@ -144,8 +152,18 @@ export function observeForecast(
       providerRequestSha256,
     }
     const key = await sha256Text(JSON.stringify(identity))
+    // Without a provider ID, two answers cannot establish they are the same invocation.
+    const responseSha256 = await sha256Text(
+      JSON.stringify([
+        answer.requestId ?? crypto.randomUUID(),
+        answer.model,
+        answer.accepted,
+        answer.acceptProbability ?? null,
+      ])
+    )
     const payload = {
       ...identity,
+      responseSha256,
       inputSha256: await sha256Text(answer.input),
       rubricSha256: await sha256Text(answer.instructions),
       requestedModel: answer.requestedModel,
@@ -159,14 +177,23 @@ export function observeForecast(
         providerRequestIdSha256: await sha256Text(answer.requestId),
       }),
     }
-    return appendOnce(store, uri, journal, 'grader.forecast', key, payload)
+    const forecastId = await appendOnce(
+      store,
+      uri,
+      journal,
+      'grader.forecast',
+      key,
+      payload
+    )
+    return { forecastId, responseSha256 }
   }
 }
 
 export async function recordForecastDisplay(
   store: Store,
   uri: string,
-  forecastId: string
+  forecastId: string,
+  responseSha256: string
 ) {
   const journal = parseOperationLog(await store.loadContent(uri))
   if (
@@ -180,15 +207,15 @@ export async function recordForecastDisplay(
     uri,
     journal,
     'grader.display',
-    await sha256Text(forecastId),
-    { forecastId }
+    await sha256Text(JSON.stringify([forecastId, responseSha256])),
+    { forecastId, responseSha256 }
   )
 }
 
 interface Decision {
   op: RunmeOperation
   author?: Attribution
-  scope: 'cell' | 'suggestion'
+  scope: 'cell' | 'suggestion' | 'document'
   cellIds?: string[]
   memberIds?: string[]
   suggestionId?: string
@@ -239,7 +266,7 @@ function reviewOf(op: RunmeOperation): Decision | undefined {
   if (!a.reviewMode)
     return {
       ...common,
-      scope: 'suggestion',
+      scope: r.comparison.cell_ids?.length ? 'suggestion' : 'document',
       cellIds: r.comparison.cell_ids,
       outcome: a.outcome,
     }
@@ -288,6 +315,17 @@ export function listForecasts(journal: Journal, ownerPrincipal?: string) {
         other.cellIds.some((id) => f.cellIds.includes(id))
       )
     })
+    const exactDisplay = (show: RunmeOperation) => {
+      const display = show.payload as {
+        forecastId: string
+        responseSha256?: string
+      }
+      return (
+        display.forecastId === op.op_id &&
+        !!display.responseSha256 &&
+        display.responseSha256 === f.responseSha256
+      )
+    }
     const reviews = decisions.map((d) => {
       // The picker freezes anonymous operation snapshots to a checkpoint at review time.
       // Named selections require the original checkpoint ID even when two names alias identical content.
@@ -333,19 +371,21 @@ export function listForecasts(journal: Journal, ownerPrincipal?: string) {
         attribution === 'authenticated-human'
           ? d.author?.authenticatedPrincipal
           : undefined
-      const shown =
-        d.displayed ||
-        relevantDisplays.some((show) =>
-          operationObserves(d.op, show.op_id, byId)
-        )
-      const uncertainDisplay = relevantDisplays.some(
-        (show) => !operationObserves(show, d.op.op_id, byId)
+      const precedingDisplays = relevantDisplays.filter((show) =>
+        operationObserves(d.op, show.op_id, byId)
       )
-      const exposure = shown
+      const concurrentDisplay = relevantDisplays.some(
+        (show) =>
+          !operationObserves(show, d.op.op_id, byId) &&
+          !operationObserves(d.op, show.op_id, byId)
+      )
+      const exposure = precedingDisplays.some(exactDisplay)
         ? 'displayed'
-        : d.blind && !uncertainDisplay
-          ? 'blind'
-          : 'unknown'
+        : precedingDisplays.length || d.displayed
+          ? 'related-displayed'
+          : d.blind && !concurrentDisplay
+            ? 'blind'
+            : 'unknown'
       return {
         recordId: d.op.op_id,
         kind: d.op.kind,
@@ -383,7 +423,10 @@ export function listForecasts(journal: Journal, ownerPrincipal?: string) {
         ...f,
         recordId: op.op_id,
         prospectiveStatus,
-        displayRecorded: relevantDisplays.length > 0,
+        displayRecorded: relevantDisplays.some(exactDisplay),
+        relatedDisplayRecorded: relevantDisplays.some(
+          (show) => !exactDisplay(show)
+        ),
         status: reviews.some(
           (r) => r.match === 'exact' && r.order === 'later' && r.owner === true
         )

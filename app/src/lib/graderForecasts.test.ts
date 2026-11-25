@@ -60,18 +60,29 @@ it('keeps the first receipt and classifies bound assessments by versions, member
     requestId: 'private-id',
   }
   const cell = observeForecast(store, uri, { start, end }, 'a')
-  const id = await cell(answer)
-  expect(id).toBeTruthy()
-  expect(await cell({ ...answer, requestId: 'other', accepted: false })).toBe(
-    id
-  )
-  const whole = await observeForecast(store, uri, { start, end })(answer)
+  const first = (await cell(answer))!
+  const id = first.forecastId
+  const repeat = (await cell({
+    ...answer,
+    requestId: 'other',
+    accepted: false,
+  }))!
+  expect(repeat.forecastId).toBe(id)
+  expect(repeat.responseSha256).not.toBe(first.responseSha256)
+  const whole = (await observeForecast(store, uri, { start, end })(answer))!
+    .forecastId
   expect(whole).not.toBe(id)
   const concurrent = decision()
   concurrent.deps = [prior.op_id]
   concurrent.lamport = prior.lamport + 1
-  await recordForecastDisplay(store, uri, id!)
-  await recordForecastDisplay(store, uri, id!)
+  await recordForecastDisplay(store, uri, id, repeat.responseSha256)
+  const afterRepeat = decision()
+  const documentAssessment = decision()
+  Object.assign(documentAssessment.payload as object, {
+    assessment: { kind: 'scope', outcome: 'good_enough' },
+  })
+  await recordForecastDisplay(store, uri, id, first.responseSha256)
+  await recordForecastDisplay(store, uri, id, first.responseSha256)
   const owner = decision()
   const agent = decision(end, 'a', { ...author, kind: 'agent' })
   const wrong = decision(alias)
@@ -88,6 +99,7 @@ it('keeps the first receipt and classifies bound assessments by versions, member
     row.reviews.find((r) => r.recordId === op.op_id)
   expect(review(prior)?.order).toBe('prior')
   expect(review(concurrent)?.order).toBe('concurrent')
+  expect(review(afterRepeat)?.exposure).toBe('related-displayed')
   expect(review(owner)).toMatchObject({
     order: 'later',
     match: 'exact',
@@ -97,6 +109,12 @@ it('keeps the first receipt and classifies bound assessments by versions, member
   expect(review(agent)).toMatchObject({ reviewer: 'agent', owner: null })
   expect(review(wrong)?.match).toBe('wrong-versions')
   expect(review(other)?.match).toBe('wrong-scope')
-  expect(rows.find((r) => r.recordId === whole)?.status).toBe('pending')
+  const group = rows.find((r) => r.recordId === whole)!
+  expect(group.status).toBe('pending')
+  expect(group.displayRecorded).toBe(false)
+  expect(group.relatedDisplayRecorded).toBe(true)
+  expect(
+    group.reviews.find((r) => r.recordId === documentAssessment.op_id)
+  ).toMatchObject({ match: 'wrong-scope', exposure: 'related-displayed' })
   expect(JSON.stringify(rows)).not.toMatch(/private|provider body/)
 })

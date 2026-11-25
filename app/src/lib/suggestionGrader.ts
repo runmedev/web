@@ -144,6 +144,7 @@ export async function inspectInstructions() {
 
 export interface GraderPrediction {
   forecastId?: string
+  responseSha256?: string
   accepted: boolean
   model: string
   requestId: string | null
@@ -255,9 +256,9 @@ async function captureAnswer(observe: ForecastObserver | undefined, response: Aw
 async function decide(candidate: string, signal?: AbortSignal, snapshot?: Grader, observe?: ForecastObserver): Promise<GraderPrediction> {
   const grader = snapshot ?? await prepareGrader()
   const response = await requestDecision(candidate, grader, signal)
-  const forecastId = await captureAnswer(observe,response,candidate,grader.instructions,'accept-first')
+  const receipt = await captureAnswer(observe,response,candidate,grader.instructions,'accept-first')
   const {accepted,model,requestId} = response
-  return {accepted,model,requestId,...(forecastId && {forecastId})}
+  return {accepted,model,requestId,...receipt}
 }
 
 /** Keep request evidence outside the rubric and preserve the legacy wire input
@@ -489,10 +490,10 @@ export async function gradeFrozenInput(
     probability > 1
   )
     throw new Error('No accept probability in the Decisions answer.')
-  const forecastId = await captureAnswer(observe,response,wireInput,instructions,choiceOrder)
+  const receipt = await captureAnswer(observe,response,wireInput,instructions,choiceOrder)
   return {
     accepted,
-    ...(forecastId && {forecastId}),
+    ...receipt,
     acceptProbability: probability,
     model,
     requestId,
