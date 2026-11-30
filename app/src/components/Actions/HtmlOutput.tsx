@@ -23,10 +23,27 @@ export function HtmlOutput({
     // Iframe mouse events do not bubble to the reference cell. Forward this
     // presentation gesture through the same frame/nonce-checked channel.
     const gestures = `<script>addEventListener('dblclick',event=>{if(event.target instanceof Element && event.target.closest('a,button,input,textarea,select,summary,[contenteditable]'))return;parent.postMessage({type:'runme-output-dblclick',nonce:${JSON.stringify(nonce)}},'*')});</script>`
+    // Delegate link activation so links added by output scripts work too.
+    // Let the host open the URL without giving notebook HTML popup privileges.
+    const links = `<script>(()=>{
+      function activate(event) {
+        if (event.type === 'auxclick' && event.button !== 1) return;
+        const link = event.composedPath().find(node =>
+          node instanceof Element && node.matches('a[href],area[href]')
+        );
+        if (!link || event.defaultPrevented) return;
+        event.preventDefault();
+        if (!event.isTrusted) return;
+        const url = URL.parse(link.getAttribute('href'), link.baseURI);
+        if (url) parent.postMessage({type:'runme-output-link',nonce:${JSON.stringify(nonce)},href:url.href}, '*');
+      }
+      addEventListener('click', activate, true);
+      addEventListener('auxclick', activate, true);
+    })();</script>`
     // Remove the browser's default body inset; author-supplied HTML styles can
     // still set their own padding or margins. The output surface owns its border.
     return localHtmlContent(
-      '<style>body{margin:0}</style>' + bridge + gestures + html
+      '<style>body{margin:0}</style>' + bridge + gestures + links + html
     )
   }, [html, nonce])
   useEffect(() => {
@@ -39,6 +56,18 @@ export function HtmlOutput({
         data?.nonce !== nonce
       )
         return
+      if (data.type === 'runme-output-link') {
+        // Validate in the host because the output can also post messages.
+        if (
+          typeof data.href !== 'string' ||
+          !navigator.userActivation?.isActive
+        )
+          return
+        const url = URL.parse(data.href)
+        if (url?.protocol === 'https:' || url?.protocol === 'http:')
+          window.open(url.href, '_blank', 'noopener,noreferrer')
+        return
+      }
       if (data.type === 'runme-output-dblclick') {
         onDoubleClick?.()
         return
