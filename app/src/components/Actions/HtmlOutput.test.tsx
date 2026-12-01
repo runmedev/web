@@ -3,7 +3,56 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { HtmlOutput } from './HtmlOutput'
 
-describe('isolated HTML sizing', () => {
+describe('isolated HTML output', () => {
+  it('opens web links only for an activated, matching output frame', () => {
+    render(<HtmlOutput html="<p>Report</p>" title="links" />)
+    const frame = screen.getByTitle('links') as HTMLIFrameElement
+    const nonce = frame.srcdoc.match(/nonce:"([^"]+)"/)![1]
+    const linkToken = frame.srcdoc.match(/data-link-token="([^"]+)"/)![1]
+    const openExternalLink = vi.fn()
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const activation = { isActive: false }
+    vi.stubGlobal(
+      'navigator',
+      Object.create(navigator, {
+        userActivation: { value: activation },
+      })
+    )
+    const href = 'https://example.org/report'
+    const send = (
+      url: string,
+      source = frame.contentWindow,
+      token = linkToken
+    ) =>
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source,
+          data: { type: 'runme-output-link', token, href: url },
+        })
+      )
+    try {
+      send(href)
+      activation.isActive = true
+      send(href, window)
+      // A notebook click activates the host, and the presentation nonce is public.
+      send(href, frame.contentWindow, nonce)
+      send('javascript:void(0)')
+      send('invalid URL')
+      expect(open).not.toHaveBeenCalled()
+      send(href)
+      expect(open).toHaveBeenCalledTimes(1)
+      expect(open).toHaveBeenCalledWith(href, '_blank', 'noopener,noreferrer')
+      vi.stubGlobal('runmeDesktop', { openExternalLink })
+      send('file:///tmp/report')
+      send(href)
+      expect(openExternalLink.mock.calls).toEqual([[href]])
+      expect(open).toHaveBeenCalledTimes(1)
+    } finally {
+      open.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('forwards double-click gestures only from its own frame and nonce', () => {
     const edit = vi.fn()
     render(

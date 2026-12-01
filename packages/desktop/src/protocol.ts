@@ -3,6 +3,7 @@ export const channels = {
   catalog: 'runme:tool-catalog',
   request: 'runme:tool-request',
   response: 'runme:tool-response',
+  openExternalLink: 'runme:open-external-link',
   googleToken: 'runme:google-token',
 } as const
 
@@ -26,6 +27,7 @@ export type ToolRequest =
 export type ToolResponse = { id: string; result?: string; error?: string }
 
 export interface DesktopBridge {
+  openExternalLink?(url: string): Promise<void>
   googleAccessToken?(request: GoogleTokenRequest): Promise<GoogleTokenResult>
   publishTools(tools: ToolDescriptor[]): void
   onRequest(listener: (request: ToolRequest) => void): () => void

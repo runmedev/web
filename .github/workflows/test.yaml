@@ -67,7 +67,7 @@ jobs:
           pnpm -C app exec vitest run
           src/lib/agents src/lib/keyvault src/components/Agents src/components/KeyVault
           src/lib/runtime/sandboxJsKernel.test.ts src/lib/notebookData.test.ts
-          src/components/Actions/Actions.test.tsx
+          src/components/Actions/Actions.test.tsx src/components/Actions/HtmlOutput.test.tsx
           --maxWorkers=2 --minWorkers=1
       - name: Test storage restart and editor recovery
         run: >-
@@ -136,6 +136,9 @@ jobs:
             sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
           fi
       - run: pnpm -C app exec playwright-core install --with-deps chromium
+      - name: Test sandboxed output links
+        if: matrix.baseline == 'current'
+        run: node --test app/test/browser/output-links.mjs
       - name: Test independent storage reconnect
         if: matrix.baseline == 'current'
         run: pnpm -C app run cuj:storage
