@@ -8,6 +8,8 @@ describe('isolated HTML output', () => {
     render(<HtmlOutput html="<p>Report</p>" title="links" />)
     const frame = screen.getByTitle('links') as HTMLIFrameElement
     const nonce = frame.srcdoc.match(/nonce:"([^"]+)"/)![1]
+    const linkToken = frame.srcdoc.match(/data-link-token="([^"]+)"/)![1]
+    const openExternalLink = vi.fn()
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
     const activation = { isActive: false }
     vi.stubGlobal(
@@ -17,24 +19,34 @@ describe('isolated HTML output', () => {
       })
     )
     const href = 'https://example.org/report'
-    const send = (url: string, source = frame.contentWindow, token = nonce) =>
+    const send = (
+      url: string,
+      source = frame.contentWindow,
+      token = linkToken
+    ) =>
       window.dispatchEvent(
         new MessageEvent('message', {
           source,
-          data: { type: 'runme-output-link', nonce: token, href: url },
+          data: { type: 'runme-output-link', token, href: url },
         })
       )
     try {
       send(href)
       activation.isActive = true
       send(href, window)
-      send(href, frame.contentWindow, 'wrong')
+      // A notebook click activates the host, and the presentation nonce is public.
+      send(href, frame.contentWindow, nonce)
       send('javascript:void(0)')
       send('invalid URL')
       expect(open).not.toHaveBeenCalled()
       send(href)
       expect(open).toHaveBeenCalledTimes(1)
       expect(open).toHaveBeenCalledWith(href, '_blank', 'noopener,noreferrer')
+      vi.stubGlobal('runmeDesktop', { openExternalLink })
+      send('file:///tmp/report')
+      send(href)
+      expect(openExternalLink.mock.calls).toEqual([[href]])
+      expect(open).toHaveBeenCalledTimes(1)
     } finally {
       open.mockRestore()
       vi.unstubAllGlobals()

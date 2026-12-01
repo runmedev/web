@@ -1,3 +1,5 @@
+import type { DesktopBridge } from '../../../../packages/desktop/src/protocol'
+import outputLinks from './outputLinks.js?raw'
 import { localHtmlContent } from '../../lib/externalServices'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -13,6 +15,7 @@ export function HtmlOutput({
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const nonce = useMemo(() => crypto.randomUUID(), [html])
+  const linkToken = useMemo(() => crypto.randomUUID(), [html])
   const [height, setHeight] = useState(120)
   const [expanded, setExpanded] = useState(false)
   const limit = expanded ? 10000 : 2000
@@ -25,49 +28,40 @@ export function HtmlOutput({
     const gestures = `<script>addEventListener('dblclick',event=>{if(event.target instanceof Element && event.target.closest('a,button,input,textarea,select,summary,[contenteditable]'))return;parent.postMessage({type:'runme-output-dblclick',nonce:${JSON.stringify(nonce)}},'*')});</script>`
     // Delegate link activation so links added by output scripts work too.
     // Let the host open the URL without giving notebook HTML popup privileges.
-    const links = `<script>(()=>{
-      function activate(event) {
-        if (event.type === 'auxclick' && event.button !== 1) return;
-        const link = event.composedPath().find(node =>
-          node instanceof Element && node.matches('a[href],area[href]')
-        );
-        if (!link || event.defaultPrevented) return;
-        event.preventDefault();
-        if (!event.isTrusted) return;
-        const url = URL.parse(link.getAttribute('href'), link.baseURI);
-        if (url) parent.postMessage({type:'runme-output-link',nonce:${JSON.stringify(nonce)},href:url.href}, '*');
-      }
-      addEventListener('click', activate, true);
-      addEventListener('auxclick', activate, true);
-    })();</script>`
+    const links = `<script data-link-token="${linkToken}">${outputLinks}</script>`
     // Remove the browser's default body inset; author-supplied HTML styles can
     // still set their own padding or margins. The output surface owns its border.
     return localHtmlContent(
       '<style>body{margin:0}</style>' + bridge + gestures + links + html
     )
-  }, [html, nonce])
+  }, [html, nonce, linkToken])
   useEffect(() => {
     setHeight(120)
     setExpanded(false)
     const receive = (event: MessageEvent) => {
       const data = event.data
       if (
-        event.source !== frame.current?.contentWindow ||
-        data?.nonce !== nonce
+        !frame.current ||
+        event.source !== frame.current.contentWindow ||
+        !data
       )
         return
       if (data.type === 'runme-output-link') {
-        // Validate in the host because the output can also post messages.
         if (
+          data.token !== linkToken ||
           typeof data.href !== 'string' ||
           !navigator.userActivation?.isActive
         )
           return
         const url = URL.parse(data.href)
-        if (url?.protocol === 'https:' || url?.protocol === 'http:')
-          window.open(url.href, '_blank', 'noopener,noreferrer')
+        if (url?.protocol !== 'https:' && url?.protocol !== 'http:') return
+        const desktop = (window as Window & { runmeDesktop?: DesktopBridge })
+          .runmeDesktop
+        if (desktop) void desktop.openExternalLink?.(url.href)
+        else window.open(url.href, '_blank', 'noopener,noreferrer')
         return
       }
+      if (data.nonce !== nonce) return
       if (data.type === 'runme-output-dblclick') {
         onDoubleClick?.()
         return
@@ -83,7 +77,7 @@ export function HtmlOutput({
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [nonce, onDoubleClick])
+  }, [nonce, linkToken, onDoubleClick])
   return (
     <div className="min-w-0" data-testid="html-output">
       <iframe

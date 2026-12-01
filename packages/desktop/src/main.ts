@@ -1,4 +1,4 @@
-import { BrowserWindow, app, dialog, ipcMain } from 'electron'
+import { BrowserWindow, app, dialog, ipcMain, shell } from 'electron'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { access, chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -209,6 +209,13 @@ async function start() {
     event.sender === contents &&
     event.senderFrame === contents.mainFrame &&
     new URL(event.senderFrame.url).origin === origin
+  // Only the app's main frame may hand a web link to the system browser.
+  ipcMain.handle(channels.openExternalLink, async (event, href: unknown) => {
+    if (!trusted(event) || typeof href !== 'string') return
+    const url = URL.parse(href)
+    if (url?.protocol === 'https:' || url?.protocol === 'http:')
+      await shell.openExternal(url.href)
+  })
   ipcMain.handle(channels.googleToken, async (event, request) => {
     if (!trusted(event)) throw new Error('Untrusted Google credential caller')
     return googleCredentials.mint(request)

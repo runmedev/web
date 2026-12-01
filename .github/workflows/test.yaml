@@ -136,6 +136,9 @@ jobs:
             sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/apt-mirrors.txt
           fi
       - run: pnpm -C app exec playwright-core install --with-deps chromium
+      - name: Test sandboxed output links
+        if: matrix.baseline == 'current'
+        run: node --test app/test/browser/output-links.test.mjs
       - name: Test independent storage reconnect
         if: matrix.baseline == 'current'
         run: pnpm -C app run cuj:storage
