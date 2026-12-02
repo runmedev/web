@@ -359,7 +359,8 @@ describe('comment-first comparison flow', () => {
       await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
       const bodies = fetcher.mock.calls.map(call => JSON.parse(String(call[1]?.body)))
       expect(bodies[1].input).toContain('Preserve the code sample.')
-      expect(bodies[1].input.endsWith(bodies[0].input)).toBe(true)
+      expect(JSON.parse(bodies[1].input.split('\n\n').at(-1)).cells).toEqual(
+        JSON.parse(bodies[0].input.split('\n\n').at(-1)).cells)
       expect(bodies[1].questions).toEqual(bodies[0].questions)
       fireEvent.click(screen.getByRole('button', { name: 'Training examples' }))
       expect(fetcher).toHaveBeenCalledTimes(2)

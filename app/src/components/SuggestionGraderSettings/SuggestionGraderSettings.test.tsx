@@ -11,7 +11,7 @@ it('saves a vault name and mounted notebook after explicit opt-in', async () => 
   fireEvent.change(screen.getByLabelText('OpenAI key'), {
     target: { value: 'review' },
   })
-  const picker = screen.getByRole('combobox', { name: 'Instructions notebook' })
+  const picker = screen.getByRole('combobox', { name: 'Style guide notebook' })
   fireEvent.change(picker, { target: { value: 'rls' } })
   await screen.findByRole('option', { name: 'Editorial/rules.runme' })
   fireEvent.keyDown(picker, { key: 'Enter' })

@@ -671,7 +671,7 @@ describe('SidePanelContent', () => {
     render(<SidePanelContent />)
     expect(screen.getByRole('heading', { name: 'AI grader' })).toBeTruthy()
     expect(screen.getByLabelText('OpenAI key')).toBeTruthy()
-    expect(screen.getByLabelText('Instructions notebook')).toBeTruthy()
+    expect(screen.getByLabelText('Style guide notebook')).toBeTruthy()
   })
 
   it('renders the Open Documents panel and routes document actions through shared context state', () => {

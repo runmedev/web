@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { keyVault } from './keyvault/store';
 import { chooseEditAction, compareVersions, getGraderSettings, gradeExample, gradePhrase, gradeSuggestion, parseGraderResponse, saveGraderSettings } from './suggestionGrader';
 import { mockGraderSources } from './suggestionGraderTestFixture';
-import { normalizePreparedExample, planContentExample } from './trainingExamples/payloads';
+import { planContentExample } from './trainingExamples/payloads';
 import { contentRecords } from './trainingExamples/recordInput';
 
 
@@ -82,11 +82,12 @@ it('sends the current rubric and content-only candidate to Decisions with the na
     {
       type: 'choice',
       name: 'review',
-      instructions: 'Accept clear prose.',
+      instructions: expect.stringContaining('"op":"insert"'),
       choices: [{ value: 'accept' }, { value: 'reject' }],
     },
   ])
-  expect(body.input).toContain('Hello')
+  expect(body.questions[0].instructions).toContain('Hello')
+  expect(body.input).toContain('Accept clear prose.')
   expect(body.input).not.toContain('private-id')
   read.mockResolvedValue('Reject abbreviations.')
   await gradePhrase({ text: 'e.g.' })
@@ -181,8 +182,8 @@ it.each([undefined, 'accept-first', 'reject-first'] as const)(
         ? ['reject', 'accept']
         : ['accept', 'reject']
     )
-    expect(body.questions[0].instructions).toBe('Frozen policy')
-    expect(body.input).toContain('Candidate text')
+    expect(body.input).toContain('Frozen policy')
+    expect(body.questions[0].instructions).toContain('Candidate text')
     expect(body.input).not.toMatch(/private-id|accepted|revision-7|created_at/)
     transport.mockResolvedValueOnce(
       new Response(
@@ -239,12 +240,11 @@ it('encodes the same optional proposal evidence for comparison and frozen replay
     await gradeExample({ ...records, rubric, requestText })
     const [live, replay] = bodies().slice(-2)
     expect(live).toEqual(replay)
-    expect(live.questions[0].instructions).toBe(rubric.instructions)
-    if (requestText) {
-      expect(live.input).toContain('````\n' + requestText + '\n````')
-      expect(live.input.endsWith(bodies()[0].input)).toBe(true)
-    } else
-      expect(live.input).toBe(JSON.stringify(normalizePreparedExample(input)))
+    expect(live.input).toContain(rubric.instructions)
+    expect(live.questions[0].instructions).toContain('"op":"insert"')
+    const shared = JSON.parse(live.input.split('\n\n').at(-1))
+    if (requestText) expect(shared.request).toContain(requestText)
+    else expect(shared.request).toBeUndefined()
   }
 })
 
@@ -398,7 +398,8 @@ it('asks one ordered editorial question on the exact recorded edit input', async
     choice:'presentation_change', probabilities:{presentation_change:0.75}, model:'fixture', requestId:'fixture-id',rubricVersion:'editorial-v1'
   })
   const [binary,editorial]=send.mock.calls.map(call=>JSON.parse(String(call[1]?.body)))
-  expect(editorial.input).toBe(binary.input)
+  expect(editorial.input).toContain('Proposed edit')
+  expect(binary.input).toContain(args.rubric.instructions)
   expect(editorial.questions).toEqual([{type:'choice',name:'editorial_action',instructions:args.rubric.instructions,choices:args.actions.map(value=>({value}))}])
   for(const actions of [[],['only'],['a','b','c','d','e'],['a','a'],['a',' ']])
     await expect(chooseEditAction({...args,actions})).rejects.toThrow(/distinct/)

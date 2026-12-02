@@ -86,9 +86,19 @@ try {
     const body = route.request().postDataJSON()
 
     bodies.push(body)
+    if (body.questions[0].name.startsWith('change_')) {
+      assert.equal(body.questions.length, 3)
+      assert.ok(body.input.includes('Preserve numeric limits.'))
+      const scores = [0.15,0.99,0.75]
+      await route.fulfill({ json: { answers: body.questions.map((q,i) => ({
+        name:q.name,type:'choice',choice:scores[i] > 0.5 ? 'accept' : 'reject',
+        probabilities:[{value:'accept',probability:scores[i]}],
+      })).reverse() } })
+      return
+    }
     const choice =
-      body.questions[0].instructions.includes('Reject abbreviations') ||
-      JSON.parse(body.input).text === 'six attempts'
+      body.input.includes('Reject abbreviations') ||
+      body.questions[0].instructions.includes('six attempts')
         ? 'reject'
         : 'accept'
     await route.fulfill({
@@ -99,6 +109,14 @@ try {
     })
   })
   await page.goto(process.env.CUJ_FRONTEND_URL || 'http://localhost:5173/')
+  const onboarding = page.getByRole('button',{name:'Not now',exact:true})
+  if (await onboarding.isVisible()) await onboarding.click()
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('style-guide-test',{create:true})
+  })
+  await code("console.log(await tour.setActivePanel('explorer'))")
+  await page.getByLabel('Open local folder',{exact:true}).click()
+  await page.getByText('style-guide-test',{exact:true}).first().waitFor()
   const nb = await api('notebooks.createLocal', 'editorial-rules.runme')
   const target = { uri: nb.handle.uri }
   await api('notebooks.update', {
@@ -127,7 +145,8 @@ try {
   await page.getByText('review-key', { exact: true }).first().waitFor()
   await page.getByLabel('Toggle AI grader settings panel').click()
   await page.getByLabel('OpenAI key').selectOption('review-key')
-  await page.getByLabel('Instructions notebook').selectOption(target.uri)
+  await page.getByLabel('Style guide notebook').fill('editorial-rules')
+  await page.getByRole('option', {name:/editorial-rules/}).click()
   await page.getByLabel('Enable automatic predictions when reviewing').check()
   await page.getByRole('button', { name: 'Save grader settings' }).click()
   await page.getByText('AI grader settings saved.').waitFor()
@@ -205,6 +224,41 @@ try {
     ],
   })
   assert.equal(applied.notebook.cells[0].value, 'five attempts')
+  await api('notebooks.update', {target:draftTarget,operations:[{op:'insert',at:{index:1},
+    cells:[{kind:'markup',value:'Second source.'},{kind:'markup',value:'Third source.'}]}]})
+  await code('console.log(await notebooks.show('+JSON.stringify(draftTarget.uri)+'))')
+  const input = await api('notebooks.get',draftTarget)
+  await page.route('https://api.openai.com/v1/responses',async route=>{
+    const request = route.request().postDataJSON()
+    assert.equal(request.model,'fixture-codex')
+    assert.ok(request.input.includes('Preserve numeric limits.'))
+    const suggestions = input.notebook.cells.map((c,i)=>({op:'update',refId:c.refId,patch:{value:'Option '+(i+1)}}))
+    await route.fulfill({json:{output:[{type:'message',role:'assistant',content:[
+      {type:'output_text',text:JSON.stringify({suggestions})}
+    ]}]}})
+  })
+  await page.getByLabel('Codex model').fill('fixture-codex')
+  await page.getByLabel('Candidates to generate').fill('3')
+  await page.getByLabel('Suggestions to add').fill('2')
+  await page.getByRole('button',{name:'Generate suggestions',exact:true}).click()
+  await page.getByText('Added 2 suggestions. Open Compare changes to review them.').waitFor()
+  const edited = await api('notebooks.get',draftTarget)
+  assert.deepEqual(edited.notebook.cells.map(c=>c.value),['five attempts','Option 2','Option 3'])
+  await page.locator('#suggestion-grader-settings').screenshot({path:join(output,'ranked-suggestions.png')})
+  // An edit made while scoring must win over a batch based on the old revision.
+  await page.route('https://api.openai.com/v1/decisions',async route=>{
+    await api('notebooks.update',{target:draftTarget,operations:[{op:'update',refId:cell.refId,patch:{value:'Author edit during scoring'}}]})
+    await route.fallback()
+  })
+  // Generate new content on the second pass so every candidate remains a real change.
+  await page.route('https://api.openai.com/v1/responses',async route=>{
+    const suggestions = input.notebook.cells.map((c,i)=>({op:'update',refId:c.refId,patch:{value:'Later option '+i}}))
+    await route.fulfill({json:{output:[{type:'message',role:'assistant',content:[{type:'output_text',text:JSON.stringify({suggestions})}]}]}})
+  })
+  await page.getByRole('button',{name:'Generate suggestions',exact:true}).click()
+  await page.getByRole('status').filter({hasText:'Revision mismatch'}).waitFor()
+  assert.deepEqual((await api('notebooks.get',draftTarget)).notebook.cells.map(c=>c.value),
+    ['Author edit during scoring','Option 2','Option 3'])
   console.log('Passed rubric refresh and grading candidate edits before application.')
 } catch (error) {
   console.error(await page.locator('body').innerText())

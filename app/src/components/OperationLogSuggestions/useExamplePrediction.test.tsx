@@ -129,7 +129,7 @@ it('does not request inference without a key or for empty operations', async () 
   )
   expect(result.current).toMatchObject({
     status: 'none',
-    text: expect.stringContaining('API key'),
+    text: expect.stringContaining('OpenAI key'),
   })
   rerender({ example: planContentExample({ initial: [], operations: [] }) })
   act(() => {

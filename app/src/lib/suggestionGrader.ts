@@ -1,3 +1,4 @@
+import { styleGuideReview } from './styleGuideDecision'
 import type { ForecastObserver } from './graderForecasts'
 import { LOCAL_FOLDER_URI } from '../storage/local';
 import { keyVault } from './keyvault/store';
@@ -229,23 +230,24 @@ async function requestDecision(
 ) {
   const choices =
     order === 'reject-first' ? ['reject', 'accept'] : ['accept', 'reject']
+  const review = styleGuideReview(grader.instructions, candidate)
   const response = await requestChoice(
-    candidate,
-    grader,
+    review.input,
+    { ...grader, instructions: review.question },
     signal,
     'review',
     choices
   )
-  return { ...response, accepted: parseGraderResponse(response.result) }
+  return { ...response, input: review.input, accepted: parseGraderResponse(response.result) }
 }
 
 // A capture failure must never turn a successful advisory answer into a failed grade.
 async function captureAnswer(observe: ForecastObserver | undefined, response: Awaited<ReturnType<typeof requestDecision>>,
-  candidate: string, instructions: string, choiceOrder: ChoiceOrder) {
+  instructions: string, choiceOrder: ChoiceOrder) {
   if (!observe) return
   try {
     const probability = response.result.answers[0].probabilities?.find((p: {value:string}) => p.value === 'accept')?.probability
-    return await observe({body:response.body,input:candidate,instructions,choiceOrder,requestedModel:model,
+    return await observe({body:response.body,input:response.input,instructions,choiceOrder,requestedModel:model,
       model:response.model,accepted:response.accepted,requestId:response.requestId,
       ...(typeof probability === 'number' && probability >= 0 && probability <= 1 && {acceptProbability:probability})})
   } catch {
@@ -256,7 +258,7 @@ async function captureAnswer(observe: ForecastObserver | undefined, response: Aw
 async function decide(candidate: string, signal?: AbortSignal, snapshot?: Grader, observe?: ForecastObserver): Promise<GraderPrediction> {
   const grader = snapshot ?? await prepareGrader()
   const response = await requestDecision(candidate, grader, signal)
-  const receipt = await captureAnswer(observe,response,candidate,grader.instructions,'accept-first')
+  const receipt = await captureAnswer(observe,response,grader.instructions,'accept-first')
   const {accepted,model,requestId} = response
   return {accepted,model,requestId,...receipt}
 }
@@ -490,7 +492,7 @@ export async function gradeFrozenInput(
     probability > 1
   )
     throw new Error('No accept probability in the Decisions answer.')
-  const receipt = await captureAnswer(observe,response,wireInput,instructions,choiceOrder)
+  const receipt = await captureAnswer(observe,response,instructions,choiceOrder)
   return {
     accepted,
     ...receipt,

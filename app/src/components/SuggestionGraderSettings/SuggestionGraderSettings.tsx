@@ -1,6 +1,15 @@
 import {
+  defaultGeneration,
+  generateStyleSuggestions,
+  validateGeneration,
+} from '../../lib/generateStyleSuggestions'
+import { getNotebookDataController } from '../../lib/notebookDataController'
+import { createNotebooksApi } from '../../lib/runtime/runmeConsole'
+import { parseNotebookPageUri } from '../../lib/workspaceDocuments/workspaceDocumentTypes'
+import {
   useEffect,
   useId,
+  useRef,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -61,7 +70,7 @@ function InstructionsNotebookField({
 
   return (
     <div id="grader-instructions-picker" className="relative text-sm">
-      <label htmlFor={id}>Instructions notebook</label>
+      <label htmlFor={id}>Style guide notebook</label>
       <input
         id={id}
         className={fieldClass}
@@ -141,7 +150,69 @@ function InstructionsNotebookField({
 }
 
 /** Local drafts are only persisted by Save. Secrets never populate a saved-key input. */
-export function SuggestionGraderSettings() {
+const generationKey = 'runme.style-suggestions.v1'
+
+export function SuggestionGraderSettings({
+  currentUri,
+}: { currentUri?: string | null } = {}) {
+  const uri = parseNotebookPageUri(currentUri ?? '')?.notebookUri ?? currentUri
+  const [generation, setGeneration] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(generationKey) ?? 'null')
+      validateGeneration(saved)
+      return {
+        model: String(saved.model),
+        candidates: Number(saved.candidates),
+        keep: Number(saved.keep),
+      }
+    } catch {
+      return defaultGeneration
+    }
+  })
+  const job = useRef<AbortController | null>(null)
+  const [generating, setGenerating] = useState(false)
+  useEffect(() => () => job.current?.abort(), [uri])
+  const generate = async () => {
+    if (!uri || job.current) return
+    const controller = new AbortController()
+    job.current = controller
+    setGenerating(true)
+    setMessage('Generating and scoring suggestions…')
+    try {
+      validateGeneration(generation)
+      const notebook = getNotebookDataController().getNotebookData(uri)
+      if (!notebook?.supportsProposalRequest())
+        throw new Error(
+          'Open a writable .runme notebook to generate suggestions.'
+        )
+      const api = createNotebooksApi({
+        resolveNotebook: () =>
+          getNotebookDataController().getNotebookData(uri) ?? null,
+      })
+      const count = await generateStyleSuggestions(
+        api,
+        uri,
+        settings,
+        generation,
+        controller.signal
+      )
+      setMessage(
+        'Added ' + count + ' suggestions. Open Compare changes to review them.'
+      )
+    } catch (error) {
+      setMessage(
+        controller.signal.aborted
+          ? 'Generation cancelled.'
+          : error instanceof Error
+            ? error.message
+            : 'Could not generate suggestions.'
+      )
+    } finally {
+      job.current = null
+      setGenerating(false)
+    }
+  }
+
   const [settings, setSettings] = useState(getGraderSettings)
   const vault = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot)
   const keyNames = [
@@ -176,7 +247,9 @@ export function SuggestionGraderSettings() {
           throw new Error('Select a mounted instructions notebook.')
         await readRubric(settings.instructionsUri)
       }
+      validateGeneration(generation)
       setSettings(saveGraderSettings(settings))
+      localStorage.setItem(generationKey, JSON.stringify(generation))
       setMessage('AI grader settings saved.')
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Could not save settings')
@@ -213,7 +286,8 @@ export function SuggestionGraderSettings() {
         </select>
       </label>
       <p className="text-xs text-nb-text-muted">
-        Choose a key from your unlocked Key Vault or one supplied by Codex for this tab.
+        Choose a key from your unlocked Key Vault or one supplied by Codex for
+        this tab.
       </p>
       <InstructionsNotebookField
         files={files}
@@ -248,13 +322,23 @@ export function SuggestionGraderSettings() {
         Enable automatic predictions when reviewing
       </label>
       <label className="block text-sm">
-        <input type="checkbox" checked={settings.includePageContext === true}
-          onChange={e => setSettings({ ...settings, includePageContext: e.target.checked })} />{' '}
+        <input
+          type="checkbox"
+          checked={settings.includePageContext === true}
+          onChange={(e) =>
+            setSettings({ ...settings, includePageContext: e.target.checked })
+          }
+        />{' '}
         Include proposal-time page names and cell order in live grading
       </label>
       <label className="block text-sm">
-        <input type="checkbox" checked={settings.captureForecasts === true}
-          onChange={e => setSettings({...settings,captureForecasts:e.target.checked})} />{' '}
+        <input
+          type="checkbox"
+          checked={settings.captureForecasts === true}
+          onChange={(e) =>
+            setSettings({ ...settings, captureForecasts: e.target.checked })
+          }
+        />{' '}
         Save predictions and display history in the reviewed notebook
       </label>
       <p className="text-xs text-nb-text-muted">
@@ -270,6 +354,47 @@ export function SuggestionGraderSettings() {
       >
         Save grader settings
       </button>
+      <fieldset disabled={generating} className="space-y-2">
+        <legend>Generate suggestions for the current notebook</legend>
+        <label className="block text-sm">
+          Codex model
+          <input
+            className={fieldClass}
+            value={generation.model}
+            onChange={(e) =>
+              setGeneration({ ...generation, model: e.target.value })
+            }
+          />
+        </label>
+        {(
+          [
+            ['candidates', 'Candidates to generate'],
+            ['keep', 'Suggestions to add'],
+          ] as const
+        ).map(([key, label]) => (
+          <label key={key} className="block text-sm">
+            {label}
+            <input
+              type="number"
+              min={1}
+              max={key === 'keep' ? generation.candidates : 400}
+              className={fieldClass}
+              value={Number.isNaN(generation[key]) ? '' : generation[key]}
+              onChange={(e) =>
+                setGeneration({ ...generation, [key]: e.target.valueAsNumber })
+              }
+            />
+          </label>
+        ))}
+        <button
+          type="button"
+          className="rounded bg-nb-accent px-3 py-2 text-white disabled:opacity-40"
+          disabled={!uri || !settings.keyName || !settings.instructionsUri}
+          onClick={() => void generate()}
+        >
+          Generate suggestions
+        </button>
+      </fieldset>
       <p role="status" className="text-sm">
         {message}
       </p>
