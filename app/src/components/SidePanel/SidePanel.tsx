@@ -22,6 +22,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from 'react'
 
 import OpenNotebookLink from './OpenNotebookLink'
@@ -240,7 +241,7 @@ function OpenDocumentsPanel() {
   )
 }
 
-export function SidePanelToolbar() {
+export function SidePanelToolbar({ collectionButton }: { collectionButton?: ReactNode } = {}) {
   const versionAttention = useReleaseAttention()
   // This mounted toolbar provides the Information entry point and update badge
   // even when notebook storage is unavailable. Release its UI ownership on
@@ -488,6 +489,7 @@ export function SidePanelToolbar() {
           <FolderIcon className="h-5 w-5" />
           <span className={tooltipBase}>File Explorer</span>
         </button>
+        {collectionButton}
         <button
           type="button"
           data-tour-id="left-nav.open-documents"

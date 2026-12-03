@@ -16,6 +16,7 @@ import {
 import { browserDriveSyncCoordinator } from '../storage/driveSyncCoordinator'
 import type { UpstreamVersion } from '../storage/local'
 import { NotebookStoreItemType } from '../storage/notebook'
+import { setCollectionLabel } from './driveCollections'
 import { IPYNB_MIME_TYPE } from './ipynb'
 import { appLogger } from './logging/runtime'
 import {
@@ -178,6 +179,17 @@ export async function searchDriveFiles(
     })
     throw error
   }
+}
+
+/** Apply a collection label after publishing a report to Drive. */
+export async function setDriveCollection(
+  file: string,
+  label: string | null
+): Promise<void> {
+  if (typeof file !== 'string' || (label !== null && typeof label !== 'string')) {
+    throw new Error('Usage: drive.setCollection(fileIdOrUri, labelOrNull)')
+  }
+  await setCollectionLabel(ensureDriveStore(), file, label)
 }
 
 export type MountDriveFolderResult = {

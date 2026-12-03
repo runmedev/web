@@ -396,7 +396,8 @@ interface DriveFilesClient {
     resourceKeyHeaders?: Record<string, string>
   ): Promise<DriveDoc>
   get(
-    request: Record<string, unknown>
+    request: Record<string, unknown>,
+    headers?: Record<string, string>
   ): Promise<{ body?: string; result?: unknown }>
   readVersionMetadata(
     fileId: string,
@@ -861,7 +862,8 @@ export class FetchDriveFilesClient implements DriveFilesClient {
   }
 
   get(
-    request: Record<string, unknown>
+    request: Record<string, unknown>,
+    headers?: Record<string, string>
   ): Promise<{ body?: string; result?: unknown }> {
     const fileId = String(request.fileId ?? '')
     return this.request(
@@ -874,6 +876,7 @@ export class FetchDriveFilesClient implements DriveFilesClient {
           )
         ),
         expectText: request.alt === 'media',
+        headers,
       }
     )
   }
@@ -3055,6 +3058,52 @@ export class DriveNotebookStore {
       resourceKey,
     })
     return extractBody(response)
+  }
+
+  /** Read lightweight Drive metadata for collection membership and folder scope. */
+  async getFileFields(uri: string): Promise<DriveDoc & {
+    capabilities?: { canEdit?: boolean }
+  }> {
+    const item = parseDriveItem(uri)
+    const client = await this.getFilesClient()
+    const response = await client.get(
+      {
+        fileId: item.id,
+        supportsAllDrives: true,
+        fields: 'id,name,mimeType,parents,driveId,properties,trashed,capabilities(canEdit)',
+      },
+      driveResourceKeyHeaders(item)
+    )
+    return (response.result ?? {}) as DriveDoc & {
+      capabilities?: { canEdit?: boolean }
+    }
+  }
+
+  /** Update one searchable file property without modifying document content. */
+  async updateFileProperty(
+    uri: string,
+    key: string,
+    value: string | null
+  ): Promise<void> {
+    const { id, resourceKey } = parseDriveItem(uri)
+    const client = await this.getFilesClient()
+    await client.setPublicProperty(id, key, value, resourceKey)
+  }
+
+  /** Export a native Google Doc for the read-only report preview. */
+  async exportDocumentPdf(uri: string, signal: AbortSignal): Promise<Blob> {
+    const item = parseDriveItem(uri)
+    const mimeType = 'application/pdf'
+    const response = await this.resourceFetch(
+      driveApiUrl(`/drive/v3/files/${encodeURIComponent(item.id)}/export`, {
+        mimeType,
+      }),
+      { signal, headers: driveResourceKeyHeaders(item) }
+    )
+    if (!response.ok) throw await driveErrorFromResponse(response, 'download')
+    const pdf = await response.blob()
+    if (pdf.type !== mimeType) throw new Error('Google Drive did not return a PDF.')
+    return pdf
   }
 
   async getMetadata(uri: string): Promise<NotebookStoreItem | null> {

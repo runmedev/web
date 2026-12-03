@@ -1,4 +1,10 @@
 import Actions from '../Actions/Actions'
+import {
+  DriveCollectionsButton,
+  DriveCollectionsPanel,
+  GoogleReportPreview,
+} from '../DriveCollections/DriveCollections'
+import { useDriveCollection } from '../../lib/useDriveCollection'
 import { SidePanelContent, SidePanelToolbar } from '../SidePanel/SidePanel'
 import { useSidePanel } from '../../contexts/SidePanelContext'
 import { CommentsPanelProvider } from '../../contexts/CommentsPanelContext'
@@ -22,6 +28,7 @@ const TOOLBAR_WIDTH = 48 // ~12 tailwind units (12 * 4px)
 
 export default function MainPage() {
   const { getCurrentDoc } = useCurrentDoc()
+  const collection = useDriveCollection()
   const recovery = useSyncExternalStore(
     storageRecovery.subscribe,
     storageRecovery.getSnapshot,
@@ -54,7 +61,11 @@ export default function MainPage() {
             className="flex h-full flex-col bg-nb-surface border-r border-nb-border"
             style={{ width: TOOLBAR_WIDTH }}
           >
-            <SidePanelToolbar />
+            <SidePanelToolbar
+              collectionButton={
+                <DriveCollectionsButton collection={collection} />
+              }
+            />
           </div>
           <div
             id="sidepanel-column"
@@ -67,6 +78,7 @@ export default function MainPage() {
           >
             <SidePanelContent />
           </div>
+          {collection.open && <DriveCollectionsPanel collection={collection} />}
           <div
             id="content-area"
             className={`flex h-full flex-1 min-w-0 flex-col ${
@@ -81,7 +93,34 @@ export default function MainPage() {
               inert={restarting}
               className="flex-1 min-h-0 overflow-hidden rounded-nb-md border border-nb-border-strong bg-white"
             >
-              <Actions />
+              {/* Keep notebook tabs mounted while previewing a native report. */}
+              <div
+                id="workspace-actions"
+                className={
+                  collection.nativeReport || collection.showCollectionScreen
+                    ? 'hidden'
+                    : 'h-full'
+                }
+              >
+                <Actions />
+              </div>
+              {collection.showCollectionScreen && (
+                <p className="p-3 text-sm" role="status">
+                  {collection.loading
+                    ? 'Loading report…'
+                    : 'No report is open.'}
+                </p>
+              )}
+              {collection.nativeReport && (
+                <GoogleReportPreview
+                  key={JSON.stringify([
+                    collection.identity,
+                    collection.nativeReport.uri,
+                  ])}
+                  drive={collection.drive}
+                  report={collection.nativeReport}
+                />
+              )}
             </div>
           </div>
         </div>
