@@ -693,6 +693,8 @@ describe('Actions tabs', () => {
       fireEvent.keyDown(source, { key: 'b' })
       expect(code.addAfter).not.toHaveBeenCalled()
       if (!readOnly) {
+        // Monaco cancels the browser default even for an unhandled Escape.
+        source.addEventListener('keydown', (e) => e.preventDefault(), { once: true })
         fireEvent.keyDown(source, { key: 'Escape' })
         expect(document.activeElement).toBe(codeFrame)
         fireEvent.keyDown(codeFrame, { key: 'B', shiftKey: true })

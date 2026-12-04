@@ -4288,7 +4288,6 @@ function NotebookTabContent({
                       if (
                         readOnly ||
                         !isSelected ||
-                        event.defaultPrevented ||
                         event.altKey ||
                         event.ctrlKey ||
                         event.metaKey ||
@@ -4299,7 +4298,8 @@ function NotebookTabContent({
                         return
                       const target = event.target
                       if (!(target instanceof HTMLElement)) return
-                      // Let Monaco handle Escape first (e.g. to dismiss suggestions).
+                      // Monaco prevents default on every Escape, and stops propagation
+                      // when an editor command handles it (e.g. dismiss suggestions).
                       if (
                         event.key === 'Escape' &&
                         target.closest('[data-code-cell-source]')
@@ -4308,6 +4308,7 @@ function NotebookTabContent({
                         event.currentTarget.focus()
                         return
                       }
+                      if (event.defaultPrevented) return
                       // Only the frame and preview itself accept letter commands.
                       // Nested editors, links, terminals and controls own their keys.
                       if (
