@@ -314,6 +314,21 @@ function notebookJson(value: string): string {
 }
 
 describe('LocalNotebooks operation-log storage', () => {
+  it('creates distinct scratch journals only under the browser-local root', async () => {
+    const store = createTestStore({}, {operationLogStorage: new MemoryOperationLogStorage()})
+    const root = { id: LOCAL_FOLDER_URI, name: 'Local Notebooks', remoteId: LOCAL_FOLDER_URI, children: [], lastSynced: '' }
+    await store.folders.put(root)
+    const first = await store.createScratch('fictional.runme')
+    const second = await store.createScratch('fictional.runme')
+    expect(first.uri).not.toBe(second.uri)
+    expect((await store.getFileRecord(first.uri))?.remoteId).toBe(first.uri)
+    expect(parseOperationLog(await store.loadContent(first.uri)).operations).toHaveLength(0)
+    await expect(store.createScratch('folder/fixture.runme')).rejects.toThrow(/filename/)
+    await expect(store.createScratch('fixture.ipynb')).rejects.toThrow(/filename/)
+    await store.folders.put({...root, remoteId: 'https://drive.google.com/drive/folders/fixture'})
+    await expect(store.createScratch('fictional.runme')).rejects.toThrow(/browser-local root/)
+  })
+
   it('retries failed V2 exports on reconnect even when the source is already synced', async () => {
     vi.useFakeTimers()
     try {
@@ -1005,6 +1020,10 @@ describe('LocalNotebooks operation-log storage', () => {
             languageId: 'markdown',
             value: 'Local OPFS value',
           }),
+          create(parser_pb.CellSchema, {
+            refId: 'code_example', kind: parser_pb.CellKind.CODE,
+            languageId: 'javascript', value: 'discard this code',
+          }),
         ],
       })
     )
@@ -1014,9 +1033,39 @@ describe('LocalNotebooks operation-log storage', () => {
 
     const snapshot = await store.loadOperationLogSnapshot(created.uri)
 
+    expect(await store.readGradingInstructions(created.uri, [created.uri])).toBe('Local OPFS value')
+    await expect(store.readGradingInstructions(created.uri, [])).rejects.toThrow('Mount')
     expect(snapshot.cells[0]?.value).toBe('Local OPFS value')
     expect(driveStore.loadContent).not.toHaveBeenCalled()
     expect(driveStore.getVersionMetadata).not.toHaveBeenCalled()
+  })
+
+  it('resolves active and legacy grading instructions from the saved journal', async () => {
+    const store = createTestStore({}, { operationLogStorage: new MemoryOperationLogStorage() })
+    await store.folders.put({ id: LOCAL_FOLDER_URI, name: 'Local Notebooks', remoteId: '',
+      children: [], lastSynced: '' })
+    const { uri } = await store.create(LOCAL_FOLDER_URI, 'prompt.runme')
+    const writer = await store.createOperationLogSaveStore(uri, { actorId: 'test' })
+    const marker = '<!-- runme:active-grading-instructions -->'
+    const write = async (...values: string[]) => writer.save(uri, create(parser_pb.NotebookSchema, {
+      cells: values.map((value, i) => create(parser_pb.CellSchema, {
+        kind: parser_pb.CellKind.MARKUP, refId: 'prompt_' + i, languageId: 'markdown', value,
+      })),
+    }))
+    await write(' archived ', 'old prompt\n')
+    expect(await store.resolveGradingInstructions(uri, [uri])).toEqual({
+      instructions: ' archived \n\nold prompt\n', selectedCellId: null, sourceCount: 2,
+    })
+    await write('archived', marker + '\r\n  keep  internal\nspacing  ', 'experiment')
+    expect(await store.resolveGradingInstructions(uri, [uri])).toEqual({
+      instructions: 'keep  internal\nspacing', selectedCellId: 'prompt_1', sourceCount: 1,
+    })
+    await write('archive', marker + '\n  ')
+    await expect(store.readGradingInstructions(uri, [uri])).rejects.toThrow('empty')
+    await write(marker + '\none', marker + '\ntwo')
+    await expect(store.readGradingInstructions(uri, [uri])).rejects.toThrow('Multiple active')
+    await write(marker + '\none\n' + marker)
+    await expect(store.readGradingInstructions(uri, [uri])).rejects.toThrow('Duplicate')
   })
 
   it('adapts editor snapshots into appended cell operations', async () => {
@@ -2368,12 +2417,16 @@ describe('LocalNotebooks operation-log storage', () => {
 
     const authored = parseOperationLog(await store.loadContent(created.uri))
       .operations[0]
+    await expect(store.reviewOperationLogSuggestion(created.uri, authored.suggestion_id!, 'accept',
+      [authored.op_id, 'wrong'], {actorId:'actor_review'})).rejects.toThrow('complete suggestion')
+    const reviewer = { displayName: 'Test Reviewer', kind: 'human' as const,
+      source: 'google-drive' as const, authenticatedPrincipal: 'test-reviewer' }
     await store.reviewOperationLogSuggestion(
       created.uri,
       authored.suggestion_id!,
       'reject',
       [authored.op_id],
-      { actorId: 'actor_review' }
+      { actorId: 'actor_review', author: reviewer, graderExposure: 'displayed' }
     )
     expect((await store.load(created.uri)).cells).toHaveLength(0)
 
@@ -2388,6 +2441,10 @@ describe('LocalNotebooks operation-log storage', () => {
     const reviews = parseOperationLog(
       await store.loadContent(created.uri)
     ).operations.filter((operation) => operation.kind === 'suggestion.review')
+    expect(reviews[0].payload).toMatchObject({decision:'reject', operation_ids:[authored.op_id],
+      author:reviewer, grader_exposure:'displayed'})
+    expect(reviews[1].payload).toMatchObject({decision:'accept', operation_ids:[authored.op_id],
+      author:{kind:'unknown', displayName:'unknown'}, grader_exposure:'unknown'})
     expect(reviews.map((operation) => operation.reverts)).toEqual([
       [authored.op_id],
       undefined,

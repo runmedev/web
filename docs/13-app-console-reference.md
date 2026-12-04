@@ -370,3 +370,197 @@ app.setConfig(app.getDefaultConfigUrl())
 - Prefer `drive.search(...)` over DOM inspection when automation knows a Drive file
   name or can express the intended file with the Drive query grammar. Resolve a
   unique result, then pass its `uri` to `notebooks.open(...)`.
+
+### Read an original Drive journal
+
+An authorized AppKernel cell can read a Drive file directly, including a file
+in a shared drive. Supply the exact Drive file ID. To reproduce an inventory
+entry, also supply its Drive revision ID.
+
+```js
+const { text, byteCount, sha256, revisionId } = await drive.readJournal({
+  fileId: sourceDriveId,
+  revisionId: inventoryRevisionId,
+})
+```
+
+The result includes the file ID, original UTF-8 text, byte count, and lowercase
+SHA-256 hex digest. The default size limit is 16 MiB. Set `maxBytes` to a positive
+integer up to 33,554,432 (32 MiB) for either head or revision reads. Omitting `revisionId` reads the current
+head and checks Drive metadata before and after downloading. A changed head or
+unavailable requested revision raises an error. The returned revision ID is
+`null` when Drive provides only a version or checksum for the head. This method
+uses read-only Drive requests and works independently of the local notebook mirror.
+
+### Blind review of a changed cell
+
+In **Compare changes**, enable **Blind cell review**, choose the start and end
+revisions, and select a changed cell. Sign in with a personal Google Drive
+account. **Keep as submitted** records a positive verdict and **Request changes**
+records a negative verdict. Both preserve the proposed text. The mode hides
+predictions and review discussions and stays selected for this browser tab.
+
+```js
+const { examples, issues } = await trainingExamples.extract({
+  source: { driveFileId },
+  sources: ['blind-cell-verdict'],
+})
+```
+
+Each example includes the boolean `accepted`, the original cell ID, start and
+end version references, assessment record IDs, and the Drive reviewer identity
+in `provenance.reviewer`. Use its `authenticatedPrincipal` to select one reviewer.
+Conflicting verdicts from the same reviewer on the same pair are reported in
+`issues`. The blind verdict is an authenticated UI submission recorded in the
+journal. It does not provide a cryptographic signature over the file.
+
+### Compare two full-text versions
+
+With the AI grader enabled and its named key available, a notebook cell or
+WebMCP ExecuteCode call can submit one Decisions preference question.
+
+```js
+const result = await suggestionGrader.compareVersions({
+  versionA, versionB, requestText,
+  rubric: { version: rubricVersion, instructions },
+  choiceOrder: ['B', 'no_preference', 'A'],
+})
+```
+
+Supply both version strings verbatim. Omit `requestText` when there is no reviewer
+request. Supply each of the three labels exactly once in the desired order.
+The result contains `choice`, `probabilities`, `model`, `rubricVersion`, and
+`requestId`. The probability map contains only the labels supplied by Decisions.
+An absent distribution or request ID is returned as `null`.
+
+For an edit spanning several cells, enable **Blind cell review**, select the
+revisions immediately before and after one suggestion, and choose **Entire
+suggestion** in the changed-cell picker. Review every displayed diff, then
+choose **Keep as submitted** or **Request changes**. Runme checks the reviewed
+cell set, the original suggestion ID, and its complete operation set against
+the journal before recording the verdict. Both choices preserve the edits.
+
+Read whole-suggestion verdicts with
+`(await comparisons.list({target: {uri}})).flatMap(c => c.blindSuggestionVerdicts ?? [])`.
+Each verdict includes the reviewer, outcome, assessment record ID, suggestion ID,
+all original operation IDs, and the comparison's start, end, and cell IDs.
+
+### Ordinary suggestion decisions
+
+Open **Review suggestions → Suggestions** to accept or reject a complete journal suggestion. Each new `suggestion.review` operation stores `payload.suggestion_id`, `operation_ids`, `decision`, `author` and `grader_exposure`. An authenticated Google Drive reviewer has a stable `author.authenticatedPrincipal` and a `kind` of `human` or `service-account`. An anonymous decision uses `kind: "unknown"`. The operation’s actor ID identifies a journal writer and cannot establish reviewer identity.
+
+`displayed` means the active comparison UI displayed at least one cell prediction for this exact suggestion during this review session. Otherwise exposure is `unknown`. Treat missing historical fields as unknown. Ordinary reviews carry no blind designation.
+
+`await suggestions.list({target})` exposes the effective decision in each suggestion’s `review`, including `reviewOperationId`, `operationIds`, `author` and `graderExposure`. To count individual decisions, use the original journal operations, including superseded decisions.
+
+### Blind review evidence
+
+Use `(await comparisons.list({target})).flatMap(c => c.blindReviews ?? [])` for the event history. Each event identifies the reviewer, frozen comparison and journal record. New events include `provenance: {version: 1, scope: 'cell' | 'suggestion', contextOpened: boolean}`. Opening the source context counts even after collapsing it. Missing provenance means unknown. An open panel records access to the context, not whether someone read every cell.
+
+**Need more context** appends an authenticated `need_more_context` observation. It carries no binary assessment. A later vote by that reviewer for the same frozen scope sets the observation’s derived `supersededBy` to the newer record ID. Read the raw fields `blind_review` and `blind_observation` on the journal comment. Binary votes retain their existing `assessment`. Cell examples can be joined to review events through their provenance record IDs.
+
+### Proposal-time page context in Decisions
+
+To grade a recorded edit with editor pages, pass `includePageContext: true` to both `trainingExamples.prepareOriginalEdit({source, operationId, cellId, includePageContext: true})` and `suggestionGrader.gradeExample({...prepared, rubric, includePageContext: true})`. Filter `prepared.status === 'prepared'` first. The object form of `trainingExamples.extract` also accepts this option. Keep the returned `pageContext` alongside `base` and `diff`. For self-contained native records with page declarations or assignments, gradeExample can reconstruct the outline directly. Older sanitized records require their original proposal-time context to recover page information.
+
+For a live proposal, pass `grade: true, includePageContext: true` to `notebooks.update`, or pass `includePageContext: true` to `suggestionGrader.grade` for a frozen authored suggestion. **AI grader → Include proposal-time page names and cell order in live grading** opts automatic review into the same representation. A per-call false overrides the live preference. Recorded experiments opt in per call.
+
+The Decisions input gains a `pageContext` object containing ordered `before` and `after` page groups. Each group has a normalized page alias, an optional editor name, and ordered normalized cell IDs. Unnamed pages omit the name. The original-edit reader uses the selected operation and its dependencies. Separate page assignments must be requested at their own operation boundary. Context is omitted when the frozen source lacks page evidence.
+
+### Joining extracted examples to ordinary review evidence
+
+Call `const {examples} = await trainingExamples.extract({source, includeReviewEvidence: true})`. Join a frozen dataset by `example.id`. Each original example carries a `reviewEvidence` array with one entry per matching journal record: `{recordId, scope, reviewer, decision}`. Use `example.provenance.labelSource` for the label source. For an ordinary explicit label, select `cell-decision` and evidence with `scope === 'cell'`. Preserve multiple reviewers if several assessments contributed to one example.
+
+A `suggestion` entry is a separate review of the complete group of authored operations between the example’s frozen versions. It may cover several cells. Named saves and comments remain inferences even when an exact matching group was reviewed. An empty array means no matching ordinary evidence. Synthetic reversals carry only their existing derivation. Re-extract from the same journal and with the same extraction options to compare IDs.
+
+Reviewer values are `authenticated-human` (a recorded Google Drive human principal), `agent`, `service-account`, or `unknown`. A legacy human display name alone yields `unknown`. Human authentication establishes no notebook ownership. The evidence contains no display names or principal IDs and stays outside grader inputs.
+
+### Grading an entire suggestion
+
+Use the immutable revision references immediately before and after the authored suggestion. Preparation is local. Its SHA-256 covers the exact UTF-8 Decisions `input` string, including optional request and page context. The prediction returns the same digest, notebook URI, endpoints, suggestion ID, complete operation IDs, and touched cell IDs for joining to a human verdict.
+
+```js
+const selection = { target: { uri }, comparison: { start, end }, includePageContext: true }
+const prepared = await suggestionGrader.prepareWholeSuggestion(selection)
+const prediction = await suggestionGrader.gradeWholeSuggestion({
+  ...selection,
+  expectedContentSha256: prepared.contentSha256,
+  rubric: { version: rubricVersion, instructions: frozenInstructions },
+  choiceOrder: 'reject-first',
+})
+```
+
+The answer order is required. Supported values are `accept-first` and `reject-first`. An explicit `requestText` overrides the proposal’s shared request. Page context is opt-in per call. Only this explicit grading call sends the complete proposal. Use `prepared.input` to inspect the exact classifier text locally.
+
+
+### Browser-local scratch journals
+
+`await notebooks.createScratch('fictional-study.runme')` returns a new notebook document. Every call allocates a distinct local URI, including calls with the same filename. Journal contents persist in this browser profile’s OPFS across refreshes. Runme indexes the local handle in IndexedDB. This method requires no folder mount or Drive account.
+
+```js
+const scratch = await notebooks.createScratch('fictional-study.runme')
+const target = { uri: scratch.handle.uri }
+const start = await revisions.create({ target, name: 'Before proposal' })
+await notebooks.update({
+  target,
+  operations: [{ op: 'insert', at: { index: 0 }, cells: [
+    { kind: 'markup', languageId: 'markdown', value: 'Observe the moons.' },
+    { kind: 'markup', languageId: 'markdown', value: 'Record the count.' },
+  ] }],
+})
+const end = await revisions.create({ target, name: 'After proposal' })
+const selection = { target, comparison: { start, end } }
+const prepared = await suggestionGrader.prepareWholeSuggestion(selection)
+```
+
+### Choosing an editorial action for a recorded cell edit
+
+Pass the same `base`, `diff`, and optional context you would pass to `gradeExample`. Put the editorial question and decision criteria in the frozen rubric. Runme sends one Decisions question with the two to four distinct actions in the order supplied.
+
+```js
+const result = await suggestionGrader.chooseEditAction({
+  base: example.base,
+  diff: example.diff,
+  rubric: {
+    version: 'editorial-v1',
+    instructions: 'Which action should the editor take? Choose keep_as_written to keep the proposal, presentation_change for wording or layout, substantive_change for a correction to the content, or other_change for another edit.',
+  },
+  actions: ['keep_as_written', 'presentation_change', 'substantive_change', 'other_change'],
+})
+console.log(result.choice, result.probabilities, result.model, result.requestId)
+```
+
+The result also includes `rubricVersion`. Probabilities are keyed by action name. Missing entries remain absent, and a missing distribution returns `null`. The request ID is `null` when the response omits it.
+
+### Binding a revision to a review comment
+
+For a human review comment with a recorded Google Drive principal, pass its immutable message operation ID. The editor must already have observed that record. Refresh or reopen the notebook before preparing the edit if the comment was added in another view, and reread the revision handle.
+
+```js
+const doc = await notebooks.get({ uri })
+await notebooks.update({
+  target: { uri },
+  expectedRevision: doc.handle.revision,
+  operations: [{ op: 'update', refId: reviewedCellId, patch: { value: revisedText } }],
+  proposalRequest: { commentOpId: selectedCommentOpId },
+})
+```
+
+`suggestions.list({target:{uri}})` and an exact `comparisons.preview` return `proposalRequest` with `source: 'notebook-comment'`, `commentOpId`, `threadId`, `cellId`, historical `text`, causal `heads`, and `recordedAuthor`. A reply can inherit its thread’s cell anchor. Comment-bound updates support edits and removals of existing cells. The referenced cell must have a net change. Individual predictions use the comment only for its target cell. The attribution describes what the journal records. An owner relationship and a later accept or reject decision each require independent evidence.
+
+### Capture a prediction before review
+
+In **AI grader**, enable **Save predictions and display history in the reviewed notebook** and save settings. Capture defaults off. With a configured grader, opening Compare changes records the answer from each ordinary per-cell Decisions call on an exact suggestion. The same setting applies to explicit cell and whole-suggestion grading. Capture adds a typed journal operation, which syncs with the notebook. It stores the decision, model, choice order, source notebook ID, immutable range and membership, plus SHA-256 digests of the actual request body, input, instructions and provider request ID when available. Repeating an identical request keeps its first receipt. Grading still works if capture fails. When a receipt was saved, the API result includes its forecastId.
+
+```js
+const target = {uri}
+const settings = await suggestionGrader.getSettings()
+await suggestionGrader.setSettings({...settings, captureForecasts:true})
+const answer = await suggestionGrader.grade({target, comparison:{start,end}, cellId})
+const receipts = await suggestionGrader.listForecasts({target, ownerPrincipal})
+```
+
+Supply an independently verified Google Drive owner principal to compare against authenticated review records. Omit it to leave ownership unknown. Readback is local and read-only. Each receipt lists subsequent, prior and concurrent evidence, including scope and version mismatches. A direct suggestion decision identifies its full operation set. A comparison assessment identifies its selected revisions. The first causally subsequent matching owner review has a separate exposure field. A display of the original provider response is marked displayed. Showing a different response to the same request, an overlapping cell prediction, or a legacy group display flag gives related-displayed exposure and disqualifies a blind match. A whole-document assessment needs an explicit matching cell set to qualify. Ordinary reviews without display evidence have unknown exposure. Use Blind cell review before viewing an answer, or have a separate operator obtain the forecast. The readback contains predictions and is intended for the operator. A recorded UI display describes the notebook UI; it cannot identify who saw an answer outside Runme.
+
+
+With capture enabled, `await notebooks.update({target, operations, grade:true})` also saves each successful per-cell prediction for its committed proposal. A captured entry in `result.grading.cells` includes `forecastId` and `responseSha256`. If the save cannot establish the exact proposal, the advisory grade still returns. Inspect receipts with `await suggestionGrader.listForecasts({target, ownerPrincipal})`. Receiving the answer through WebMCP leaves human exposure unknown.

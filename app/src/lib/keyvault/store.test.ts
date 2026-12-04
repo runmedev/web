@@ -108,3 +108,25 @@ describe('encrypted key vault', () => {
     mock.mockRestore()
   })
 })
+
+it('rotates a tab key independently of encrypted storage and starts empty on reload', async () => {
+  const vault = new KeyVault()
+  await vault.unlock(password, true)
+  await vault.saveKey('review', 'stored-value')
+  const envelope = localStorage.getItem(VAULT_STORAGE_KEY)
+  const file = (value: string) =>
+    ({ size: value.length, text: async () => value }) as File
+  await vault.importSessionKey('review', file('session-first\n'))
+  const ref = vault.getKey('review')
+  expect(vault.requireStoredValue('review')).toBe('stored-value')
+  vault.lock()
+  await vault.importSessionKey('review', file('session-second'))
+  expect(resolveKeyReference(ref)).toBe('session-second')
+  expect(JSON.stringify(vault.getSnapshot())).not.toContain('session-second')
+  expect(localStorage.getItem(VAULT_STORAGE_KEY)).toBe(envelope)
+  expect(() => new KeyVault().getKey('review')).toThrow('Unlock')
+  vault.clearSessionKey('review')
+  expect(() => resolveKeyReference(ref)).toThrow('Unlock')
+  await vault.unlock(password)
+  expect(resolveKeyReference(ref)).toBe('stored-value')
+})

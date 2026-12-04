@@ -1,3 +1,5 @@
+import { parseOperationLog } from '../operationLog/codec'
+import { originalEdit, unsupported } from './originalEdit'
 import { previewExample } from './preview'
 import type { ExampleRequest, ExampleResponse } from './protocol'
 import { browserExampleFiles, generateExampleIndex } from './storage'
@@ -22,6 +24,23 @@ worker.onmessage = ({ data }) => {
             data.options
           ),
         })
+      } else if (data.kind === 'originalEdit') {
+        const text = await browserExampleFiles.read(data.job.sourcePath)
+        let result
+        if (!text || !data.job.driveFileId) {
+          result = unsupported('Source Drive journal unavailable')
+        } else {
+          try {
+            result = originalEdit(
+              parseOperationLog(text).operations,
+              { driveFileId: data.job.driveFileId },
+              data.binding
+            )
+          } catch {
+            result = unsupported('Source journal could not be validated')
+          }
+        }
+        worker.postMessage({ id: data.id, kind: 'originalEdit', result })
       } else {
         // Historical naming can repartition the index. The viewer's frozen
         // revision pair remains inspectable until its next explicit refresh.

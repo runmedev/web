@@ -5,6 +5,7 @@ import { OidcConfig, oidcConfigManager } from '../../auth/oidcConfig'
 import { clearRunnerAuth, getRunnerAuthStatus } from '../../auth/runnerAuth'
 import { parser_pb } from '../../runme/client'
 import {
+  type ReadJournalInput,
   driveFileUrl,
   driveFolderUrl,
   isDriveItemUri,
@@ -89,6 +90,7 @@ import {
   parsePastedNotebookReference,
 } from '../shareLinks'
 import { createSuggestionGraderApi } from '../suggestionGraderRuntime'
+import { getGraderSettings } from '../suggestionGrader'
 import { gradeNotebookUpdate } from '../suggestionGraderUpdate'
 import { getClaimedSessionId } from '../tabIdentity'
 import {
@@ -483,11 +485,16 @@ export function createAppJsGlobals({
 
   const runmeApi = createRunmeApi(runme, sendOutput)
   const notebooksApi = createNotebooksApi({
+    loadProposalJournal: (uri) => resolveLocalMirrorStore().loadContent(uri),
     resolveNotebook: resolveNotebook ?? (() => runme.getCurrentNotebook()),
     listNotebooks,
     refreshNotebook,
     requestNotebookWriteAccess,
-    gradeUpdate: (before, after) => gradeNotebookUpdate(before, after, signal),
+    captureUpdateForecasts: () => getGraderSettings().captureForecasts === true,
+    gradeUpdate: (before, after, requestText, includePageContext, committed) =>
+      gradeNotebookUpdate(before, after, signal, requestText,
+        (includePageContext ?? getGraderSettings().includePageContext) === true,
+        committed && appState.localNotebooks ? {store: appState.localNotebooks, proposal: committed} : undefined),
   })
   const notebookDiffApi = createNotebookDiffRuntimeApi({
     notebooksApi,
@@ -1133,6 +1140,8 @@ export function createAppJsGlobals({
         ].join('\n')
       if (topic && Object.prototype.hasOwnProperty.call(pageHelp, topic))
         return pageHelp[topic as keyof typeof pageHelp]
+      if (topic === 'createScratch')
+        return 'notebooks.createScratch(name): create a fresh browser-local .runme operation journal in OPFS and return its notebook document. It persists across reloads and requires no mounted folder.'
       if (topic === 'createLocal') {
         return 'notebooks.createLocal(name, options?: { folderUri?: string }): Promise<NotebookDocument>. Creates a notebook in the specified mounted folder (or the only mounted folder), adds it to the open notebook list without changing focus, and returns the notebook document.'
       }
@@ -1173,6 +1182,7 @@ export function createAppJsGlobals({
       return [
         base,
         "- notebooks.help('pages'): list, create, rename, reorder, remove, show pages and assign cells",
+        '- notebooks.createScratch(name): create a browser-local .runme journal',
         '- notebooks.createLocal(name, options?)',
         '- notebooks.appendCell({ target?, pageId?, at?, kind, languageId?, value?, metadata?, execute?, reason? })',
         '- notebooks.embed(source, options?)',
@@ -1186,6 +1196,11 @@ export function createAppJsGlobals({
         '- notebooks.shareUrl(reference?)',
         '- notebooks.markdownLink(reference?)',
       ].join('\n')
+    },
+    createScratch: async (name: string) => {
+      const created = await resolveLocalMirrorStore().createScratch(name)
+      await openNotebookForRuntime(created.uri)
+      return notebooksApi.get({ uri: created.uri })
     },
     createLocal: async (
       name: string,
@@ -2104,6 +2119,10 @@ export function createAppJsGlobals({
       },
     },
     drive: {
+      readJournal: (input: ReadJournalInput) => {
+        if (!appState.driveNotebookStore) throw new Error('Google Drive store is not initialized')
+        return appState.driveNotebookStore.readJournal(input)
+      },
       authorize: startGoogleDriveOAuthForRuntime,
       refreshAuth: startGoogleDriveOAuthForRuntime,
       list: async (folder: string) => {
@@ -2228,6 +2247,7 @@ export function createAppJsGlobals({
       },
       help: () => {
         return [
+          'drive.readJournal({fileId, revisionId?, maxBytes?}) - Read exact UTF-8 .runme media (16 MiB default, 32 MiB maximum). Returns {text, fileId, revisionId, byteCount, sha256}. Omit revisionId for a stable head.',
           'drive.list(folder)            - List Drive items in a folder',
           'drive.search(request)         - Run a Google Drive files.list request with native q/list parameters',
           'drive.authorize(options?)      - Start a fresh Google Drive OAuth flow; options: { mode?, prompt? }',

@@ -1,3 +1,4 @@
+import type { OnProposalCommit } from '../lib/operationLog/editorJournal'
 import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import Dexie, { Table } from 'dexie'
 import md5 from 'md5'
@@ -55,6 +56,8 @@ import {
   buildComparisons,
   previewComparison,
 } from '../lib/operationLog/comparisons'
+import { committedOperationIds } from '../lib/operationLog/order'
+import { isSuggestibleOperation, suggestionId as groupId } from '../lib/operationLog/suggestions'
 import { migrateOperationLogV2 } from '../lib/operationLog/migrateV2'
 import {
   type Anchor,
@@ -2356,7 +2359,8 @@ export class LocalNotebooks extends Dexie {
       initialDocument?: string
     } = {}
   ): Promise<{
-    save(saveUri: string, notebook: parser_pb.Notebook): Promise<void>
+    supportsProposalRequest: true
+    save(saveUri: string, notebook: parser_pb.Notebook, proposalRequest?: RunmeOperation['proposal_request'], onCommitted?: OnProposalCommit): Promise<void>
     getObservedOperationHeads(): string[]
     initialNotebook: parser_pb.Notebook
   }> {
@@ -2384,10 +2388,11 @@ export class LocalNotebooks extends Dexie {
     return {
       // Render the same captured history used as the first save baseline. Keep
       // it detached because editors mutate their notebook model in place.
+      supportsProposalRequest: true,
       initialNotebook: cloneNotebook(previous),
       getObservedOperationHeads: () =>
         snapshotHeads(view.operations, captureReviewRevision(view.operations)),
-      save: async (saveUri: string, notebook: parser_pb.Notebook) => {
+      save: async (saveUri, notebook, proposalRequest, onCommitted) => {
         if (saveUri !== uri) {
           throw new Error(
             `Operation-log save URI changed from ${uri} to ${saveUri}`
@@ -2395,6 +2400,7 @@ export class LocalNotebooks extends Dexie {
         }
         const next = cloneNotebook(notebook)
         const operation = queue.then(async () => {
+          const baseline = previous
           let created: RunmeOperation[] = []
           let upgraded = false
           const stored = await this.operationLogStorage.appendTransaction(
@@ -2407,6 +2413,7 @@ export class LocalNotebooks extends Dexie {
                 )
               }
               created = await buildOperationLogDiff({
+                proposalRequest,
                 previous,
                 next,
                 observedOperations: view.operations,
@@ -2446,6 +2453,7 @@ export class LocalNotebooks extends Dexie {
             this.enqueueSync(uri)
             this.enqueueMarkdownSync(uri)
           }
+          if (created.length) onCommitted?.(view.header.notebook_id, created, baseline, next)
         })
         queue = operation.catch(() => undefined)
         await operation
@@ -2772,7 +2780,7 @@ export class LocalNotebooks extends Dexie {
     suggestionId: string,
     decision: SuggestionDecision,
     operationIds: string[],
-    options: { actorId?: string } = {}
+    options: { actorId?: string; author?: Attribution; graderExposure?: 'displayed' | 'unknown' } = {}
   ): Promise<void> {
     if (operationIds.length === 0) {
       throw new Error(`Suggestion ${suggestionId} has no operations to review`)
@@ -2780,14 +2788,25 @@ export class LocalNotebooks extends Dexie {
     const payload: SuggestionReviewPayload = {
       suggestion_id: suggestionId,
       decision,
-      operation_ids: [...new Set(operationIds)],
+      operation_ids: [...operationIds],
+      author: normalizeAttribution(options.author, true),
+      grader_exposure: options.graderExposure === 'displayed' ? 'displayed' : 'unknown',
     }
     await this.appendOperationLogMutation(
       uri,
       'suggestion.review',
       payload as unknown as JsonValue,
       options.actorId,
-      decision === 'reject' ? payload.operation_ids : undefined
+      decision === 'reject' ? payload.operation_ids : undefined,
+      operations => {
+        const committed = committedOperationIds(operations)
+        const group = operations.filter(op => committed.has(op.op_id) &&
+          isSuggestibleOperation(op) && groupId(op) === suggestionId)
+        const selected = new Set(operationIds)
+        if (selected.size !== operationIds.length || group.length !== selected.size ||
+            group.some(op => !selected.has(op.op_id)))
+          throw new Error('The reviewed operations must match the complete suggestion.')
+      }
     )
   }
 
@@ -3015,6 +3034,9 @@ export class LocalNotebooks extends Dexie {
       anchors: Anchor[]
       comparison?: ComparisonContext
       content: string
+      cell_revision_request?: CommentRecord['cell_revision_request']
+      blind_review?: CommentRecord['blind_review']
+      blind_observation?: CommentRecord['blind_observation']
       assessment?: Assessment
       author?: Attribution
     }
@@ -3045,6 +3067,9 @@ export class LocalNotebooks extends Dexie {
                 },
               }
             : {}),
+          ...(input.cell_revision_request && { cell_revision_request: input.cell_revision_request }),
+          ...(input.blind_review && { blind_review: input.blind_review }),
+          ...(input.blind_observation && { blind_observation: input.blind_observation }),
           ...(input.assessment ? { assessment: input.assessment } : {}),
         }
       }
@@ -3458,7 +3483,8 @@ export class LocalNotebooks extends Dexie {
     kind: string,
     payload: JsonValue,
     suppliedActorId?: string,
-    reverts?: string[]
+    reverts?: string[],
+    validateScope?: (operations: RunmeOperation[]) => void
   ): Promise<void> {
     const record = await this.files.get(uri)
     if (!record?.operationLogRef) {
@@ -3471,6 +3497,7 @@ export class LocalNotebooks extends Dexie {
         record.operationLogRef,
         (currentDocument) => {
           const parsed = parseOperationLog(currentDocument)
+          validateScope?.(parsed.operations)
           const operation = createRunmeOperation({
             actorId,
             actorSequence: highestActorSequence(parsed.operations, actorId) + 1,
@@ -3618,6 +3645,71 @@ export class LocalNotebooks extends Dexie {
     return this.withMissingOpfsRecovery(uri, () =>
       this.loadOperationLogSnapshotInner(uri)
     )
+  }
+
+  /** Resolve a mirrored file against mounted roots using IndexedDB metadata only. */
+  private async mountedRubricFolder(file: LocalFileRecord, roots: Set<string>): Promise<string | undefined> {
+    if (!file.operationLogRef || detectNotebookFileFormat(file.name) !== 'runme-operation-log') return
+    if (roots.has(file.id)) return ''
+    if (roots.has(LOCAL_FOLDER_URI) && isLocalFileUpstream(file.remoteId, file.id)) return 'Local Notebooks'
+    if (file.remoteId.startsWith('fs://workspace/')) {
+      const source = parseFsUri(file.remoteId)
+      for (const uri of roots) {
+        if (!uri.startsWith('fs://workspace/')) continue
+        const root = parseFsUri(uri)
+        if (source.workspaceId === root.workspaceId && root.kind === 'directory' &&
+            (!root.relativePath || source.relativePath.startsWith(root.relativePath + '/'))) {
+          return [root.workspaceId, ...source.relativePath.split('/').slice(0,-1)].join('/')
+        }
+      }
+    }
+    const names: string[] = []
+    const seen = new Set<string>()
+    let current = file.id
+    while (!seen.has(current)) {
+      seen.add(current)
+      const parent = await this.findParentFolder(current)
+      if (!parent) return
+      names.unshift(parent.name)
+      current = parent.id
+      if (roots.has(current)) return names.join('/')
+    }
+  }
+
+  /** Project one bounded metadata page. Notebook bytes stay in OPFS. */
+  async listMountedRubrics(mountedRoots: string[], after?: string) {
+    const roots = new Set(mountedRoots)
+    return readTablePage(this.files, async file => {
+      const folder = await this.mountedRubricFolder(file, roots)
+      return folder === undefined ? undefined : {uri:file.id, name:file.name, folder}
+    }, {after})
+  }
+
+  async readGradingInstructions(uri: string, mountedRoots: string[]): Promise<string> {
+    return (await this.resolveGradingInstructions(uri, mountedRoots)).instructions
+  }
+
+  /** Resolve the selected prompt and its provenance from the same OPFS snapshot. */
+  async resolveGradingInstructions(uri: string, mountedRoots: string[]) {
+    const file = await this.files.get(uri)
+    if (!file || await this.mountedRubricFolder(file, new Set(mountedRoots)) === undefined)
+      throw new Error('Mount and sync the instructions notebook in Explorer.')
+    const notebook = await this.loadOperationLogSnapshotInner(uri)
+    const markdown = notebook.cells.filter(cell => cell.kind === parser_pb.CellKind.MARKUP &&
+      (!cell.languageId || cell.languageId === 'markdown') && cell.value.trim())
+    const marker = /^<!-- runme:active-grading-instructions -->[^\S\r\n]*(?:\r?\n|$)/u
+    const active = markdown.filter(cell => marker.test(cell.value.trimStart()))
+    if (active.length > 1) throw new Error('Multiple active grading instructions cells.')
+    if (active.length) {
+      const cell = active[0]
+      const instructions = cell.value.trimStart().replace(marker, '').trim()
+      if (!instructions) throw new Error('The active grading instructions cell is empty.')
+      if (instructions.split(/\r?\n/).some(line => marker.test(line.trim()))) throw new Error('Duplicate active grading instructions marker.')
+      return { instructions, sourceCount: 1, selectedCellId: cell.refId }
+    }
+    if (!markdown.length) throw new Error('Add Markdown instructions to the selected notebook.')
+    return { instructions: markdown.map(cell => cell.value).join('\n\n'),
+      sourceCount: markdown.length, selectedCellId: null }
   }
 
   private async loadOperationLogSnapshotInner(
@@ -4104,6 +4196,18 @@ export class LocalNotebooks extends Dexie {
       console.error('Failed to parse notebook from local store', error)
       return create(parser_pb.NotebookSchema, { cells: [] })
     }
+  }
+
+  /** Always allocate a new local identity, even for repeated fixture names. */
+  async createScratch(name: string): Promise<NotebookStoreItem> {
+    const filename = typeof name === 'string' ? name.trim() : ''
+    if (!/^[^/\\\x00-\x1f]+\.runme$/i.test(filename)) {
+      throw new Error('Expected a scratch notebook filename ending in .runme')
+    }
+    return this.createLocalFile(LOCAL_FOLDER_URI, filename, {
+      mimeType: RUNME_OPERATION_LOG_MIME_TYPE,
+      content: '',
+    }, true)
   }
 
   async create(parentUri: string, name: string): Promise<NotebookStoreItem> {
@@ -4609,7 +4713,8 @@ export class LocalNotebooks extends Dexie {
       content: string
       legacyConversionAttempt?: LocalFileRecord['legacyConversionAttempt']
       autoSync?: boolean
-    }
+    },
+    scratch = false
   ): Promise<NotebookStoreItem> {
     if (!parentUri.startsWith('local://folder/')) {
       throw new Error('LocalNotebooks.create expects a folder parent URI')
@@ -4620,7 +4725,10 @@ export class LocalNotebooks extends Dexie {
       throw new Error(`Parent folder not found for ${parentUri}`)
     }
 
-    if (this.runtime?.owner && !isDriveUri(parent.remoteId) && !isFilesystemUri(parent.remoteId)) {
+    if (scratch && (parent.id !== LOCAL_FOLDER_URI || (parent.remoteId && parent.remoteId !== LOCAL_FOLDER_URI))) {
+      throw new Error('Scratch notebooks require the browser-local root')
+    }
+    if (!scratch && this.runtime?.owner && !isDriveUri(parent.remoteId) && !isFilesystemUri(parent.remoteId)) {
       throw new Error('Choose a mounted local or Google Drive folder for the new notebook')
     }
 

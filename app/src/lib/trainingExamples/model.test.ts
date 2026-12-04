@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { createRunmeOperation } from '../operationLog/mutations'
+import {
+  type CommentRecord,
+  projectRecord,
+  serializedRecord,
+} from '../operationLog/records'
 import { exampleJournal } from './fixtures.test-helper'
 import {
   type ExampleCell,
@@ -214,6 +219,56 @@ describe('revision-pair examples', () => {
     expect(negative.provenance.end).toEqual(end)
     expect(result.issues).toEqual([])
   })
+  it.each([false, true])(
+    'uses the reviewed pair across a named checkpoint (inherited: %s)',
+    (inherited) => {
+      const j = exampleJournal()
+      j.cell('a', 'original', true)
+      const start = j.name('original')
+      j.cell('a', 'interim')
+      const middle = j.name('checkpoint')
+      j.cell('a', 'proposal')
+      const end = j.name('proposal')
+      const root = j.comment('a', end)
+      j.operations[j.operations.length - 1] = projectRecord({
+        ...root,
+        comparison: { start, end },
+      })
+      j.decide(start, end, 'a', 'undo')
+      const assessment = serializedRecord(
+        j.operations[j.operations.length - 1]
+      ) as CommentRecord
+      if (inherited) {
+        const { comparison: _comparison, ...reply } = assessment
+        j.operations[j.operations.length - 1] = projectRecord({
+          ...reply,
+          thread_id: root.thread_id,
+          parent_comment_id: root.op_id,
+        })
+      }
+      j.cell('a', 'original')
+      j.decide(middle, end, 'a', 'accept')
+      const { examples, issues } = extractExamples(j.operations, 'notebook', {
+        sources: ['cell-decision'],
+      })
+      expect(issues).toEqual([])
+      expect(examples).toHaveLength(2)
+      const rejected = examples.find((e) => !e.accepted)!
+      expect(rejected.provenance).toMatchObject({
+        start,
+        end,
+        recordIds: [assessment.op_id],
+      })
+      expect(previewExample([], rejected).diff.cells[0]).toMatchObject({
+        baseCell: { value: 'original' },
+        compareCell: { value: 'proposal' },
+      })
+      expect(examples.find((e) => e.accepted)?.provenance).toMatchObject({
+        start: middle,
+        end,
+      })
+    }
+  )
   it('extracts an isolated cell assessment over a multi-cell delta', () => {
     const j = exampleJournal()
     j.cell('a', 'one', true)
@@ -287,4 +342,22 @@ describe('revision-pair examples', () => {
       'incomplete transaction'
     )
   })
+})
+
+it('excludes only exact machine forecast markers from editorial example endpoints and baselines', () => {
+  const j = exampleJournal()
+  j.cell('draft','first',true)
+  j.name('First editorial save')
+  j.cell('draft','intermediate')
+  const marker = j.name('Review forecast ' + 'a'.repeat(64) + ' ' + 'b'.repeat(64))
+  j.cell('draft','final')
+  j.name('Review forecast for our human editorial meeting')
+  if (marker.kind !== 'revision') throw Error('Expected checkpoint')
+  const record = j.operations.find(op => op.op_id === marker.revision_id)!
+  const without = j.operations.filter(op => op !== record).map(op => ({
+    ...op, deps:op.deps.flatMap(id => id === record.op_id ? record.deps : [id]),
+  }))
+  const expected = extractExamples(without,'fiction')
+  expect(expected.examples.length).toBe(2)
+  expect(extractExamples(j.operations,'fiction')).toEqual(expected)
 })

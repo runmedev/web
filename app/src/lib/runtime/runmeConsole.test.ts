@@ -10,6 +10,11 @@ import {
   createRunmeConsoleApi,
 } from './runmeConsole'
 
+import { EditorSaveSession } from '../../storage/editorSaveSession'
+import type { CommittedProposal, OnProposalCommit } from '../operationLog/editorJournal'
+import { exampleHeader, exampleJournal } from '../trainingExamples/fixtures.test-helper'
+import { serializeOperationLog } from '../operationLog/codec'
+
 type FakeCellRunner = {
   run: () => void | Promise<void>
   getRunID: () => string
@@ -1242,4 +1247,67 @@ describe('createNotebooksApi', () => {
       'notebooks.requestWriteAccess requires an explicit target notebook.'
     )
   })
+})
+
+
+it('rejects a net no-op on the comment target before mutating any cell, including on retry', async () => {
+  const j = exampleJournal()
+  j.cell('a', 'original', true)
+  j.cell('b', 'other', true, 200)
+  const record = j.comment('a', j.name('Before'))
+  Object.assign(j.operations.at(-1)!.payload as object, {
+    author: {kind:'human',displayName:'Fixture',source:'google-drive',authenticatedPrincipal:'fixture'},
+  })
+  const model = new FakeNotebookData('local://one', 'One', create(parser_pb.NotebookSchema, {
+    cells: [codeCell('a', 'original'), codeCell('b', 'other')],
+  }))
+  const api = createNotebooksApi({
+    resolveNotebook: () => Object.assign(model, {
+      supportsProposalRequest: () => true,
+      getObservedOperationHeads: () => [record.op_id],
+      flushPendingPersist: async () => {},
+    }),
+    loadProposalJournal: async () => serializeOperationLog(exampleHeader, j.operations),
+  })
+  const target = {uri:'local://one'}
+  const expectedRevision = (await api.get(target)).handle.revision
+  const patch = (refId:string, value:string) => ({op:'update' as const, refId, patch:{value}})
+  const request = {target, expectedRevision, proposalRequest:{commentOpId:record.op_id}}
+  for (const edits of [[patch('a','original')], [patch('a','intermediate'),patch('a','original')]]) {
+    await expect(api.update({...request, operations:[patch('b','other change'), ...edits]})).rejects.toThrow('authenticated review comment')
+    expect(model.updates).toHaveLength(0)
+    expect((await api.get(target)).handle.revision).toBe(expectedRevision)
+  }
+  await api.update({...request, operations:[patch('a','requested change'), patch('b','other change')]})
+  expect(model.updates).toHaveLength(2)
+})
+
+
+it.each([false,true])('grades a public update and binds only a matching durable baseline (unsaved=%s)',async unsaved => {
+  const uri='local://file/fixture'
+  const j=exampleJournal()
+  j.cell('a','saved',true)
+  const session=new EditorSaveSession(uri,serializeOperationLog(exampleHeader,j.operations),async()=>{},'fixture-editor')
+  const model=new FakeNotebookData(uri,'fixture',session.initialNotebook)
+  if(unsaved) model.updateCell(codeCell('a','unsaved change'))
+  const gradeUpdate=vi.fn(async (_before, _after, _request, _pages, binding?:CommittedProposal) => {
+    expect(binding).toEqual(unsaved ? undefined : {
+      notebookId:exampleHeader.notebook_id,suggestionId:'fixture-editor:suggestion:1',baseHeads:['test:1'],endOpId:'fixture-editor:1',
+    })
+    return [{cellId:'a',status:'graded' as const,accepted:true,model:'fixture',requestId:null}]
+  })
+  const api=createNotebooksApi({
+    resolveNotebook:()=>Object.assign(model,{
+      supportsProposalRequest:()=>true,
+      flushPendingPersist:async(_request?:unknown,onCommitted?:OnProposalCommit)=>{
+        await session.save(uri,model.getNotebook(),undefined,onCommitted)
+        model.updateCell(codeCell('a','later typing'))
+      },
+    }),
+    captureUpdateForecasts:()=>true,gradeUpdate,
+  })
+  const result=await api.update({target:{uri},grade:true,operations:[{op:'update',refId:'a',patch:{value:'submitted change'}}]})
+  expect(result.grading?.status).toBe('completed')
+  expect(result.notebook.cells[0].value).toBe('submitted change')
+  expect(gradeUpdate).toHaveBeenCalledOnce()
 })

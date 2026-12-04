@@ -15,6 +15,7 @@ import {
   inspectRunmeNotebookJsonShape,
 } from '../lib/notebookFormat'
 import { parser_pb } from '../runme/client'
+import { filePayloadChecksum } from './filePayloads'
 import {
   type ConflictResult,
   NotebookStoreItem,
@@ -370,6 +371,45 @@ function contentUpload(
   }
 }
 
+export interface ReadJournalInput {
+  fileId: string
+  revisionId?: string
+  maxBytes?: number
+}
+
+const defaultJournalBytes = 16 * 1024 * 1024
+const maximumJournalBytes = 32 * 1024 * 1024
+
+async function readJournalText(
+  response: Response,
+  limit: number
+): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('Drive journal response has no body')
+  // Keep an initial BOM and reject invalid UTF-8 so re-encoding reproduces the bytes.
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  const chunks: string[] = []
+  let count = 0
+  try {
+    if (Number(response.headers.get('content-length')) > limit)
+      throw new Error('Drive journal exceeds maxBytes')
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      count += value.byteLength
+      if (count > limit) throw new Error('Drive journal exceeds maxBytes')
+      chunks.push(decoder.decode(value, { stream: true }))
+    }
+    chunks.push(decoder.decode())
+    return chunks.join('')
+  } catch (error) {
+    await reader.cancel().catch(() => {})
+    throw error
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 interface DriveFilesClient {
   keepRevision(
     fileId: string,
@@ -396,7 +436,8 @@ interface DriveFilesClient {
     resourceKeyHeaders?: Record<string, string>
   ): Promise<DriveDoc>
   get(
-    request: Record<string, unknown>
+    request: Record<string, unknown>,
+    maxBytes?: number
   ): Promise<{ body?: string; result?: unknown }>
   readVersionMetadata(
     fileId: string,
@@ -422,7 +463,8 @@ interface DriveFilesClient {
   ): Promise<DriveRevisionListResponse>
   getRevision(
     request: Record<string, unknown>,
-    headers?: Record<string, string>
+    headers?: Record<string, string>,
+    maxBytes?: number
   ): Promise<{ body?: string; result?: unknown }>
   listComments(
     request: Record<string, unknown>,
@@ -667,6 +709,7 @@ export class FetchDriveFilesClient implements DriveFilesClient {
       params?: Record<string, unknown>
       body?: string
       contentType?: string
+      maxBytes?: number
       expectText?: boolean
       headers?: Record<string, string>
     } = {}
@@ -700,7 +743,10 @@ export class FetchDriveFilesClient implements DriveFilesClient {
 
     if (options.expectText) {
       return {
-        body: await response.text(),
+        body:
+          options.maxBytes === undefined
+            ? await response.text()
+            : await readJournalText(response, options.maxBytes),
       }
     }
 
@@ -861,7 +907,8 @@ export class FetchDriveFilesClient implements DriveFilesClient {
   }
 
   get(
-    request: Record<string, unknown>
+    request: Record<string, unknown>,
+    maxBytes?: number
   ): Promise<{ body?: string; result?: unknown }> {
     const fileId = String(request.fileId ?? '')
     return this.request(
@@ -873,6 +920,7 @@ export class FetchDriveFilesClient implements DriveFilesClient {
             ([key]) => !['fileId', 'driveId', 'revisionId'].includes(key)
           )
         ),
+        maxBytes,
         expectText: request.alt === 'media',
       }
     )
@@ -1003,7 +1051,8 @@ export class FetchDriveFilesClient implements DriveFilesClient {
 
   getRevision(
     request: Record<string, unknown>,
-    headers: Record<string, string> = {}
+    headers: Record<string, string> = {},
+    maxBytes?: number
   ): Promise<{ body?: string; result?: unknown }> {
     const fileId = String(request.fileId ?? '')
     const revisionId = String(request.revisionId ?? '')
@@ -1016,6 +1065,7 @@ export class FetchDriveFilesClient implements DriveFilesClient {
             ([key]) => !['fileId', 'driveId', 'revisionId'].includes(key)
           )
         ),
+        maxBytes,
         expectText: request.alt === 'media',
         headers,
       }
@@ -2784,7 +2834,100 @@ export class DriveNotebookStore {
     return decodeDriveRevision(body, fileName)
   }
 
-  async loadRevisionContent(uri: string, revisionId: string): Promise<string> {
+  /** Read original media without importing or pinning the Drive revision. */
+  async readJournal({
+    fileId,
+    revisionId,
+    maxBytes = defaultJournalBytes,
+  }: ReadJournalInput) {
+    for (const id of revisionId === undefined
+      ? [fileId]
+      : [fileId, revisionId]) {
+      if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id))
+        throw new Error('Expected an exact Drive ID')
+    }
+    if (
+      !Number.isSafeInteger(maxBytes) ||
+      maxBytes < 1 ||
+      maxBytes > maximumJournalBytes
+    )
+      throw new Error(`maxBytes must be between 1 and ${maximumJournalBytes}`)
+    const uri = driveFileUrl(fileId)
+    const client = await this.getFilesClient()
+    const fileMetadata = async () => {
+      const response = await client.get({
+        fileId,
+        supportsAllDrives: true,
+        fields: 'id,name,size,headRevisionId,version,md5Checksum',
+      })
+      const file = response.result as
+        | (DriveDoc & { version?: string; size?: string })
+        | undefined
+      if (file?.id !== fileId || !file.name?.toLowerCase().endsWith('.runme'))
+        throw new Error('Expected the requested .runme Drive file')
+      return file
+    }
+    const before = await fileMetadata()
+    let media: { size?: string; md5Checksum?: string } = before
+    if (revisionId !== undefined) {
+      const response = await client.getRevision({
+        fileId,
+        revisionId,
+        supportsAllDrives: true,
+        fields: 'id,size,md5Checksum,originalFilename',
+      })
+      const revision = response.result as
+        | (DriveRevision & { originalFilename?: string })
+        | undefined
+      if (
+        revision?.id !== revisionId ||
+        (revision.originalFilename &&
+          !revision.originalFilename.toLowerCase().endsWith('.runme'))
+      )
+        throw new Error('Requested Drive journal revision does not match')
+      media = revision
+    } else if (
+      !before.version &&
+      !before.headRevisionId &&
+      !before.md5Checksum
+    ) {
+      throw new Error('Cannot establish a stable Drive head')
+    }
+    if (Number(media.size) > maxBytes)
+      throw new Error('Drive journal exceeds maxBytes')
+    const text =
+      revisionId === undefined
+        ? await this.loadContent(uri, maxBytes)
+        : await this.loadRevisionContent(uri, revisionId, maxBytes)
+    if (revisionId === undefined) {
+      const after = await fileMetadata()
+      if (
+        before.headRevisionId !== after.headRevisionId ||
+        before.version !== after.version ||
+        before.md5Checksum !== after.md5Checksum
+      )
+        throw new Error('Drive head changed while reading the journal')
+    }
+    const byteCount = new TextEncoder().encode(text).byteLength
+    if (
+      (media.size !== undefined && Number(media.size) !== byteCount) ||
+      (media.md5Checksum && media.md5Checksum !== md5(text))
+    )
+      throw new Error('Drive journal bytes do not match the selected metadata')
+    return {
+      fileId,
+      revisionId: revisionId ?? before.headRevisionId ?? null,
+      byteCount,
+      sha256: await filePayloadChecksum(text),
+      text,
+    }
+  }
+
+  async loadRevisionContent(
+    uri: string,
+    revisionId: string,
+    maxBytes?: number
+  ): Promise<string> {
     const item = parseDriveItem(uri)
     if (item.type !== NotebookStoreItemType.File) {
       throw new Error(
@@ -2804,7 +2947,8 @@ export class DriveNotebookStore {
         supportsAllDrives: true,
         alt: 'media',
       },
-      driveResourceKeyHeaders(item)
+      driveResourceKeyHeaders(item),
+      maxBytes
     )
     return extractBody(response)
   }
@@ -3042,18 +3186,21 @@ export class DriveNotebookStore {
     return this.loadRevisionContent(uri, revision.id)
   }
 
-  async loadContent(uri: string): Promise<string> {
+  async loadContent(uri: string, maxBytes?: number): Promise<string> {
     const { id, type, resourceKey } = parseDriveItem(uri)
     if (type !== NotebookStoreItemType.File) {
       throw new Error('DriveNotebookStore.loadContent expects a file URI')
     }
     const client = await this.getFilesClient()
-    const response = await client.get({
-      fileId: id,
-      supportsAllDrives: true,
-      alt: 'media',
-      resourceKey,
-    })
+    const response = await client.get(
+      {
+        fileId: id,
+        supportsAllDrives: true,
+        alt: 'media',
+        resourceKey,
+      },
+      maxBytes
+    )
     return extractBody(response)
   }
 

@@ -1,5 +1,8 @@
 import md5 from 'md5'
+import { ordinaryReviewIndex } from './reviewEvidence'
 
+import { materializedLogToNotebook } from '../operationLog/notebook'
+import { proposalPages, hasPageChange } from './pageContext'
 import { materializeOperationLog } from '../operationLog/materialize'
 import { committedOperationIds, orderOperationSet } from '../operationLog/order'
 import {
@@ -32,9 +35,11 @@ import { contentRecords } from './recordInput'
 
 interface Candidate {
   cellId: string
+  start?: VersionRef
   end: VersionRef
   accepted: boolean
   labelSource: LabelSource
+  reviewer?: CommentRecord['author']
   recordIds: string[]
 }
 
@@ -81,7 +86,7 @@ function cellEdits(
 export function extractExamples(
   operations: RunmeOperation[],
   notebookId: string,
-  options: { syntheticReverse?: boolean; sources?: LabelSource[] } = {}
+  options: { includeReviewEvidence?: boolean; includePageContext?: boolean; syntheticReverse?: boolean; sources?: LabelSource[] } = {}
 ): ExtractedExamples {
   const issues: ExtractedExamples['issues'] = []
   const examples: TrainingExample[] = []
@@ -102,12 +107,13 @@ export function extractExamples(
   if (materializeOperationLog(operations).unknownOperationIds.length)
     throw new Error('Cannot extract examples from unsupported history')
   const ordered = history.ordered.filter((op) => committed.has(op.op_id))
+  const reviewIndex = options.includeReviewEvidence ? ordinaryReviewIndex(ordered) : undefined
   const groups = new Map<
     string,
     ReturnType<typeof buildNotebookRevisions>[number]
   >()
   for (const revision of buildNotebookRevisions(ordered)
-    .filter((r) => r.name?.trim() && r.version)
+    .filter((r) => r.name?.trim() && r.version && !/^Review forecast [0-9a-f]{64} [0-9a-f]{64}$/.test(r.name))
     .sort((a, b) => a.id.localeCompare(b.id))) {
     const key = revisionKey(ordered, revision.operationIds)
     if (!groups.has(key)) groups.set(key, revision)
@@ -141,6 +147,7 @@ export function extractExamples(
     for (const op of resolve(v)) {
       const payload = op.payload as { cell_id?: string; position?: unknown }
       if (payload.cell_id !== cellId) continue
+      if (options.includePageContext === true && op.kind === 'cell.set_page') registers.page = op.op_id
       if (op.kind === 'cell.create' || op.kind === 'cell.update')
         registers.content = op.op_id
       if (
@@ -178,6 +185,8 @@ export function extractExamples(
         recordIds: [revision.id],
       })
   }
+  const blindVersions = new Set<string>()
+  const blind = new Map<string, Candidate[]>()
   const roots = new Map<string, CommentRecord>()
   for (const op of ordered) {
     if (op.kind !== 'comment.record') continue
@@ -185,9 +194,37 @@ export function extractExamples(
     if (!record.parent_comment_id) roots.set(record.thread_id, record)
     const root = roots.get(record.thread_id)
     const comparison = record.comparison ?? root?.comparison
-    if (record.assessment?.kind === 'cell' && comparison) {
+    if (record.blind_observation || root?.blind_observation) continue
+    if (
+      record.assessment?.kind === 'scope' &&
+      record.assessment.reviewMode === 'blind' &&
+      comparison?.cell_ids?.length === 1
+    ) {
+      const cellId = comparison.cell_ids[0]
+      blindVersions.add(
+        exampleJson([cellId, cellVersion(comparison.end, cellId)])
+      )
+      const key = exampleJson([
+        comparison.start,
+        comparison.end,
+        cellId,
+        record.author.authenticatedPrincipal,
+      ])
+      const group = blind.get(key) ?? []
+      group.push({
+        cellId,
+        start: comparison.start,
+        end: comparison.end,
+        accepted: record.assessment.outcome === 'good_enough',
+        labelSource: 'blind-cell-verdict',
+        reviewer: record.author,
+        recordIds: [record.op_id],
+      })
+      blind.set(key, group)
+    } else if (record.assessment?.kind === 'cell' && comparison) {
       add({
         cellId: record.assessment.cell_id,
+        start: comparison.start,
         end: comparison.end,
         accepted: record.assessment.decision === 'accept',
         labelSource: 'cell-decision',
@@ -207,16 +244,37 @@ export function extractExamples(
     }
   }
   const priority: Record<LabelSource, number> = {
+    'blind-cell-verdict': 3,
     'cell-decision': 3,
     'named-revision': 2,
     comment: 1,
     'synthetic-reverse': 0,
   }
-  for (const candidates of evidence.values()) {
+  const groupsToExtract: Candidate[][] = []
+  for (const [version, candidates] of evidence) {
     const rank = Math.max(...candidates.map((c) => priority[c.labelSource]))
+    if (rank < priority['cell-decision'] && blindVersions.has(version)) continue
     const selected = candidates.filter((c) => priority[c.labelSource] === rank)
     if (options.sources && !options.sources.includes(selected[0].labelSource))
       continue
+    // Explicit assessments label the reviewed pair. Two reviews of the same
+    // final cell can legitimately differ when their baselines differ.
+    if (selected[0].labelSource === 'cell-decision') {
+      const comparisons = new Map<string, Candidate[]>()
+      for (const assessment of selected) {
+        const key = exampleJson([assessment.start, assessment.end])
+        const group = comparisons.get(key)
+        if (group) group.push(assessment)
+        else comparisons.set(key, [assessment])
+      }
+      groupsToExtract.push(...comparisons.values())
+    } else {
+      groupsToExtract.push(selected)
+    }
+  }
+  if (!options.sources || options.sources.includes('blind-cell-verdict'))
+    groupsToExtract.push(...blind.values())
+  for (const selected of groupsToExtract) {
     if (new Set(selected.map((c) => c.accepted)).size > 1) {
       issues.push({
         recordIds: selected.flatMap((c) => c.recordIds),
@@ -234,7 +292,7 @@ export function extractExamples(
       return exampleJson(a.end).localeCompare(exampleJson(b.end))
     })
     for (const candidate of selected) {
-      const nearest = predecessors(candidate.end)
+      const nearest = candidate.start ? [] : predecessors(candidate.end)
       if (nearest.length > 1) {
         issues.push({
           recordIds: candidate.recordIds,
@@ -243,7 +301,7 @@ export function extractExamples(
         })
         break
       }
-      const start = nearest[0]?.version ?? null
+      const start = candidate.start ?? nearest[0]?.version ?? null
       const before = start ? snapshot(start) : []
       const endCells = snapshot(candidate.end)
       const targetCell = endCells.find((c) => c.cell === candidate.cellId)
@@ -285,13 +343,22 @@ export function extractExamples(
       const initial = normalize(before),
         final = normalize(after)
       const edits = cellEdits(initial, final, ids.get(candidate.cellId)!)
-      if (!edits.length) continue
+      const endOps = resolve(candidate.end)
+      // A transition containing feedback cannot establish an uncontaminated proposal boundary.
+      const pageContext = options.includePageContext === true && endOps.every(op => baseIds.has(op.op_id) ||
+        ['page.set','notebook.update','cell.create','cell.update','cell.move','cell.delete','cell.restore',
+         'cell.set_page','revision.checkpoint','revision.label','grader.forecast','grader.display','transaction.commit'].includes(op.kind))
+        ? proposalPages(materializedLogToNotebook(materializeOperationLog(start ? resolve(start) : [])),
+            materializedLogToNotebook(materializeOperationLog(endOps)), before.map(c=>c.cell),
+            after.map(c=>c.cell),candidate.cellId) : undefined
+      if (!edits.length && !hasPageChange(pageContext)) continue
       const records = contentRecords(
         planContentExample({ initial, operations: edits })
       )
       const provenance: TrainingExample['provenance'] = {
         source,
         labelSource: candidate.labelSource,
+        ...(candidate.reviewer ? { reviewer: candidate.reviewer } : {}),
         recordIds: [...new Set(selected.flatMap((c) => c.recordIds))].sort(),
         cellIds: [candidate.cellId],
         start,
@@ -303,17 +370,24 @@ export function extractExamples(
           notebookId,
           provenance,
           records,
+          ...(pageContext ? [pageContext] : []),
           candidate.accepted,
         ])
       )
       examples.push({
         id,
+        ...(reviewIndex && { reviewEvidence: reviewIndex(provenance, endOps, baseIds) }),
         ...records,
+        ...(pageContext && {pageContext}),
         accepted: candidate.accepted,
         provenance,
       })
       // Synthetic reversal is opt-in compatibility, never an automatic label.
-      if (options.syntheticReverse && candidate.accepted) {
+      if (
+        edits.length > 0 && options.syntheticReverse &&
+        candidate.accepted &&
+        !candidate.reviewer
+      ) {
         const reverse = contentRecords(
           planContentExample({
             initial: final,

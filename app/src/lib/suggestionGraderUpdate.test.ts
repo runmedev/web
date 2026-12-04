@@ -7,7 +7,10 @@ import { gradeSuggestion } from './suggestionGrader'
 import { gradeNotebookUpdate } from './suggestionGraderUpdate'
 import { replayContent } from './trainingExamples/payloads'
 
-vi.mock('./suggestionGrader', () => ({ gradeSuggestion: vi.fn() }))
+vi.mock('./suggestionGrader', () => ({
+  gradeSuggestion: vi.fn(),
+  prepareGrader: vi.fn().mockResolvedValue({}),
+}))
 
 /** Build isolated content snapshots without a storage backend. */
 function doc(cells: Array<[string, string]>): NotebookDocument {
@@ -85,7 +88,7 @@ it('bounds concurrency, retains ordered partial results, and does not retry erro
       ['c', 'c'],
     ])
   )
-  expect(gradeSuggestion).toHaveBeenCalledTimes(2)
+  await vi.waitFor(() => expect(gradeSuggestion).toHaveBeenCalledTimes(2))
   vi.mocked(gradeSuggestion).mockRejectedValue(new Error('No prediction'))
   finish[0]()
   finish[1]()
@@ -108,4 +111,14 @@ it('makes no request for metadata-only changes, no-ops, or cancellation', async 
     await gradeNotebookUpdate(doc([]), before, controller.signal)
   ).toMatchObject([{ cellId: 'a', status: 'error' }])
   expect(gradeSuggestion).not.toHaveBeenCalled()
+})
+
+it('sends a bound comment only to the grade for its target cell', async () => {
+  await gradeNotebookUpdate(
+    doc([['a','Before'],['b','Before']]),
+    doc([['a','After'],['b','After']]),
+    undefined,
+    {cellId:'a', text:'Plot the moons.'}
+  )
+  expect(vi.mocked(gradeSuggestion).mock.calls.map(call => call[3])).toEqual(['Plot the moons.', undefined])
 })

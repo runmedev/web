@@ -139,6 +139,8 @@ export type SuggestionDecision = 'accept' | 'reject'
 
 /** Records a durable review decision for a group of authored operations. */
 export interface SuggestionReviewPayload {
+  author?: import('./records').Attribution
+  grader_exposure?: 'displayed' | 'unknown'
   suggestion_id: string
   decision: SuggestionDecision
   operation_ids: string[]
@@ -181,6 +183,7 @@ export interface RunmeOperation<
   transaction_id?: string
   /** Groups editor operations that should be reviewed as one suggestion. */
   suggestion_id?: string
+  proposal_request?: import('./proposalRequest').ProposalRequest
   reverts?: string[]
   created_at: string
   kind: Kind

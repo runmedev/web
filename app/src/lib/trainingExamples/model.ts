@@ -1,15 +1,20 @@
 import { canonicalJson } from '../operationLog/canonicalJson'
 import { materializeOperationLog } from '../operationLog/materialize'
-import { type NotebookRecord, type VersionRef } from '../operationLog/records'
+import {
+  type Attribution,
+  type NotebookRecord,
+  type VersionRef,
+} from '../operationLog/records'
 import type { JsonValue, RunmeOperation } from '../operationLog/types'
 import { resolveVersion } from '../operationLog/versions'
 
-export const EXAMPLE_RULE_VERSION = 'cell-version-content-v3'
+export const EXAMPLE_RULE_VERSION = 'cell-version-content-v4'
 
 export type ExampleSource = { driveFileId: string } | { localUri: string }
 export type LabelSource =
   | 'named-revision'
   | 'cell-decision'
+  | 'blind-cell-verdict'
   | 'comment'
   | 'synthetic-reverse'
 
@@ -33,6 +38,8 @@ export type ExampleEdit =
   | { kind: 'move'; cell: string; after: string | null }
 
 export interface TrainingExample {
+  reviewEvidence?: import('./reviewEvidence').ReviewEvidence[]
+  pageContext?: import('./pageContext').PageContext
   id: string
   /** Self-contained, sanitized records. Never append these to the source log. */
   base: NotebookRecord[]
@@ -45,6 +52,7 @@ export interface TrainingExample {
     cellIds: string[]
     start: VersionRef | null
     end: VersionRef
+    reviewer?: Attribution
     derivedFrom?: string
   }
 }

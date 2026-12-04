@@ -66,8 +66,25 @@ export interface ComparisonContext {
 
 /** Assessments belong to a message, never to a separate Review entity. */
 export type Assessment =
-  | { kind: 'scope'; outcome: 'good_enough' | 'needs_more_work' }
+  | {
+      kind: 'scope'
+      outcome: 'good_enough' | 'needs_more_work'
+      reviewMode?: 'blind'
+    }
+  | {
+      kind: 'scope'
+      outcome: 'good_enough' | 'needs_more_work'
+      reviewMode: 'blind-suggestion'
+      suggestion_id: string
+      operation_ids: string[]
+    }
   | { kind: 'cell'; cell_id: string; decision: 'accept' | 'undo' }
+
+export interface BlindReviewProvenance {
+  version: 1
+  scope: 'cell' | 'suggestion'
+  contextOpened: boolean
+}
 
 export interface CommentRecord extends CausalRecord {
   record_type: 'runme.comment'
@@ -77,6 +94,9 @@ export interface CommentRecord extends CausalRecord {
   body: { format: 'text/markdown'; value: string }
   anchors?: Anchor[]
   comparison?: ComparisonContext
+  cell_revision_request?: { version: 1; cell_id: string; change: 'inserted' | 'modified' | 'deleted'; prediction_displayed: boolean }
+  blind_review?: BlindReviewProvenance
+  blind_observation?: { outcome: 'need_more_context'; suggestion_id?: string; operation_ids?: string[] }
   assessment?: Assessment
 }
 

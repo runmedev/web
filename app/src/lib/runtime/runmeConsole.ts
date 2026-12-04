@@ -1,4 +1,7 @@
-import { create } from '@bufbuild/protobuf'
+import { type CommittedProposal, type OnProposalCommit, sameOperationCell } from '../operationLog/editorJournal'
+import { parseOperationLog } from '../operationLog/codec'
+import { type GradingRequest, type ProposalRequest, requestForGrading, resolveProposalRequest } from '../operationLog/proposalRequest'
+import { clone, create } from '@bufbuild/protobuf'
 import md5 from 'md5'
 
 import { RunmeMetadataKey, parser_pb } from '../../runme/client'
@@ -39,7 +42,8 @@ export type NotebookDataLike = {
   getNotebook: () => parser_pb.Notebook
   isReadOnly?: () => boolean
   isReleasePending?: () => boolean
-  flushPendingPersist?: () => Promise<void>
+  flushPendingPersist?: NotebookData['flushPendingPersist']
+  supportsProposalRequest?: NotebookData['supportsProposalRequest']
   getObservedOperationHeads?: () => string[] | undefined
   loadNotebook?: (
     notebook: parser_pb.Notebook,
@@ -101,6 +105,8 @@ export type NotebookCellGrade =
       accepted: boolean
       model: string
       requestId: string | null
+      forecastId?: string
+      responseSha256?: string
     }
   | { cellId: string; status: 'error'; error: string }
 
@@ -212,6 +218,8 @@ export type NotebooksApi = {
     expectedRevision?: string
     operations: NotebookMutation[]
     reason?: string
+    proposalRequest?: ProposalRequest
+    includePageContext?: boolean
     grade?: boolean
   }) => Promise<NotebookDocument & { grading?: NotebookUpdateGrading }>
   delete: (target: NotebookTarget) => Promise<void>
@@ -596,18 +604,8 @@ function insertCells(
   }
 }
 
-function updateCellPatch(
-  notebook: NotebookDataLike,
-  refId: string,
-  patch: CellPatch
-): void {
-  const existing = notebook
-    .getNotebook()
-    .cells.find((cell) => cell.refId === refId)
-  if (!existing) {
-    throw new Error(`Cell not found: ${refId}`)
-  }
-  const updated = create(parser_pb.CellSchema, existing)
+function patchedCell(existing: parser_pb.Cell, patch: CellPatch): parser_pb.Cell {
+  const updated = clone(parser_pb.CellSchema, existing)
   if (typeof patch.value === 'string') {
     updated.value = patch.value
   }
@@ -623,7 +621,39 @@ function updateCellPatch(
   if (Array.isArray(patch.outputs)) {
     updated.outputs = patch.outputs
   }
-  notebook.updateCell(updated)
+  return updated
+}
+
+function updateCellPatch(notebook: NotebookDataLike, refId: string, patch: CellPatch): void {
+  const existing = notebook
+    .getNotebook()
+    .cells.find((cell) => cell.refId === refId)
+  if (!existing) {
+    throw new Error(`Cell not found: ${refId}`)
+  }
+  notebook.updateCell(patchedCell(existing, patch))
+}
+
+// Evaluate sequential patches on detached cells so a failed binding leaves the editor untouched.
+function changedProposalTargets(base: parser_pb.Notebook, operations: NotebookMutation[]): string[] {
+  const projected = new Map(base.cells.map(cell => [cell.refId, cell]))
+  for (const operation of operations) {
+    if (operation.op === 'update') {
+      const cell = projected.get(operation.refId)
+      if (!cell) throw new Error('Cell not found: ' + operation.refId)
+      projected.set(cell.refId, patchedCell(cell, operation.patch))
+    } else if (operation.op === 'remove') {
+      for (const id of operation.refIds) {
+        if (!projected.delete(id)) throw new Error('Cell not found: ' + id)
+      }
+    } else {
+      throw new Error('A comment-bound proposal supports updates and removals of existing cells.')
+    }
+  }
+  return base.cells.filter(cell => {
+    const next = projected.get(cell.refId)
+    return !next || !sameOperationCell(cell, next)
+  }).map(cell => cell.refId)
 }
 
 function formatNotebookMutationError(
@@ -708,14 +738,21 @@ export function createNotebooksApi({
   refreshNotebook,
   requestNotebookWriteAccess,
   gradeUpdate,
+  captureUpdateForecasts,
+  loadProposalJournal,
 }: {
   resolveNotebook: (target?: unknown) => NotebookDataLike | null
   listNotebooks?: () => NotebookDataLike[]
   refreshNotebook?: (uri: string) => Promise<unknown>
   requestNotebookWriteAccess?: (uri: string) => Promise<unknown>
+  loadProposalJournal?: (uri: string) => Promise<string>
+  captureUpdateForecasts?: () => boolean
   gradeUpdate?: (
     before: NotebookDocument,
-    after: NotebookDocument
+    after: NotebookDocument,
+    requestText?: GradingRequest,
+    includePageContext?: boolean,
+    committed?: CommittedProposal
   ) => Promise<NotebookCellGrade[]>
 }): NotebooksApi {
   const resolveNotebookByTarget = (
@@ -756,7 +793,7 @@ export function createNotebooksApi({
       return 'notebooks.get(target?: { uri } | { handle: { uri, revision } }): Promise<NotebookDocument>. When target is omitted, returns the current notebook selected in the UI.'
     }
     if (topic === 'update') {
-      return 'notebooks.update({ target, expectedRevision?, operations: NotebookMutation[], grade?: boolean }): Promise<NotebookDocument & { grading? }>. target is required. grade:true opts into content-only per-cell OpenAI predictions after persistence; grading has before/after handles and cells with status graded/error. Grading never accepts or undoes edits. An error in grading does not mean the update failed: do not repeat the mutation. Handles are content hashes, not CRDT VersionRefs.'
+      return 'notebooks.update({ target, expectedRevision?, operations: NotebookMutation[], proposalRequest?: {cellId} | {text} | {commentOpId}, grade?: boolean }): Promise<NotebookDocument & { grading? }>. target is required. grade:true opts into content-only per-cell OpenAI predictions after persistence; grading has before/after handles and cells with status graded/error. Grading never accepts or undoes edits. An error in grading does not mean the update failed: do not repeat the mutation. Handles are content hashes, not CRDT VersionRefs.'
     }
     if (topic === 'delete') {
       return 'notebooks.delete(target): Promise<void>. target is required.'
@@ -831,6 +868,28 @@ export function createNotebooksApi({
         )
       }
 
+      const proposalRequest = structuredClone(args.proposalRequest)
+      let requestText: GradingRequest | undefined
+      if (proposalRequest !== undefined) {
+        if (!notebook.supportsProposalRequest?.() || !notebook.flushPendingPersist)
+          throw new Error('A mounted .runme journal is required to bind a proposal request.')
+        const isComment = typeof proposalRequest === 'object' && proposalRequest !== null && 'commentOpId' in proposalRequest
+        if (isComment) await notebook.flushPendingPersist()
+        const heads = isComment ? notebook.getObservedOperationHeads?.() : undefined
+        const journal = isComment && heads && loadProposalJournal ? {
+          history: parseOperationLog(await loadProposalJournal(notebook.getUri())).operations,
+          cellIds: changedProposalTargets(notebook.getNotebook(), args.operations ?? []),
+        } : undefined
+        const evidence = resolveProposalRequest(proposalRequest, notebook.getNotebook(), heads ?? [], journal)
+        if (evidence.source === 'unresolved')
+          throw new Error(isComment ? 'Select one authenticated review comment on a cell changed by this edit, already observed by this notebook view.' : 'Supply one shareable text or a nonempty Markdown cellId in the base notebook.')
+        requestText = requestForGrading(evidence)
+        // Separate earlier unsaved edits and recheck the baseline after the await.
+        if (!isComment) await notebook.flushPendingPersist()
+        assertNotebookWritable('update', notebook)
+        if (makeHandle(notebook).revision !== beforeHandle.revision)
+          throw new Error('Notebook changed before binding the request. Read it and retry.')
+      }
       const operations = args.operations ?? []
       if (!Array.isArray(operations)) {
         throw new Error(
@@ -891,22 +950,38 @@ export function createNotebooksApi({
       }
 
       const after = makeDocument(notebook)
-      if (!before) return after
+      if (!before) {
+        if (proposalRequest) {
+          try { await notebook.flushPendingPersist!(proposalRequest) }
+          catch { throw new Error('Changes applied; request persistence unconfirmed. Inspect the journal before retrying.') }
+        }
+        return after
+      }
       const grading: NotebookUpdateGrading = {
         before: before.handle,
         after: after.handle,
         status: 'error',
         cells: [],
       }
+      let committed: CommittedProposal | undefined
+      const onCommitted: OnProposalCommit = (notebookId, batch, previous, next) => {
+        const first = batch[0], last = batch.at(-1)
+        // A flush can coalesce earlier unsaved edits. Only attest to this API call's own pair.
+        if (!first?.suggestion_id || !last || stringifyJsonSafe(previous) !== stringifyJsonSafe(before.notebook) ||
+            stringifyJsonSafe(next) !== stringifyJsonSafe(after.notebook)) return
+        committed = {notebookId,suggestionId:first.suggestion_id,baseHeads:[...first.deps],endOpId:last.op_id}
+      }
       try {
-        await notebook.flushPendingPersist!()
+        if (captureUpdateForecasts?.() && notebook.supportsProposalRequest?.())
+          await notebook.flushPendingPersist!(proposalRequest, onCommitted)
+        else await notebook.flushPendingPersist!(proposalRequest)
       } catch {
         grading.error =
           'Changes were applied but persistence could not be confirmed. Read the notebook and reconcile before retrying; no grading was requested.'
         return { ...after, grading }
       }
       try {
-        grading.cells = await gradeUpdate!(before, after)
+        grading.cells = await gradeUpdate!(before, after, requestText, args.includePageContext, committed)
         grading.status = grading.cells.some((cell) => cell.status === 'error')
           ? 'error'
           : 'completed'

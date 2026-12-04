@@ -1,3 +1,4 @@
+import { changedRequestCells, type RequestEvidence, resolveProposalRequest } from './proposalRequest'
 import type { parser_pb } from '../../runme/client'
 import { computeNotebookDiff } from '../notebookDiff/diff'
 import type { CellDiff, NotebookDiff } from '../notebookDiff/model'
@@ -22,10 +23,12 @@ const SUGGESTIBLE_KINDS = new Set([
 
 export interface OperationLogSuggestion {
   id: string
+  proposalRequest?: RequestEvidence
   actorId: string
   createdAt: string
   operationIds: string[]
   operations: RunmeOperation[]
+  review?: import('./materialize').MaterializedOperationLog['suggestionReviews'][string]
   decision?: SuggestionDecision
   before: parser_pb.Notebook
   proposed: parser_pb.Notebook
@@ -50,7 +53,7 @@ export function isSuggestibleOperation(operation: RunmeOperation): boolean {
   return SUGGESTIBLE_KINDS.has(operation.kind)
 }
 
-function suggestionId(operation: RunmeOperation): string {
+export function suggestionId(operation: RunmeOperation): string {
   return (
     operation.suggestion_id ??
     operation.transaction_id ??
@@ -132,10 +135,14 @@ export function buildOperationLogSuggestions(
     })
     return {
       id,
+      ...(group[0].proposal_request === undefined ? {} : {
+        proposalRequest: resolveProposalRequest(group[0].proposal_request, before, group[0].deps, {history:beforeOperations,cellIds:changedRequestCells(group)})
+      }),
       actorId: group[0].actor_id,
       createdAt: group[0].created_at,
       operationIds: group.map((operation) => operation.op_id),
       operations: group,
+      review: current.suggestionReviews[id],
       decision: current.suggestionReviews[id]?.decision,
       before,
       proposed,

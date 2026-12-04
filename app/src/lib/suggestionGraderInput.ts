@@ -1,14 +1,16 @@
 import { parser_pb } from '../runme/client'
 import type { previewComparison } from './operationLog/comparisons'
 import type { ExampleCell, ExampleEdit } from './trainingExamples/model'
-import { planContentExample } from './trainingExamples/payloads'
+import { proposalPages } from './trainingExamples/pageContext'
+import { planContentExample, replayContent } from './trainingExamples/payloads'
 
 /** Grade exactly this cell's transition with baseline notebook context. Unrelated
  * head edits cannot leak into the proposal; inserts/moves use a surviving predecessor.
  */
 export function prepareSuggestionInput(
   preview: Pick<ReturnType<typeof previewComparison>, 'before' | 'after' | 'diff'>,
-  cellId: string
+  cellId: string,
+  includePageContext = false
 ) {
   const row = preview.diff.cells.find(
     (r) => (r.compareCell ?? r.baseCell)?.refId === cellId
@@ -59,5 +61,11 @@ export function prepareSuggestionInput(
     if (JSON.stringify(content(previous)) !== JSON.stringify(content(next)))
       operations.push({ kind: 'update', cell: cellId, content: content(next) })
   }
-  return planContentExample({ initial, operations })
+  const input = planContentExample({ initial, operations })
+  if (includePageContext) {
+    const pages = proposalPages(preview.before, preview.after, initial.map(c => c.cell),
+      replayContent(input.initial,input.operations).map(c => c.cell_id), cellId)
+    if (pages) input.pageContext = pages
+  }
+  return input
 }

@@ -1,3 +1,4 @@
+import { mockGraderSources } from '../../lib/suggestionGraderTestFixture'
 import { create } from '@bufbuild/protobuf'
 import {
   act,
@@ -276,9 +277,71 @@ describe('comment-first comparison flow', () => {
         onClose={() => {}}
       />
     )
+  it('shows the original diff and neutral choices with no predictions in blind mode', async () => {
+    sessionStorage.setItem('runme.blind-cell-review', 'true')
+    mockGraderSources()
+    saveGraderSettings({enabled:true, instructionsUri:'local://file/rules', keyName:'review', organization:'', project:''})
+    const transport = vi.spyOn(globalThis,'fetch')
+    try {
+      const f = fixture()
+      mount(f)
+      const negative = await screen.findByRole('button',{name:'Request changes'})
+      expect(screen.getByRole('button',{name:'Keep as submitted'})).toBeDefined()
+      expect(screen.queryByRole('button',{name:'Undo changes to cell 1'})).toBeNull()
+      expect(negative.getAttribute('aria-description')).toBeNull()
+      expect(transport).not.toHaveBeenCalled()
+      fireEvent.click(negative)
+      await screen.findByText(/Sign in with your personal Google Drive account/)
+      expect(f.store.addAnchoredComment).not.toHaveBeenCalled()
+      expect(f.store.decideNotebookComparisonCell).not.toHaveBeenCalled()
+    } finally {
+      transport.mockRestore()
+      sessionStorage.removeItem('runme.blind-cell-review')
+      saveGraderSettings({enabled:false,instructionsUri:'local://file/rules',keyName:'review',organization:'',project:''})
+    }
+  })
+  it('shows proposed pages and requires authentication to save either unrated scope', async () => {
+    sessionStorage.setItem('runme.blind-cell-review', 'true')
+    try {
+      const f = fixture()
+      const cells = (last: string) => [
+        { refId: 'sql', value: last, metadata: { 'runme.dev/pageId': 'queries' } },
+        { refId: 'unchanged', value: 'Select count from stars', metadata: { 'runme.dev/pageId': 'queries' } },
+      ].map(c => create(parser_pb.CellSchema, { ...c, kind: parser_pb.CellKind.CODE, languageId: 'sql' }))
+      for (const [notebook, query] of [[f.second.before, 'Old query'], [f.second.after, 'Revised query']] as const) {
+        notebook.metadata = { 'runme.dev/pages/intro/name': 'Overview', 'runme.dev/pages/queries/name': 'Queries' }
+        notebook.cells.unshift(...cells(query))
+      }
+      mount(f)
+      const review = within(await screen.findByRole('region', { name: 'Blind cell review' }))
+      fireEvent.click(review.getByRole('button', { name: 'Show notebook context' }))
+      const context = within(review.getByRole('region', { name: 'Proposed notebook context' }))
+      expect(context.getAllByRole('heading').map(h => h.textContent)).toEqual(['Overview', 'Queries'])
+      expect(context.getByRole('region', { name: 'Queries' }).textContent).toMatch(/Revised query.*Select count from stars/)
+      expect(context.getByText('Clarified')).toBeTruthy()
+      expect(context.queryByText('Old query')).toBeNull()
+      expect(screen.queryByText('Clarify the checks')).toBeNull()
+      expect(context.getAllByText(/Under review/)).toHaveLength(1)
+      fireEvent.click(review.getByRole('button', { name: 'Need more context' }))
+      await screen.findByText(/Sign in with your personal Google Drive account/)
+      fireEvent.change(review.getByRole('combobox'), {target: {value: 'whole-suggestion'}})
+      fireEvent.click(review.getByRole('button', { name: 'Show notebook context' }))
+      const whole = within(review.getByRole('region', {name: 'Proposed notebook context'}))
+      expect(whole.getAllByText(/Under review/)).toHaveLength(2)
+      expect(whole.getAllByText(/· Context/)).toHaveLength(1)
+      fireEvent.click(review.getByRole('button', { name: 'Need more context' }))
+      await screen.findByText(/Sign in with your personal Google Drive account/)
+      expect(f.store.addAnchoredComment).not.toHaveBeenCalled()
+      expect(f.store.checkpointNotebookRevision).not.toHaveBeenCalled()
+      expect(f.store.decideNotebookComparisonCell).not.toHaveBeenCalled()
+    } finally {
+      sessionStorage.removeItem('runme.blind-cell-review')
+    }
+  })
   it('renders advisory colors and hover text without accepting or undoing', async () => {
-    saveGraderSettings({ enabled: true, model: 'ft:test', organization: '', project: '', apiKey: 'test-key' })
-    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'false' }] }] })))
+    mockGraderSources()
+    saveGraderSettings({ enabled: true, instructionsUri: 'local://file/rules', keyName: 'review', organization: '', project: '' })
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ answers: [{type:'choice',name:'review',choice:'reject'}] })))
     try {
       const f = fixture()
       mount(f)
@@ -287,10 +350,22 @@ describe('comment-first comparison flow', () => {
       expect(undo.title).toContain('AI predicts reject')
       expect(undo.getAttribute('aria-description')).toContain('Advisory only')
       expect(f.store.decideNotebookComparisonCell).not.toHaveBeenCalled()
-      fireEvent.click(screen.getByRole('button', { name: 'Training examples' }))
+      fireEvent.click(screen.getByText('Proposal-time request (optional)'))
+      fireEvent.change(screen.getByLabelText('Request sent with this comparison for grading'), {
+        target: { value: 'Preserve the code sample.' },
+      })
       expect(fetcher).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Apply request' }))
+      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+      const bodies = fetcher.mock.calls.map(call => JSON.parse(String(call[1]?.body)))
+      expect(bodies[1].input).toContain('Preserve the code sample.')
+      expect(JSON.parse(bodies[1].input.split('\n\n').at(-1)).cells).toEqual(
+        JSON.parse(bodies[0].input.split('\n\n').at(-1)).cells)
+      expect(bodies[1].questions).toEqual(bodies[0].questions)
+      fireEvent.click(screen.getByRole('button', { name: 'Training examples' }))
+      expect(fetcher).toHaveBeenCalledTimes(2)
     } finally {
-      saveGraderSettings({ enabled: false, model: '', organization: '', project: '', apiKey: '' })
+      saveGraderSettings({ enabled: false, instructionsUri: 'local://file/rules', keyName: 'review', organization: '', project: '' })
       fetcher.mockRestore()
     }
   })

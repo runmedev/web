@@ -27,6 +27,7 @@ export type ContentOperation =
   | { kind: 'cell.delete'; payload: CellIdentityPayload }
   | { kind: 'cell.move'; payload: CellMovePayload }
 export interface PreparedExample {
+  pageContext?: import('./pageContext').PageContext
   initial: CellCreatePayload[]
   operations: ContentOperation[]
 }

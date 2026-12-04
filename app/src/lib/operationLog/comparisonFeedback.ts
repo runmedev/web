@@ -1,6 +1,8 @@
+import { reviewer } from '../trainingExamples/reviewEvidence'
 import type LocalNotebooks from '../../storage/local'
 import { OperationLogMutationCommitUncertainError } from '../../storage/local'
 import type { NotebookDataLike } from '../runtime/runmeConsole'
+import type { ComparisonSelection as VersionSelection } from './comparisons'
 import { parseOperationLog } from './codec'
 import {
   type DiffCommentTarget,
@@ -9,7 +11,12 @@ import {
 import { materializeOperationLog } from './materialize'
 import { materializedLogToNotebook } from './notebook'
 import type { Anchor, Attribution, ComparisonContext } from './records'
-import { codePointRange, snapshotHeads } from './versions'
+import {
+  codePointRange,
+  exactSuggestionScope,
+  resolveVersion,
+  snapshotHeads,
+} from './versions'
 
 /** Public comparison identity: browsing is read-only; feedback freezes this scope. */
 export type ComparisonSelection = {
@@ -32,6 +39,35 @@ export type ComparisonCellDecision = ComparisonSelection & {
   cellId: string
   decision: 'accept' | 'undo'
   author?: Attribution
+}
+
+/** The two public comparison selectors use different field names for their scope. */
+function scopeToCells(selection: VersionSelection, cellIds: string[]): VersionSelection {
+  return 'start' in selection
+    ? { start: selection.start, end: selection.end, cell_ids: cellIds }
+    : { startRevisionId: selection.startRevisionId, endRevisionId: selection.endRevisionId, cellIds }
+}
+
+/** Append ordinary feedback on a frozen cell delta without mutating notebook content. */
+export async function requestComparisonCellChanges(
+  store: LocalNotebooks, uri: string,
+  input: VersionSelection & { cellId: string; author?: Attribution; content: string; displayed: boolean }
+) {
+  if (reviewer(input.author) !== 'authenticated-human')
+    throw new Error('Sign in with your personal Google Drive account to request changes.')
+  const selection = scopeToCells(input, [input.cellId])
+  const preview = await store.previewNotebookComparison(uri, selection)
+  const row = preview.diff.cells.find(r => (r.compareCell ?? r.baseCell)?.refId === input.cellId)
+  if (!row || row.kind === 'unchanged') throw new Error('Select a changed cell to review')
+  const comparison = await freezeComparison(store, uri, selection, preview)
+  return store.addAnchoredComment(uri, {
+    author: input.author, comparison,
+    content: input.content.trim() ? 'Request changes\n\n' + input.content.trim() : 'Request changes',
+    anchors: [{ kind: 'cell', surface: 'source', cell_id: input.cellId,
+      version: row.compareCell ? comparison.end : comparison.start }],
+    cell_revision_request: { version: 1, cell_id: input.cellId, change: row.kind,
+      prediction_displayed: input.displayed },
+  })
 }
 
 /** Cell acceptance affects presentation; undo appends a guarded inverse. */
@@ -199,9 +235,10 @@ export async function commentOnComparison(
 async function freezeComparison(
   store: LocalNotebooks,
   uri: string,
-  input: ComparisonSelection
+  input: VersionSelection,
+  selected?: Awaited<ReturnType<LocalNotebooks['previewNotebookComparison']>>
 ): Promise<ComparisonContext> {
-  const preview = await store.previewNotebookComparison(uri, input)
+  const preview = selected ?? await store.previewNotebookComparison(uri, input)
   const operations =
     preview.start.version?.kind === 'revision' &&
     preview.end.version?.kind === 'revision'
@@ -218,6 +255,103 @@ async function freezeComparison(
     end: await capture(preview.end),
     ...(preview.cellIds ? { cell_ids: preview.cellIds } : {}),
   }
+}
+
+type BlindFeedback = VersionSelection & {
+  author?: Attribution
+  outcome: ComparisonAssessment['outcome'] | 'need_more_context'
+  contextOpened: boolean
+}
+
+function requireBlindReviewer(
+  author: Attribution | undefined,
+  outcome: BlindFeedback['outcome']
+) {
+  if (
+    author?.kind !== 'human' ||
+    author.source !== 'google-drive' ||
+    !author.authenticatedPrincipal
+  )
+    throw new Error(
+      'Sign in with your personal Google Drive account to record a blind review.'
+    )
+  if (!['good_enough', 'needs_more_work', 'need_more_context'].includes(outcome))
+    throw new Error('Invalid blind verdict')
+}
+
+export async function recordBlindSuggestionVerdict(
+  store: LocalNotebooks,
+  uri: string,
+  input: BlindFeedback
+) {
+  const { author, outcome } = input
+  requireBlindReviewer(author, outcome)
+  const preview = await store.previewNotebookComparison(uri, input)
+  const cells = preview.diff.cells
+    .filter((row) => row.kind !== 'unchanged')
+    .map((row) => (row.compareCell ?? row.baseCell)!.refId)
+  const comparison = await freezeComparison(store, uri, scopeToCells(input, cells))
+  const history = parseOperationLog(await store.loadContent(uri)).operations
+  const binding = exactSuggestionScope(
+    history,
+    resolveVersion(history, comparison.start),
+    resolveVersion(history, comparison.end),
+    cells
+  )
+  return store.addAnchoredComment(uri, {
+    author,
+    comparison,
+    blind_review: { version: 1, scope: 'suggestion', contextOpened: input.contextOpened },
+    content: outcome === 'need_more_context' ? 'Need more context' :
+      outcome === 'good_enough'
+        ? 'Keep suggestion as submitted'
+        : 'Request changes to suggestion',
+    anchors: [
+      { kind: 'notebook', version: comparison.start },
+      { kind: 'notebook', version: comparison.end },
+    ],
+    ...(outcome === 'need_more_context' ? { blind_observation: { outcome, ...binding } } : { assessment: {
+      kind: 'scope',
+      reviewMode: 'blind-suggestion',
+      outcome,
+      ...binding,
+    } }),
+  })
+}
+
+export async function recordBlindCellVerdict(
+  store: LocalNotebooks,
+  uri: string,
+  input: BlindFeedback & { cellId: string }
+) {
+  const { author, cellId, outcome } = input
+  requireBlindReviewer(author, outcome)
+  const selection = scopeToCells(input, [cellId])
+  const preview = await store.previewNotebookComparison(uri, selection)
+  const row = preview.diff.cells.find(
+    (r) =>
+      (r.compareCell ?? r.baseCell)?.refId === cellId && r.kind !== 'unchanged'
+  )
+  if (!row) throw new Error('Select a changed cell to review')
+  const comparison = await freezeComparison(store, uri, selection, preview)
+  return store.addAnchoredComment(uri, {
+    comparison,
+    author,
+    blind_review: { version: 1, scope: 'cell', contextOpened: input.contextOpened },
+    content: outcome === 'need_more_context' ? 'Need more context' :
+      outcome === 'good_enough' ? 'Keep as submitted' : 'Request changes',
+    // Notebook anchors also keep older comment extractors from labeling an abstention.
+    anchors: outcome === 'need_more_context' ? [{ kind: 'notebook', version: comparison.end }] : [
+      {
+        kind: 'cell',
+        cell_id: cellId,
+        version: row.compareCell ? comparison.end : comparison.start,
+        surface: 'source',
+      },
+    ],
+    ...(outcome === 'need_more_context' ? { blind_observation: { outcome } } :
+      { assessment: { kind: 'scope', outcome, reviewMode: 'blind' } }),
+  })
 }
 
 /** Assessments are messages, not mutable review submissions. */

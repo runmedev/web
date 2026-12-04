@@ -233,9 +233,11 @@ export function CellChangeInput({
   label,
   disabled,
   onSend,
+  onRequestChanges,
 }: {
   label: string
   disabled: boolean
+  onRequestChanges?: (content: string) => Promise<boolean>
   onSend: (content: string) => Promise<boolean>
 }) {
   const { draft, setDraft, send, onKeyDown } = useCommentDraft(disabled, onSend)
@@ -258,6 +260,12 @@ export function CellChangeInput({
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={onKeyDown}
       />
+      {onRequestChanges && (
+        <button type="button" disabled={disabled} className="mr-3 text-sm text-nb-accent disabled:opacity-40"
+          onClick={async () => { if (await onRequestChanges(draft)) setDraft(current => current === draft ? '' : current) }}>
+          Request changes
+        </button>
+      )}
       {draft.length > 0 && (
         <button
           type="submit"

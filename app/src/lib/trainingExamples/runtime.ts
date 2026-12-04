@@ -13,6 +13,7 @@ import { showWorkspaceDocument } from '../workspaceDocuments/workspaceDocumentCo
 import { getOperationLogSuggestionDocumentUri } from '../workspaceDocuments/workspaceDocumentTypes'
 import {
   cancelTrainingExamples,
+  loadOriginalEdit,
   loadTrainingExamplePreview,
   loadTrainingExamples,
 } from './client'
@@ -114,7 +115,13 @@ export function createTrainingExamplesApi(deps: {
       args.sources &&
       (!Array.isArray(args.sources) ||
         args.sources.some(
-          (s) => !['named-revision', 'cell-decision', 'comment'].includes(s)
+          (s) =>
+            ![
+              'named-revision',
+              'cell-decision',
+              'blind-cell-verdict',
+              'comment',
+            ].includes(s)
         ))
     )
       throw new Error('Unknown extraction source')
@@ -125,7 +132,7 @@ export function createTrainingExamplesApi(deps: {
       throw new Error('syntheticReverse must be boolean')
     return loadTrainingExamples(
       await jobFor(args.source),
-      { sources: args.sources, syntheticReverse: args.syntheticReverse },
+      { ...(args.includeReviewEvidence === true && {includeReviewEvidence: true}), sources: args.sources, syntheticReverse: args.syntheticReverse, ...(args.includePageContext === true && {includePageContext:true}) },
       deps.signal
     )
   }
@@ -153,6 +160,27 @@ export function createTrainingExamplesApi(deps: {
   }
   return {
     extract,
+    prepareOriginalEdit: async ({
+      source,
+      operationId,
+      cellId,
+      includePageContext,
+    }: {
+      source: { driveFileId: string }
+      operationId: string
+      cellId: string
+      includePageContext?: boolean
+    }) => {
+      if (!source?.driveFileId || !operationId || !cellId)
+        throw new Error('Expected source.driveFileId, operationId and cellId')
+      const job = await jobFor(source)
+      if (job.driveFileId !== source.driveFileId)
+        return {
+          status: 'unsupported' as const,
+          reason: 'Source Drive identity mismatch',
+        }
+      return loadOriginalEdit(job, { operationId, cellId, ...(includePageContext === true && {includePageContext:true}) }, deps.signal)
+    },
     prepare: async (example: TrainingExample) => (await inspect(example)).input,
     preview: (examples: TrainingExample[]) => show(examples),
     show,
@@ -167,7 +195,8 @@ export function createTrainingExamplesApi(deps: {
     cancel: () => cancelTrainingExamples(),
     help: () =>
       [
-        'await trainingExamples.extract({ source: { driveFileId }, sources?: ["named-revision", "cell-decision", "comment"], syntheticReverse?: false })',
+        'await trainingExamples.extract({ source: { driveFileId }, includeReviewEvidence?: true, sources?: ["named-revision", "cell-decision", "blind-cell-verdict", "comment"], syntheticReverse?: false })',
+        'await trainingExamples.prepareOriginalEdit({source: {driveFileId}, operationId, cellId}) // original journal IDs. Returns {status: "prepared", base, diff, provenance} for one visible create/update at its dependency frontier, or {status: "unsupported", reason}. Pass base and diff to suggestionGrader.gradeExample with a rubric. Transaction members are unsupported.',
         'await trainingExamples.prepare(example) // native content payloads; no labels or attribution',
         'await trainingExamples.extract(notebookUrl) // cell examples; empty notebook is the initial baseline',
         'await trainingExamples.preview(examples) // open viewer with notebook/cell filters',

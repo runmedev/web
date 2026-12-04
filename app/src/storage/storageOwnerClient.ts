@@ -923,6 +923,7 @@ export function createSharedNotebookStore(
               initialNotebook: session.initialNotebook,
               getObservedOperationHeads: () =>
                 session.getObservedOperationHeads(),
+              supportsProposalRequest: true,
               save: session.save.bind(session),
               dispose: () => {
                 state.disposed = true

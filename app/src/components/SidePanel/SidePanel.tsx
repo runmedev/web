@@ -758,12 +758,13 @@ export function SidePanelToolbar() {
 }
 
 export function SidePanelContent() {
+  const { getCurrentDoc } = useCurrentDoc()
   const { activePanel } = useSidePanel()
 
   return (
     <div className="relative h-full min-h-0 w-full">
       {activePanel === 'keyvault' && <KeyVaultPanel />}
-      {activePanel === 'grader' && <SuggestionGraderSettings />}
+      {activePanel === 'grader' && <SuggestionGraderSettings currentUri={getCurrentDoc()} />}
       <div
         className={`h-full min-h-0 w-full ${activePanel === 'explorer' ? 'flex' : 'hidden'}`}
         aria-hidden={activePanel !== 'explorer'}

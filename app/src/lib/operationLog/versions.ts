@@ -37,6 +37,84 @@ export function ancestorClosure(
   return orderOperationSet([...ids].map((id) => byId.get(id)!)).ordered
 }
 
+function sameIds(left: string[], right: string[]) {
+  const ids = new Set(left)
+  return (
+    ids.size === left.length &&
+    left.length === right.length &&
+    new Set(right).size === right.length &&
+    right.every((id) => ids.has(id))
+  )
+}
+
+/** Bind both endpoints and the reviewed cells to one complete authored group. */
+export function exactSuggestionScope(
+  history: RunmeOperation[],
+  base: RunmeOperation[],
+  head: RunmeOperation[],
+  cells: string[]
+) {
+  const scope = completeSuggestionBinding(history, base, head)
+  if (cells.length < 2 || !sameIds(scope.cellIds, cells))
+    throw new Error('Review all changed cells in this suggestion.')
+  return { suggestion_id: scope.suggestionId, operation_ids: scope.operationIds }
+}
+
+export function completeSuggestionBinding(
+  history: RunmeOperation[],
+  base: RunmeOperation[],
+  head: RunmeOperation[],
+  options: { allowLegacySingleton?: boolean; includePageContext?: boolean } = {}
+) {
+  const stateOps = (ops: RunmeOperation[]) =>
+    ops.filter((op) => changesNotebook(op) || op.kind === 'page.set')
+  const baseIds = new Set(stateOps(base).map((op) => op.op_id))
+  const delta = stateOps(head).filter((op) => !baseIds.has(op.op_id))
+  const first = delta[0]
+  const groupId = (op: RunmeOperation) => op.suggestion_id ?? op.transaction_id ??
+    (options.allowLegacySingleton ? `legacy:${op.op_id}` : undefined)
+  const id = first && groupId(first)
+  if (!id)
+    throw new Error(
+      'Select the revisions immediately before and after one multi-cell suggestion.'
+    )
+  const group = stateOps(history).filter(
+    (op) => groupId(op) === id
+  )
+  const operationIds = delta.map((op) => op.op_id)
+  if (
+    !sameIds(
+      group.map((op) => op.op_id),
+      operationIds
+    ) ||
+    !sameIds(
+      [...baseIds],
+      stateOps(ancestorClosure(history, first.deps)).map((op) => op.op_id)
+    )
+  )
+    throw new Error('The comparison must cover exactly one entire suggestion.')
+  const touched = new Set<string>()
+  for (const op of delta) {
+    const cellId = (op.payload as { cell_id?: string })?.cell_id
+    if (
+      ![
+        'cell.create',
+        'cell.update',
+        'cell.move',
+        'cell.restore',
+        'cell.delete',
+        ...(options.includePageContext ? ['cell.set_page'] : []),
+      ].includes(op.kind) ||
+      !cellId
+    )
+      throw new Error(
+        'The suggestion includes changes outside the cell review.'
+      )
+    touched.add(cellId)
+  }
+  return { suggestionId: id, operationIds, cellIds: [...touched] }
+}
+
 /** Minimize an already validated snapshot, including transaction commits. */
 export function snapshotHeads(
   operations: RunmeOperation[],
@@ -226,6 +304,14 @@ export function validateRecordReferences(operations: RunmeOperation[]): void {
         throw new Error(
           'Comparison end must contain the start content and at least one additional change'
         )
+    }
+    const suggestion = record.assessment?.kind === 'scope' && record.assessment.reviewMode === 'blind-suggestion'
+      ? record.assessment : record.blind_review?.scope === 'suggestion' ? record.blind_observation : undefined
+    if (suggestion && comparison) {
+      const binding = exactSuggestionScope(past, resolveVersion(past, comparison.start),
+        resolveVersion(past, comparison.end), comparison.cell_ids ?? [])
+      if (binding.suggestion_id !== suggestion.suggestion_id || !sameIds(binding.operation_ids, suggestion.operation_ids ?? []))
+        throw new Error('Blind review does not identify the reviewed suggestion operations')
     }
     if (record.assessment) {
       if (!comparison) throw new Error('Assessment requires a comparison')

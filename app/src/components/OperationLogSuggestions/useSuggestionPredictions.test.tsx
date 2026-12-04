@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { mockGraderSources } from '../../lib/suggestionGraderTestFixture'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -37,14 +38,15 @@ function preview(value: string, count = 1) {
 }
 const settings = {
   enabled: true,
-  model: 'ft:test',
+  instructionsUri: 'local://file/rules',
+  keyName: 'review',
   organization: '',
   project: '',
-  apiKey: 'test-key',
 }
 beforeEach(() => {
   localStorage.clear()
   vi.mocked(gradeSuggestion).mockReset()
+  mockGraderSources()
   saveGraderSettings(settings)
 })
 afterEach(() => vi.restoreAllMocks())
@@ -121,7 +123,7 @@ it('clears predictions when disabled and invalidates cache on key/model changes'
   })
   expect(result.current.get('c0')?.status).toBe('none')
   act(() => {
-    saveGraderSettings({ ...settings, apiKey: 'new-key' })
+    saveGraderSettings({ ...settings, project: 'new-project' })
   })
   await waitFor(() => expect(gradeSuggestion).toHaveBeenCalledTimes(2))
 })
@@ -159,4 +161,26 @@ it('highlights the recommended action only, with distinct accept/reject colors',
       'accept'
     )
   ).toContain('bg-slate-100')
+})
+
+it('separates and reuses predictions by the supplied proposal request', async () => {
+  vi.mocked(gradeSuggestion).mockResolvedValue({
+    accepted: true,
+    model: 'test',
+    requestId: null,
+  })
+  const comparison = preview('new')
+  const { result, rerender } = renderHook(
+    ({ text }) => useSuggestionPredictions(comparison, true, text),
+    { initialProps: { text: '' } }
+  )
+  for (const text of ['', 'Fix typo', 'Change tense', 'Fix typo']) {
+    rerender({ text })
+    await waitFor(() => expect(result.current.get('c0')?.status).toBe('ready'))
+  }
+  expect(vi.mocked(gradeSuggestion).mock.calls.map((call) => call[3])).toEqual([
+    '',
+    'Fix typo',
+    'Change tense',
+  ])
 })

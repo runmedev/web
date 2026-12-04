@@ -1,3 +1,4 @@
+import type { OnProposalCommit } from '../lib/operationLog/editorJournal'
 import { fromJsonString, toJsonString } from '@bufbuild/protobuf'
 
 import {
@@ -159,7 +160,7 @@ export class EditorSaveSession {
   /** Capture at call time: keystrokes during an acknowledgement wait belong to
    * the next save. Serializing also prevents overlapping actor sequence ranges.
    */
-  save(saveUri: string, notebook: parser_pb.Notebook): Promise<void> {
+  save(saveUri: string, notebook: parser_pb.Notebook, proposalRequest?: RunmeOperation['proposal_request'], onCommitted?: OnProposalCommit): Promise<void> {
     if (saveUri !== this.uri)
       return Promise.reject(
         new Error(
@@ -172,7 +173,9 @@ export class EditorSaveSession {
     const operation = this.queue
       .then(async () => {
         await this.commitPending()
+        const previous = this.baseline
         const operations = await buildOperationLogDiff({
+          proposalRequest,
           previous: this.baseline,
           next,
           observedOperations: this.observed,
@@ -186,6 +189,7 @@ export class EditorSaveSession {
         }
         this.pending = { operations, snapshot: next }
         await this.commitPending()
+        onCommitted?.(this.notebookId, operations, previous, next)
       })
       .then(() => {
         // A checkpoint is consumed only after its full editor state is durable,

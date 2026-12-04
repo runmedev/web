@@ -42,6 +42,15 @@ Read, edit, execute, and verify against the target notebook URI in the backgroun
 - Use the \`ui\` library inside \`ExecuteCode\` to create rendered Markdown selections and open Runme's selection context menu. Do not invent CSS selectors or dispatch arbitrary DOM events.
 - Do not edit or execute notebook cells through DOM clicks, keyboard automation, or Computer Use. If WebMCP is unavailable, stop and tell the user what must be done manually.
 
+## Supply a named API key to this tab
+
+Use the direct WebMCP tools on the user-authorized HTTPS origin and tab. Keep the plaintext out of chat, tool arguments, notebook cells, logs, and the DOM.
+
+1. Discover the tab's tools. Call \`getSessionKeyStatus({name})\` to check whether the session already has the requested key.
+2. To import or replace it, call \`beginSessionKeyImport({name})\`. Pass the public challenge JSON on stdin to the local Runme Web checkout's helper, \`node app/scripts/seal-session-key.mjs VERIFIED_HTTPS_ORIGIN KEY_NAME SINGLE_KEY_FILE\`. Supply the independently verified origin, the requested name, and the path to the authorized single-key file. Let the helper read the file and encrypt it locally.
+3. Pass the helper's JSON output directly to \`finishSessionKeyImport\` on the same tab within two minutes. If the challenge expires, start a new import. Verify with \`getSessionKeyStatus({name})\`.
+4. Configure the grader with that key name. Refresh clears the session key. To remove it earlier, call \`clearSessionKey({name})\`.
+
 ## Handle ExecuteCode operations
 
 \`ExecuteCode\` always returns a JSON operation snapshot with a Runme-assigned \`operationId\`. It may finish within the initial call, or it may return \`status: "queued"\` or \`status: "running"\` when the initial wait budget expires.
@@ -245,6 +254,10 @@ Treat an explicit Google Drive destination as authoritative. Call the direct \`c
 \`\`\`
 
 Reuse the same \`idempotencyKey\` if the tool call must be retried; use a new key for a distinct notebook. The returned \`localUri\` is the editable local mirror of the new Drive file, not a second standalone notebook. Use \`ExecuteCode\` with \`notebooks.get({ uri: localUri })\` to verify the created content. The direct tool accepts the complete initial cell list; later cell mutations can use \`notebooks.appendCell\` or \`notebooks.update\` after binding the concrete \`localUri\` and revision as described below.
+
+With operator opt-in, enable captureForecasts in the existing grader settings. Normal cell review, notebooks.update({grade:true}), and explicit suggestionGrader.grade or gradeWholeSuggestion calls save their existing answer into the source journal. For a graded update inspect grading.cells for each forecastId. Receiving it through WebMCP leaves human exposure unknown. Read suggestionGrader.listForecasts({target,ownerPrincipal}) for immutable bindings, causal matches, reviewer identity and display evidence. Obtain the owner's principal independently. Keep readback away from a blind reviewer and treat unknown exposure as unknown.
+
+For a suggestion written with \`notebooks.update\`, pass \`proposalRequest: {cellId}\` to link a nonempty Markdown request in the same notebook at the edit’s causal base. Use \`proposalRequest: {commentOpId}\` for a specific earlier human review comment bearing a recorded Google Drive principal on a cell this edit changes. Use existing-cell updates or removals with a net change on the referenced cell. Select the exact record ID from the same notebook. Refresh the notebook view if it has not observed the comment. Preview returns the historical text, target, record ID, before-heads and recorded author. Treat attribution as journal evidence; ownership and a subsequent acceptance require separate evidence. Alternatively pass \`proposalRequest: {text}\` only for an instruction explicitly intended to be shared in that notebook. Never copy private chat automatically. Omit the field when no shareable request is available. Read \`suggestions.list({target})\` or an exact \`comparisons.preview\` to inspect proposalRequest.source and its resolved text. A notebook-cell reference verifies the historical text, not authorship or intent.
 
 Do not implement "create a notebook in Google Drive" by calling \`notebooks.createLocal(...)\` and then \`drive.saveAsCurrentNotebook(...)\`. Although those sandbox methods are available, Save As intentionally leaves its source notebook unchanged and is the wrong primitive when Drive is the authoritative destination. Use \`drive.saveAsCurrentNotebook\` only when the user asks to copy or migrate an existing notebook.
 

@@ -84,6 +84,8 @@ import {
   SEARCH_DRIVE_ITEMS_TOOL_TITLE,
 } from '../../lib/runtime/driveWorkspaceTools'
 import { appState } from '../../lib/runtime/AppState'
+import { keyVault } from '../../lib/keyvault/store'
+import { sessionKeyTools } from '../../lib/keyvault/webMcp'
 import { runnerAuthTools } from '../../lib/runtime/runnerAuthTools'
 import { storageWorkerTools } from '../../lib/runtime/storageWorkerTools'
 
@@ -195,6 +197,8 @@ export default function WebMcpToolRegistrationHost() {
 
     try {
       for (const tool of storageWorkerTools())
+        registerTool(tool, { signal: registrationController.signal })
+      for (const tool of sessionKeyTools(keyVault, registrationController.signal))
         registerTool(tool, { signal: registrationController.signal })
       for (const tool of runnerAuthTools())
         registerTool(tool, { signal: registrationController.signal })

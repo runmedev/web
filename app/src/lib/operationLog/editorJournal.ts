@@ -1,3 +1,5 @@
+import { changedRequestCells, resolveProposalRequest } from './proposalRequest'
+import { isSuggestibleOperation } from './suggestions'
 import { clone, create, toJsonString } from '@bufbuild/protobuf'
 
 import {
@@ -22,12 +24,24 @@ const JSON_OPTIONS = { emitDefaultValues: true } as unknown as Parameters<
   typeof toJsonString
 >[2]
 
+// Delivered only for this save's successfully committed, nonempty batch.
+export type OnProposalCommit = (notebookId: string, operations: RunmeOperation[],
+  previous: parser_pb.Notebook, next: parser_pb.Notebook) => void
+
+export interface CommittedProposal {
+  notebookId: string
+  suggestionId: string
+  baseHeads: string[]
+  endOpId: string
+}
+
 export interface OperationLogDiffInput {
   previous: parser_pb.Notebook
   next: parser_pb.Notebook
   observedOperations: RunmeOperation[]
   actorId: string
   firstActorSequence: number
+  proposalRequest?: RunmeOperation['proposal_request']
   createdAt?: () => string
 }
 
@@ -51,7 +65,7 @@ function operationCell(cell: parser_pb.Cell): OperationCell {
   }
 }
 
-function sameOperationCell(
+export function sameOperationCell(
   left: parser_pb.Cell,
   right: parser_pb.Cell
 ): boolean {
@@ -127,6 +141,7 @@ export async function buildOperationLogDiff({
   observedOperations,
   actorId,
   firstActorSequence,
+  proposalRequest,
   createdAt = () => new Date().toISOString(),
 }: OperationLogDiffInput): Promise<RunmeOperation[]> {
   const operations = [...observedOperations]
@@ -402,6 +417,17 @@ export async function buildOperationLogDiff({
     }
   }
 
+  // One binding belongs to the first authored operation of this immutable group.
+  const first = created.find(isSuggestibleOperation)
+  if (proposalRequest && 'commentOpId' in proposalRequest) {
+    const evidence = resolveProposalRequest(proposalRequest, previous, causalHeads(observedOperations), {
+      history: observedOperations,
+      cellIds: changedRequestCells(created.filter(isSuggestibleOperation)),
+    })
+    if (!first || evidence.source !== 'notebook-comment')
+      throw new Error('The selected review comment does not bind to the authored edit.')
+  }
+  if (proposalRequest && first) first.proposal_request = proposalRequest
   return created
 }
 

@@ -572,6 +572,8 @@ async function handleSandboxAppKernelBridgeCall({
           : undefined,
       }
     }
+    case 'drive.readJournal':
+      return globals.drive.readJournal(args[0] as Parameters<typeof globals.drive.readJournal>[0])
     case 'drive.list':
       return listDriveFolderItems(String(args[0] ?? ''))
     case 'drive.search':
@@ -677,14 +679,32 @@ async function handleSandboxAppKernelBridgeCall({
       return notebookDiffApi.help()
     case 'trainingExamples.extract':
       return globals.trainingExamples.extract(args[0] as any)
+    case 'suggestionGrader.listForecasts':
+      return globals.suggestionGrader.listForecasts(args[0] as any)
+    case 'suggestionGrader.inspectInstructions':
+      return globals.suggestionGrader.inspectInstructions()
     case 'suggestionGrader.getSettings':
       return globals.suggestionGrader.getSettings()
     case 'suggestionGrader.setSettings':
       return globals.suggestionGrader.setSettings(args[0] as any)
+    case 'suggestionGrader.compareVersions':
+      return globals.suggestionGrader.compareVersions(args[0] as Parameters<typeof globals.suggestionGrader.compareVersions>[0])
+    case 'suggestionGrader.prepareWholeSuggestion':
+      return globals.suggestionGrader.prepareWholeSuggestion(args[0] as any)
+    case 'suggestionGrader.gradeWholeSuggestion':
+      return globals.suggestionGrader.gradeWholeSuggestion(args[0] as any)
+    case 'suggestionGrader.chooseEditAction':
+      return globals.suggestionGrader.chooseEditAction(args[0] as Parameters<typeof globals.suggestionGrader.chooseEditAction>[0])
+    case 'suggestionGrader.gradeExample':
+      return globals.suggestionGrader.gradeExample(args[0] as any)
+    case 'suggestionGrader.gradePhrase':
+      return globals.suggestionGrader.gradePhrase(args[0] as any)
     case 'suggestionGrader.grade':
       return globals.suggestionGrader.grade(args[0] as any)
     case 'suggestionGrader.help':
       return globals.suggestionGrader.help()
+    case 'trainingExamples.prepareOriginalEdit':
+      return globals.trainingExamples.prepareOriginalEdit(args[0] as any)
     case 'trainingExamples.prepare':
       return globals.trainingExamples.prepare(args[0] as any)
     case 'trainingExamples.preview':
@@ -709,6 +729,9 @@ async function handleSandboxAppKernelBridgeCall({
     case 'trainingExamples.help':
       return globals.trainingExamples.help()
     default:
+      if (method === 'notebooks.createScratch') {
+        return globals.notebooks.createScratch(args[0] as string)
+      }
       if (method === 'notebooks.createLocal') {
         return (globals.notebooks as any).createLocal(args[0], args[1])
       }

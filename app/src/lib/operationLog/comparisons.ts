@@ -1,9 +1,14 @@
+import { operationObserves } from './executionRecovery'
 import md5 from 'md5'
+import { resolveProposalRequest, type RequestEvidence, changedRequestCells } from './proposalRequest'
+import { isSuggestibleOperation } from './suggestions'
+import { ancestorClosure } from './versions'
 
 import { withCellReviewKeys } from './cellReviewIdentity'
 import { buildReviewRounds } from './legacyReviews'
 import { committedOperationIds, orderOperationSet } from './order'
 import {
+  changesNotebook,
   type Attribution,
   type CommentRecord,
   type ComparisonContext,
@@ -57,7 +62,30 @@ export function previewComparison(
     before,
     after
   )
+  // A range spanning several suggestions has no unique initiating request.
+  const startIds = new Set(start.operationIds)
+  const endIds = new Set(end.operationIds)
+  const delta = operations.filter(op => endIds.has(op.op_id) && !startIds.has(op.op_id) &&
+    (changesNotebook(op) || op.kind === 'page.set'))
+  const bound = delta.find(isSuggestibleOperation)
+  let suggestionScope: { id: string; operationIds: string[] } | undefined
+  let proposalRequest: RequestEvidence | undefined
+  if (bound?.suggestion_id && delta.every(op => op.suggestion_id === bound.suggestion_id)) {
+    const group = operations.filter(op => op.suggestion_id === bound.suggestion_id && isSuggestibleOperation(op))
+    const ancestors = new Set(ancestorClosure(operations, bound.deps).map(op => op.op_id))
+    if (group.every(op => endIds.has(op.op_id) && !startIds.has(op.op_id)) &&
+        operations.every(op => !changesNotebook(op) || startIds.has(op.op_id) === ancestors.has(op.op_id))) {
+      suggestionScope = { id: bound.suggestion_id, operationIds: group.map(op => op.op_id) }
+      if (bound.proposal_request !== undefined)
+        proposalRequest = resolveProposalRequest(bound.proposal_request, before, bound.deps, {history:operations,cellIds:changedRequestCells(group)})
+    }
+  }
   return {
+    // Only a single authored group can supply proposal-time page state.
+    proposalPagesAvailable: !!delta.length && !!delta[0].suggestion_id &&
+      delta.every(op => op.suggestion_id === delta[0].suggestion_id && (isSuggestibleOperation(op) || op.kind === 'page.set' || op.kind === 'cell.set_page')),
+    ...(suggestionScope && { suggestionScope }),
+    ...(proposalRequest && { proposalRequest }),
     start,
     end,
     before,
@@ -86,6 +114,24 @@ export interface NotebookComparison {
     | 'comment'
     | 'approve'
     | 'request_changes'
+  blindReviews?: Array<{
+    recordId: string
+    outcome: 'need_more_context' | 'good_enough' | 'needs_more_work'
+    author: Attribution
+    comparison: ComparisonContext
+    provenance?: CommentRecord['blind_review']
+    suggestionId?: string
+    operationIds?: string[]
+    supersededBy?: string
+  }>
+  blindSuggestionVerdicts?: Array<{
+    suggestionId: string
+    operationIds: string[]
+    recordId: string
+    outcome: 'good_enough' | 'needs_more_work'
+    author: Attribution
+    comparison: ComparisonContext
+  }>
   cellDecisions: Array<{
     cellId: string
     decision: 'accept' | 'undo'
@@ -130,6 +176,7 @@ export function buildComparisons(
   const ordered = orderOperationSet(operations).ordered.filter((op) =>
     committed.has(op.op_id)
   )
+  const byId = new Map(ordered.map(op => [op.op_id, op]))
   const roots = new Map<string, CommentRecord>()
   for (const [order, op] of ordered.entries()) {
     if (op.kind !== 'comment.record') continue
@@ -170,8 +217,37 @@ export function buildComparisons(
     }
     if (!comparison.threadIds.includes(record.thread_id))
       comparison.threadIds.push(record.thread_id)
+    const verdict = record.assessment?.kind === 'scope' && record.assessment.reviewMode ? record.assessment : undefined
+    const outcome = verdict?.outcome ?? record.blind_observation?.outcome
+    if (outcome) {
+      const events = comparison.blindReviews ??= []
+      for (const previous of events) {
+        if (verdict && previous.outcome === 'need_more_context' && !previous.supersededBy &&
+            previous.author.authenticatedPrincipal === record.author.authenticatedPrincipal &&
+            JSON.stringify(previous.comparison) === JSON.stringify(context) &&
+            operationObserves(op, previous.recordId, byId))
+          previous.supersededBy = record.op_id
+      }
+      const binding = verdict?.reviewMode === 'blind-suggestion' ? verdict : record.blind_observation
+      events.push({ ...(binding?.suggestion_id && { suggestionId: binding.suggestion_id, operationIds: binding.operation_ids }),
+        recordId: record.op_id, outcome, author: record.author, comparison: context,
+        ...(record.blind_review && { provenance: record.blind_review }) })
+    }
     if (record.assessment?.kind === 'scope')
       comparison.outcome = record.assessment.outcome
+    if (
+      record.assessment?.kind === 'scope' &&
+      record.assessment.reviewMode === 'blind-suggestion'
+    ) {
+      ;(comparison.blindSuggestionVerdicts ??= []).push({
+        suggestionId: record.assessment.suggestion_id,
+        operationIds: record.assessment.operation_ids,
+        recordId: record.op_id,
+        outcome: record.assessment.outcome,
+        author: record.author,
+        comparison: context,
+      })
+    }
     if (record.assessment?.kind === 'cell')
       comparison.cellDecisions.push({
         cellId: record.assessment.cell_id,

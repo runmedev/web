@@ -7,6 +7,7 @@ import type LocalNotebooks from '../storage/local'
 import { computeNotebookDiff } from './notebookDiff/diff'
 import { saveGraderSettings } from './suggestionGrader'
 import { createSuggestionGraderApi } from './suggestionGraderRuntime'
+import { mockGraderSources } from './suggestionGraderTestFixture'
 
 beforeEach(() => {
   localStorage.clear()
@@ -25,33 +26,27 @@ it('grades the requested immutable comparison using the same client as the UI, w
     ],
   })
   const previewNotebookComparison = vi.fn(async () => ({
+    proposalRequest: {source:'notebook-comment',cellId:'other',text:'Other cell request'},
     before,
     after,
     diff: computeNotebookDiff(before, after),
   }))
   const store = { previewNotebookComparison } as unknown as LocalNotebooks
+  mockGraderSources()
   saveGraderSettings({
     enabled: true,
-    model: 'ft:test',
+    instructionsUri: 'local://file/rules',
+    keyName: 'review',
     organization: '',
     project: '',
-    apiKey: 'secret-key',
   })
-  const fetcher = vi
-    .spyOn(globalThis, 'fetch')
-    .mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          status: 'completed',
-          output: [
-            {
-              type: 'message',
-              content: [{ type: 'output_text', text: 'false' }],
-            },
-          ],
-        })
-      )
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        answers: [{ type: 'choice', name: 'review', choice: 'reject' }],
+      })
     )
+  )
   const api = createSuggestionGraderApi({ localStore: () => store })
   const comparison = { startRevisionId: 'empty', endRevisionId: 'r1' }
   const result = await api.grade({
@@ -65,6 +60,7 @@ it('grades the requested immutable comparison using the same client as the UI, w
     comparison
   )
   expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).input).not.toContain('Other cell request')
   expect(JSON.stringify(api.getSettings())).not.toContain('secret-key')
   await expect(
     api.grade({ target: { uri: 'remote' }, comparison, cellId: 'a' })

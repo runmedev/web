@@ -166,7 +166,7 @@ export default function KeyVaultPanel({
                       onClick={() => {
                         try {
                           // Only the trusted, unlocked editor receives the current secret.
-                          const currentValue = vault.requireValue(key)
+                          const currentValue = vault.requireStoredValue(key)
                           setName(key)
                           setValue(currentValue)
                           setEditing(key)

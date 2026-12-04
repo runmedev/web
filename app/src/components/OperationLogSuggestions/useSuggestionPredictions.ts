@@ -1,3 +1,6 @@
+import { observeForecast } from '../../lib/graderForecasts'
+import type LocalNotebooks from '../../storage/local'
+import { type GradingRequest, requestForCell } from '../../lib/operationLog/proposalRequest'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -5,13 +8,14 @@ import {
   gradeSuggestion,
   subscribeGraderSettings,
 } from '../../lib/suggestionGrader'
+import { hasPageChange } from '../../lib/trainingExamples/pageContext'
 import { prepareSuggestionInput } from '../../lib/suggestionGraderInput'
-import { classifierPrompt } from '../../lib/trainingExamples/encoding'
 import type { ReviewPreview } from './ReviewRevisionPicker'
+import { useGraderRubric } from './useGraderRubric'
 
 export type PredictionState =
   | { status: 'none' | 'loading' | 'error'; text: string }
-  | { status: 'ready'; accepted: boolean; text: string }
+  | { status: 'ready'; accepted: boolean; text: string; forecastId?: string; responseSha256?:string }
 
 /** Per-view ephemeral cache: exact input/config matches only. Two requests at a time;
  * hiding the tab or changing revisions cancels old work, never displaying stale results.
@@ -19,7 +23,10 @@ export type PredictionState =
  */
 export function useSuggestionPredictions(
   preview: ReviewPreview | undefined,
-  active: boolean
+  active: boolean,
+  requestText?: GradingRequest,
+  store?: LocalNotebooks,
+  uri?: string
 ) {
   const [generation, setGeneration] = useState(0)
   const [states, setStates] = useState<Record<string, PredictionState>>({})
@@ -33,29 +40,42 @@ export function useSuggestionPredictions(
     []
   )
   const settings = getGraderSettings()
+  const rubric = useGraderRubric(
+    settings.instructionsUri,
+    preview,
+    active && settings.enabled && settings.hasApiKey
+  )
+  const instructions = rubric?.text
   const tasks = useMemo(
     () =>
-      !active || !settings.enabled || !settings.hasApiKey
+      !instructions
         ? []
         : (preview?.diff.cells
             .filter((r) => r.kind !== 'unchanged' || r.moved)
             .map((row) => {
               const id = (row.compareCell ?? row.baseCell)!.refId
               try {
-                const input = prepareSuggestionInput(preview, id)
+                const input = prepareSuggestionInput(preview, id, settings.includePageContext === true && preview.proposalPagesAvailable === true)
                 return {
                   id,
                   input,
-                  key: generation + ':' + classifierPrompt(input),
+                  request: requestForCell(requestText, id),
+                  key: JSON.stringify([
+                    generation,
+                    ...(settings.captureForecasts ? [uri,preview.start.id,preview.end.id,id] : []),
+                    rubric?.digest,
+                    input,
+                    requestForCell(requestText, id),
+                  ]),
                 }
               } catch {
                 return { id, key: generation + ':invalid:' + row.id }
               }
             }) ?? []),
-    [preview, generation, active, settings.enabled, settings.hasApiKey]
+    [uri,settings.captureForecasts,preview, generation, instructions, rubric?.digest, requestText, settings.includePageContext]
   )
   useEffect(() => {
-    if (!active || !settings.enabled || !settings.hasApiKey) return
+    if (!instructions) return
     const controller = new AbortController()
     setStates(
       Object.fromEntries(
@@ -78,7 +98,7 @@ export function useSuggestionPredictions(
           publish(task.key, existing)
           continue
         }
-        if (!task.input?.operations.length) {
+        if (!task.input || (!task.input.operations.length && !hasPageChange(task.input.pageContext))) {
           publish(task.key, {
             status: 'none',
             text: 'AI: no prediction (no supported content change)',
@@ -88,10 +108,23 @@ export function useSuggestionPredictions(
         publish(task.key, { status: 'loading', text: 'AI: prediction pending' })
         let state: PredictionState
         try {
-          const result = await gradeSuggestion(task.input, controller.signal)
+          const result = await gradeSuggestion(
+            task.input,
+            controller.signal,
+            {
+              settings,
+              instructions: instructions!,
+            },
+            task.request,
+            settings.captureForecasts && store && uri && preview
+              ? observeForecast(store,uri,{startRevisionId:preview.start.id,endRevisionId:preview.end.id},task.id)
+              : undefined
+          )
           state = {
             status: 'ready',
             accepted: result.accepted,
+            forecastId: result.forecastId,
+            responseSha256: result.responseSha256,
             text: `AI predicts ${result.accepted ? 'accept' : 'reject'} (${result.model}). Advisory only; no confidence score.`,
           }
         } catch (error) {
@@ -114,7 +147,7 @@ export function useSuggestionPredictions(
     void worker()
     void worker()
     return () => controller.abort()
-  }, [active, tasks, settings.enabled, settings.hasApiKey])
+  }, [active, tasks, settings.enabled, settings.hasApiKey, requestText, store, uri, preview, settings.captureForecasts])
   const taskKeys = new Map(tasks.map((task) => [task.id, task.key]))
   return new Map(
     (preview?.diff.cells ?? []).map((row) => {
@@ -124,17 +157,19 @@ export function useSuggestionPredictions(
         !settings.enabled
           ? {
               status: 'none' as const,
-              text: 'AI: no prediction — enable a model in AI grader settings',
+              text: 'AI: no prediction — configure the AI grader',
             }
           : !settings.hasApiKey
             ? {
                 status: 'none' as const,
-                text: 'AI: no prediction — configure an API key in AI grader settings',
+                text: 'AI: no prediction — select an available OpenAI key in AI grader settings',
               }
-            : (states[taskKeys.get(id) ?? ''] ?? {
-                status: 'none' as const,
-                text: 'AI: no prediction yet',
-              }),
+            : rubric?.error
+              ? { status: 'error' as const, text: rubric.error }
+              : (states[taskKeys.get(id) ?? ''] ?? {
+                  status: 'none' as const,
+                  text: 'AI: no prediction yet',
+                }),
       ] as const
     })
   )

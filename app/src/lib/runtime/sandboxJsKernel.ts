@@ -110,10 +110,19 @@ const DEFAULT_SANDBOX_ALLOWED_METHODS = [
   'notebookDiff.restoreAllDeletedCells',
   'notebookDiff.help',
   'trainingExamples.extract',
+  'suggestionGrader.listForecasts',
+  'suggestionGrader.inspectInstructions',
   'suggestionGrader.getSettings',
   'suggestionGrader.setSettings',
   'suggestionGrader.grade',
+  'suggestionGrader.compareVersions',
+  'suggestionGrader.prepareWholeSuggestion',
+  'suggestionGrader.gradeWholeSuggestion',
+  'suggestionGrader.chooseEditAction',
+  'suggestionGrader.gradeExample',
+  'suggestionGrader.gradePhrase',
   'suggestionGrader.help',
+  'trainingExamples.prepareOriginalEdit',
   'trainingExamples.prepare',
   'trainingExamples.preview',
   'trainingExamples.show',
@@ -156,6 +165,7 @@ const DEFAULT_SANDBOX_ALLOWED_METHODS = [
   'credentials.google.setServiceAccountFromFilePath',
   'drive.authorize',
   'drive.refreshAuth',
+  'drive.readJournal',
   'drive.list',
   'drive.search',
   'drive.create',
@@ -188,6 +198,7 @@ const DEFAULT_SANDBOX_ALLOWED_METHODS = [
   'comments.help',
   ...SANDBOX_NOTEBOOKS_API_METHODS,
   'notebooks.attach',
+  'notebooks.createScratch',
   'notebooks.createLocal',
   'notebooks.appendCell',
   'notebooks.embed',
@@ -457,6 +468,7 @@ export function buildSandboxSrcDoc(options: {
           movePage: (args) => callHost("notebooks.movePage", [args]),
           renamePage: (args) => callHost("notebooks.renamePage", [args]),
           listPages: (args) => callHost("notebooks.listPages", [args]),
+          createScratch: (name) => callHost("notebooks.createScratch", [name]),
           createLocal: (name, options) => callHost("notebooks.createLocal", [name, options]),
           appendCell: (args) => callHost("notebooks.appendCell", [args]),
           embed: (source, options) => callHost("notebooks.embed", [source, options]),
@@ -519,6 +531,7 @@ export function buildSandboxSrcDoc(options: {
         const suggestions = { list: (args) => hostCall("suggestions.list", [args]) };
         const trainingExamples = {
           extract: (args) => hostCall("trainingExamples.extract", [args]),
+          prepareOriginalEdit: (args) => hostCall("trainingExamples.prepareOriginalEdit", [args]),
           prepare: (example) => hostCall("trainingExamples.prepare", [example]),
           preview: (example) => hostCall("trainingExamples.preview", [example]),
           show: (examples) => hostCall("trainingExamples.show", [examples]),
@@ -531,9 +544,17 @@ export function buildSandboxSrcDoc(options: {
           help: () => hostCall("trainingExamples.help", []),
         };
         const suggestionGrader = {
+          listForecasts: (args) => hostCall("suggestionGrader.listForecasts", [args]),
+          inspectInstructions: () => hostCall("suggestionGrader.inspectInstructions", []),
           getSettings: () => hostCall("suggestionGrader.getSettings", []),
           setSettings: (args) => hostCall("suggestionGrader.setSettings", [args]),
           grade: (args) => hostCall("suggestionGrader.grade", [args]),
+          compareVersions: (args) => hostCall("suggestionGrader.compareVersions", [args]),
+          prepareWholeSuggestion: (args) => hostCall("suggestionGrader.prepareWholeSuggestion", [args]),
+          gradeWholeSuggestion: (args) => hostCall("suggestionGrader.gradeWholeSuggestion", [args]),
+          chooseEditAction: (args) => hostCall("suggestionGrader.chooseEditAction", [args]),
+          gradeExample: (args) => hostCall("suggestionGrader.gradeExample", [args]),
+          gradePhrase: (args) => hostCall("suggestionGrader.gradePhrase", [args]),
           help: () => hostCall("suggestionGrader.help", []),
         };
         const agents = {
@@ -613,6 +634,7 @@ export function buildSandboxSrcDoc(options: {
         const drive = {
           authorize: (options) => hostCall("drive.authorize", [options]),
           refreshAuth: (options) => hostCall("drive.refreshAuth", [options]),
+          readJournal: (args) => hostCall("drive.readJournal", [args]),
           list: (folder) => hostCall("drive.list", [folder]),
           search: (request) => hostCall("drive.search", [request]),
           create: (folder, name) => hostCall("drive.create", [folder, name]),
@@ -624,6 +646,7 @@ export function buildSandboxSrcDoc(options: {
           help: () => {
             consoleProxy.log("drive.authorize({ mode?, prompt? })");
             consoleProxy.log("drive.refreshAuth({ mode?, prompt? })");
+            consoleProxy.log("drive.readJournal({fileId, revisionId?, maxBytes?}) returns {text, fileId, revisionId, byteCount, sha256}. Default 16 MiB, maximum 32 MiB. Omit revisionId for a stable head.");
             consoleProxy.log("drive.list(folderIdOrUri)");
             consoleProxy.log("drive.search(filesListRequest)");
             consoleProxy.log("drive.create(folderIdOrUri, name)");
@@ -662,6 +685,7 @@ export function buildSandboxSrcDoc(options: {
           consoleProxy.log("- notebooks.refresh({ target })");
           consoleProxy.log("- notebooks.requestWriteAccess({ target })");
           consoleProxy.log("- notebooks.help('pages') for page management");
+          consoleProxy.log("- notebooks.createScratch('fixture.runme')");
           consoleProxy.log("- notebooks.createLocal(name, options?)");
           consoleProxy.log("- notebooks.appendCell({ target?, at?, kind, languageId?, value?, metadata?, execute?, reason? })");
           consoleProxy.log("- notebooks.embed(source, { target?, alt?, name? })");
