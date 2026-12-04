@@ -6,46 +6,38 @@ import { showToast } from '../lib/toast'
 /** Share the Drive original when this tab displays a local mirror. */
 export function useNotebookShareTarget(notebookUri: string) {
   const { store } = useNotebookStore()
+  const lookupStore = notebookUri.startsWith('local://') ? store : null
   const [shareTarget, setShareTarget] = useState<{
+    store: typeof store
     notebookUri: string
-    targetUri: string | null
-  }>(() => ({
-    notebookUri,
-    targetUri: notebookUri || null,
-  }))
-  const shareTargetUri =
-    shareTarget.notebookUri === notebookUri ? shareTarget.targetUri : null
-  useEffect(() => {
-    const fallbackUri = notebookUri || null
-    if (!store || !notebookUri.startsWith('local://')) {
-      setShareTarget({ notebookUri, targetUri: fallbackUri })
-      return
-    }
+    targetUri: string
+  } | null>(null)
 
+  useEffect(() => {
+    if (!lookupStore) return
     let cancelled = false
-    setShareTarget({ notebookUri, targetUri: null })
     void (async () => {
+      let targetUri = notebookUri
       try {
-        const metadata = await store.getMetadata(notebookUri)
-        if (!cancelled) {
-          setShareTarget({
-            notebookUri,
-            targetUri: metadata?.remoteUri?.trim() || fallbackUri,
-          })
-        }
+        const metadata = await lookupStore.getMetadata(notebookUri)
+        targetUri = metadata?.remoteUri?.trim() || notebookUri
       } catch {
-        if (!cancelled) {
-          setShareTarget({ notebookUri, targetUri: fallbackUri })
-        }
+        // The notebook is still accessible locally when metadata is unavailable.
       }
+      if (!cancelled)
+        setShareTarget({ store: lookupStore, notebookUri, targetUri })
     })()
 
     return () => {
       cancelled = true
     }
-  }, [notebookUri, store])
+  }, [notebookUri, lookupStore])
 
-  return shareTargetUri
+  if (!lookupStore) return notebookUri || null
+  return shareTarget?.store === lookupStore &&
+    shareTarget.notebookUri === notebookUri
+    ? shareTarget.targetUri
+    : null
 }
 
 export async function copyPageLink(uri: string, pageId: string) {

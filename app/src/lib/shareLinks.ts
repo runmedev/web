@@ -164,10 +164,11 @@ export function parseNotebookShareLink(
 
 export function buildNotebookMarkdownLink(
   name: string,
-  remoteUri: string
+  remoteUri: string,
+  pageId?: string
 ): string {
   const linkText = escapeMarkdownLinkText(getNotebookLinkText(name))
-  return `[${linkText}](${buildNotebookShareUrl(remoteUri)})`
+  return `[${linkText}](${buildNotebookShareUrl(remoteUri, pageId)})`
 }
 
 export function buildNotebookCellMarkdownLink(
