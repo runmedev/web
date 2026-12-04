@@ -1,7 +1,6 @@
 import {
   ChatBubbleLeftIcon,
   BookOpenIcon,
-  ArchiveBoxIcon,
   CommandLineIcon,
   FolderIcon,
   DocumentTextIcon,
@@ -23,12 +22,11 @@ import {
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
-  type ReactNode,
 } from 'react'
 
 import OpenNotebookLink from './OpenNotebookLink'
 import NotebookOutlinePanel from './NotebookOutlinePanel'
-import WorkspaceExplorer from '../Workspace/WorkspaceExplorer'
+import WorkspaceExplorer, { type WorkspaceReportNavigation } from '../Workspace/WorkspaceExplorer'
 import DocumentationExplorer from '../Documentation/DocumentationExplorer'
 import {
   getBrowserAdapter,
@@ -492,21 +490,6 @@ export function SidePanelToolbar() {
         </button>
         <button
           type="button"
-          className={`${sideButtonBase} ${activePanel === 'collections' ? sideButtonActive : sideButtonInactive} focus-visible:ring-2 focus-visible:ring-nb-accent`}
-          aria-pressed={activePanel === 'collections'}
-          aria-label="Collections"
-          onClick={() => togglePanel('collections')}
-        >
-          <ArchiveBoxIcon className="h-5 w-5" aria-hidden="true" />
-          <span
-            aria-hidden="true"
-            className={`${tooltipBase} group-focus-visible:opacity-100`}
-          >
-            Browse report collections
-          </span>
-        </button>
-        <button
-          type="button"
           data-tour-id="left-nav.open-documents"
           className={`${sideButtonBase} ${
             activePanel === 'open-documents'
@@ -775,22 +758,21 @@ export function SidePanelToolbar() {
 }
 
 export function SidePanelContent({
-  collections,
+  reportNavigation,
 }: {
-  collections?: ReactNode
+  reportNavigation?: WorkspaceReportNavigation
 } = {}) {
   const { activePanel } = useSidePanel()
 
   return (
     <div className="relative h-full min-h-0 w-full">
-      {activePanel === 'collections' && collections}
       {activePanel === 'keyvault' && <KeyVaultPanel />}
       {activePanel === 'grader' && <SuggestionGraderSettings />}
       <div
         className={`h-full min-h-0 w-full ${activePanel === 'explorer' ? 'flex' : 'hidden'}`}
         aria-hidden={activePanel !== 'explorer'}
       >
-        <WorkspaceExplorer />
+        <WorkspaceExplorer reportNavigation={reportNavigation} />
       </div>
       <div
         className={`h-full min-h-0 w-full ${activePanel === 'documentation' ? 'flex' : 'hidden'}`}

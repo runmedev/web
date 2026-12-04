@@ -1,6 +1,6 @@
 import Actions from '../Actions/Actions'
 import {
-  DriveCollectionsPanel,
+  DriveReportLinkStatus,
   GoogleReportPreview,
 } from '../DriveCollections/DriveCollections'
 import { useDriveCollection } from '../../lib/useDriveCollection'
@@ -43,11 +43,7 @@ export default function MainPage() {
   )
   const restarting =
     recovery.phase === 'preparing' || recovery.phase === 'restarting'
-  const { activePanel, setPanel } = useSidePanel()
-  const { autoOpenKey } = collection
-  useEffect(() => {
-    if (autoOpenKey) setPanel('collections')
-  }, [autoOpenKey, setPanel])
+  const { activePanel } = useSidePanel()
   const sidePanelVisible = Boolean(activePanel)
 
   return (
@@ -75,9 +71,7 @@ export default function MainPage() {
               width: sidePanelVisible ? SIDE_PANEL_WIDTH : 0,
             }}
           >
-            <SidePanelContent
-              collections={<DriveCollectionsPanel collection={collection} />}
-            />
+            <SidePanelContent reportNavigation={collection} />
           </div>
           <div
             id="content-area"
@@ -105,11 +99,7 @@ export default function MainPage() {
                 <Actions />
               </div>
               {collection.showCollectionScreen && (
-                <p className="p-3 text-sm" role="status">
-                  {collection.loading
-                    ? 'Loading report…'
-                    : 'No report is open.'}
-                </p>
+                <DriveReportLinkStatus collection={collection} />
               )}
               {collection.nativeReport && (
                 <GoogleReportPreview

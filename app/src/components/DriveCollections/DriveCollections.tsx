@@ -1,213 +1,56 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import type { useDriveCollection } from '../../lib/useDriveCollection'
 import type { DriveNotebookStore } from '../../storage/drive'
 
 type CollectionState = ReturnType<typeof useDriveCollection>
 
-const inputStyle =
-  'w-full rounded-nb-sm border border-nb-border bg-white px-2 py-1.5'
 const actionStyle =
-  'rounded-nb-sm border border-nb-border px-2 py-1 hover:bg-nb-surface-3 focus-visible:ring-2 focus-visible:ring-nb-accent disabled:opacity-50'
+  'rounded-nb-sm border border-nb-border px-2 py-1 hover:bg-nb-surface-3 focus-visible:ring-2 focus-visible:ring-nb-accent'
 
-/** Label edits are scoped to the file shown when this form mounts. */
-function LabelForm({ collection }: { collection: CollectionState }) {
-  const [value, setValue] = useState(collection.currentLabel)
-  const [message, setMessage] = useState('')
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setMessage('')
-    try {
-      await collection.saveLabel(value)
-      setMessage('Collection label saved.')
-    } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : 'Could not save the collection label.'
-      )
-    }
-  }
-  return (
-    <form
-      onSubmit={submit}
-      className="space-y-2 border-t border-nb-border pt-3"
-    >
-      <label htmlFor="collection-label" className="font-medium">
-        Collection label
-      </label>
-      <input
-        id="collection-label"
-        className={inputStyle}
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        aria-describedby="collection-label-help"
-      />
-      <p id="collection-label-help" className="text-xs text-nb-text-muted">
-        Clear the label to remove this report from its collection.
-      </p>
-      <button
-        className={actionStyle}
-        disabled={collection.saving || value.trim() === collection.currentLabel}
-      >
-        Save label
-      </button>
-      <p role="status">{message}</p>
-    </form>
-  )
-}
-
-/** Show label history and controls in a scrollable sidebar to the left of the report. */
-export function DriveCollectionsPanel({
+/** Show link resolution, recovery and Drive sign-in in the report workspace. */
+export function DriveReportLinkStatus({
   collection,
 }: {
   collection: CollectionState
 }) {
-  const [input, setInput] = useState('')
-  const [invalidInput, setInvalidInput] = useState(false)
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const opened = collection.openTarget(input)
-    setInvalidInput(!opened)
-    if (opened) setInput('')
-  }
+  let message = 'This report is unavailable.'
+  if (collection.invalid) message = 'This report link is invalid.'
+  else if (!collection.connected)
+    message = 'Connect Google Drive to open this report.'
+  else if (collection.loading) message = 'Loading report…'
+  else if (collection.failed)
+    message =
+      'Could not load the report. Check your Google Drive access and try again.'
+  else if (collection.empty) message = 'No reports match this collection.'
+  else if (collection.missingEdition) message = 'This edition is unavailable.'
 
   return (
-    <aside
-      id="drive-collections"
-      aria-label="Collections"
-      className="h-full w-full space-y-3 overflow-auto p-3 text-sm"
-    >
-      <h2 className="font-semibold">
-        {collection.selector?.label ?? 'Collections'}
-      </h2>
-      {collection.explicitReport && !collection.nativeReport && (
+    <div id="drive-report-link-status" className="space-y-3 p-3 text-sm">
+      <p role="status">{message}</p>
+      <div id="drive-report-link-actions" className="flex flex-wrap gap-2">
+        {!collection.invalid && !collection.connected && (
+          <button
+            className={actionStyle}
+            onClick={() => void collection.connect()}
+          >
+            Connect Google Drive
+          </button>
+        )}
+        {collection.connected && collection.failed && (
+          <button className={actionStyle} onClick={collection.refresh}>
+            Try again
+          </button>
+        )}
+        {collection.missingEdition && (
+          <button className={actionStyle} onClick={collection.openLatest}>
+            Open latest
+          </button>
+        )}
         <button className={actionStyle} onClick={collection.leaveReport}>
           Back to workspace
         </button>
-      )}
-      {!collection.connected && (
-        <button
-          className={actionStyle}
-          onClick={() => void collection.connect()}
-        >
-          Connect Google Drive
-        </button>
-      )}
-      {collection.invalid && (
-        <p role="alert">This collection or report link is invalid.</p>
-      )}
-      {collection.loading && <p role="status">Loading from Google Drive…</p>}
-      {collection.failed && (
-        <p role="alert">
-          Could not load from Google Drive. Check your access and{' '}
-          <button className="underline" onClick={collection.refresh}>
-            try again
-          </button>
-          .
-        </p>
-      )}
-      {collection.selector && (
-        <>
-          <div id="collection-actions" className="flex flex-wrap gap-2">
-            <button
-              className={actionStyle}
-              disabled={!collection.members?.length}
-              onClick={() => collection.selectEdition()}
-            >
-              Open latest
-            </button>
-            <button
-              className={actionStyle}
-              onClick={() => void collection.copyLatest()}
-            >
-              Copy latest link
-            </button>
-          </div>
-          {!collection.failed && collection.members?.length === 0 && (
-            <p>No matching reports.</p>
-          )}
-          {!collection.failed &&
-            (collection.members?.length ?? 0) > 0 &&
-            collection.pinnedId !== null &&
-            !collection.selected && (
-              <p role="status">
-                This edition is unavailable. Open latest to see the newest
-                report.
-              </p>
-            )}
-          <ul id="collection-editions" className="space-y-1">
-            {collection.members?.map((edition, index) => (
-              <li key={edition.id}>
-                <button
-                  type="button"
-                  aria-current={
-                    collection.selected?.id === edition.id ? 'true' : undefined
-                  }
-                  className="block w-full rounded-nb-sm px-2 py-1.5 text-left hover:bg-nb-surface-3 focus-visible:ring-2 focus-visible:ring-nb-accent aria-[current=true]:bg-nb-accent-soft"
-                  onClick={() => collection.selectEdition(edition)}
-                >
-                  <span className="block break-words font-medium">
-                    {edition.name}
-                  </span>
-                  {edition.createdTime && (
-                    <time
-                      dateTime={edition.createdTime}
-                      className="text-xs text-nb-text-muted"
-                    >
-                      {edition.createdTime.slice(0, 10)}
-                    </time>
-                  )}
-                  {index === 0 && (
-                    <span className="ml-2 text-xs text-nb-text-muted">
-                      Latest
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {collection.editable && (
-        <LabelForm
-          key={JSON.stringify([
-            collection.identity,
-            collection.labelUri,
-            collection.currentLabel,
-          ])}
-          collection={collection}
-        />
-      )}
-      <form
-        className="space-y-2 border-t border-nb-border pt-3"
-        onSubmit={submit}
-      >
-        <label htmlFor="collection-target" className="font-medium">
-          Open a collection or Google Doc
-        </label>
-        <input
-          id="collection-target"
-          className={inputStyle}
-          aria-describedby="collection-target-help"
-          aria-invalid={invalidInput}
-          value={input}
-          onChange={(event) => {
-            setInput(event.target.value)
-            setInvalidInput(false)
-          }}
-        />
-        <p id="collection-target-help" className="text-xs text-nb-text-muted">
-          Enter <code>folder:&lt;id&gt; collection=&lt;label&gt;</code> or paste
-          a Google Docs link.
-        </p>
-        {invalidInput && (
-          <p role="alert">Enter a valid selector or Google Docs link.</p>
-        )}
-        <button className={actionStyle} disabled={!input.trim()}>
-          Open
-        </button>
-      </form>
-    </aside>
+      </div>
+    </div>
   )
 }
 

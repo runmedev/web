@@ -14,7 +14,6 @@ afterEach(() => {
 
 type PanelKey =
   | 'explorer'
-  | 'collections'
   | 'documentation'
   | 'authentication'
   | 'grader'
@@ -626,27 +625,6 @@ describe('SidePanelToolbar drive status button', () => {
 })
 
 describe('SidePanelContent', () => {
-  it('switches the left sidebar between Explorer and Collections', () => {
-    activePanelState = 'explorer'
-    const view = () => (
-      <>
-        <SidePanelToolbar />
-        <SidePanelContent collections={<aside aria-label="Collections" />} />
-      </>
-    )
-    const { rerender } = render(view())
-    expect(screen.getByTestId('workspace-explorer-mock').parentElement?.getAttribute('aria-hidden')).toBe('false')
-    expect(screen.queryByRole('complementary', { name: 'Collections' })).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Collections' }))
-    expect(togglePanelMock).toHaveBeenCalledWith('collections')
-    activePanelState = 'collections'
-    rerender(view())
-
-    expect(screen.getByRole('complementary', { name: 'Collections' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Collections' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('workspace-explorer-mock').parentElement?.getAttribute('aria-hidden')).toBe('true')
-  })
 
   beforeEach(() => {
     activePanelState = 'explorer'

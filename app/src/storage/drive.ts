@@ -17,6 +17,7 @@ import {
 import { parser_pb } from '../runme/client'
 import {
   type ConflictResult,
+  DRIVE_COLLECTION_PROPERTY,
   NotebookStoreItem,
   NotebookStoreItemType,
 } from './notebook'
@@ -1213,7 +1214,7 @@ function driveResourceKeysHeaders(
 }
 
 /** Creates the Drive header required to dereference one resource-key URL. */
-function driveResourceKeyHeaders(
+export function driveResourceKeyHeaders(
   item: Pick<DriveItem, 'id' | 'resourceKey'>
 ): Record<string, string> {
   return driveResourceKeysHeaders([item])
@@ -2504,10 +2505,13 @@ export class DriveNotebookStore {
           orderBy: 'name',
           pageSize: 1000,
           pageToken,
-          fields: 'nextPageToken,files(id,name,mimeType,resourceKey)',
+          fields: 'nextPageToken,incompleteSearch,files(id,name,mimeType,resourceKey,createdTime,properties)',
         },
         driveResourceKeyHeaders(item)
       )
+      if (response.incompleteSearch) {
+        throw new Error('Google Drive returned an incomplete folder listing.')
+      }
       files.push(...response.files)
       pageToken = response.nextPageToken
     } while (pageToken)
@@ -2518,6 +2522,7 @@ export class DriveNotebookStore {
 
     return validFiles.map((file) => {
       const isFolder = file.mimeType === DRIVE_FOLDER_MIME_TYPE
+      const label = file.properties?.[DRIVE_COLLECTION_PROPERTY]
       return {
         uri: isFolder
           ? driveFolderUrl(file.id, file.resourceKey)
@@ -2531,6 +2536,9 @@ export class DriveNotebookStore {
           ? driveFolderUrl(file.id, file.resourceKey)
           : driveFileUrl(file.id, file.resourceKey),
         mimeType: file.mimeType,
+        ...(typeof label === 'string' && label.trim() && !isFolder
+          ? { driveCollection: { label, createdTime: optionalString(file.createdTime) ?? '' } }
+          : {}),
         parents: [],
       }
     })

@@ -1,6 +1,5 @@
 export type PanelKey =
   | 'explorer'
-  | 'collections'
   | 'documentation'
   | 'authentication'
   | 'keyvault'
@@ -34,7 +33,6 @@ const MAX_WAIT_MS = 60_000
 
 const PANEL_KEYS = new Set<PanelKey>([
   'explorer',
-  'collections',
   'documentation',
   'authentication',
   'keyvault',
@@ -78,7 +76,7 @@ function persistPanel(panel: PanelKey): void {
 function assertPanelKey(panel: unknown): asserts panel is PanelKey {
   if (!PANEL_KEYS.has(panel as PanelKey)) {
     throw new Error(
-      'activePanel must be explorer, collections, documentation, authentication, keyvault, grader, open-documents, outline, or null.'
+      'activePanel must be explorer, documentation, authentication, keyvault, grader, open-documents, outline, or null.'
     )
   }
 }

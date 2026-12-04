@@ -1,73 +1,46 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 
-import { useCurrentDoc } from '../contexts/CurrentDocContext'
 import { useGoogleAuth } from '../contexts/GoogleAuthContext'
-import { useNotebookStore } from '../contexts/NotebookStoreContext'
-import { DriveNotebookStore, isDriveItemUri } from '../storage/drive'
+import { DriveNotebookStore } from '../storage/drive'
 import {
-  COLLECTION_PROPERTY,
-  type CollectionEdition,
   GOOGLE_DOC_MIME_TYPE,
-  collectionForFile,
   collectionSearch,
   collectionSelector,
   googleDocUri,
   listCollectionEditions,
-  setCollectionLabel,
 } from './driveCollections'
 import { driveLinkCoordinator } from './driveLinkCoordinator'
 import { showToast } from './toast'
-import { parseNotebookPageUri } from './workspaceDocuments/workspaceDocumentTypes'
 
-/** Resolve Drive membership, a shareable selector and the requested edition for the main page. */
+/** Resolve explicit report links. File Explorer groups its cached folder listing independently. */
 export function useDriveCollection() {
   const [params, setParams] = useSearchParams()
-  const { getCurrentDoc } = useCurrentDoc()
-  const { store } = useNotebookStore()
   const { driveCredentialStatus, ensureAccessToken } = useGoogleAuth()
   const { connected, effectivePrincipal, authFlow } = driveCredentialStatus
   const drive = useMemo(
     () => new DriveNotebookStore(ensureAccessToken),
     [ensureAccessToken]
   )
-  const client = useQueryClient()
-  const currentDoc = getCurrentDoc()
-  const notebookUri =
-    parseNotebookPageUri(currentDoc ?? '')?.notebookUri ?? currentDoc
-
-  const [saving, setSaving] = useState(false)
   const hasSelector = params.has('collection') || params.has('collectionFolder')
-  const fromLink = collectionSelector(
+  const selector = collectionSelector(
     params.get('collectionFolder'),
-    params.get('collection')
+    params.get('collection'),
+    params.get('collectionFolderKey') ?? undefined
   )
   const pinnedId = params.get('edition')
   const reportParam = params.get('report')
-  const directReport = reportParam ? googleDocUri(reportParam) : null
+  const directReport =
+    !hasSelector && reportParam ? googleDocUri(reportParam) : null
   const identity = [effectivePrincipal, authFlow]
-  const upstream = useQuery({
-    queryKey: ['collection-upstream', notebookUri],
-    enabled: !!store && !!notebookUri?.startsWith('local://file/'),
-    queryFn: async () =>
-      (await store!.getMetadata(notebookUri!))?.remoteUri ?? null,
-  })
-  const currentUri = reportParam !== null ? directReport : upstream.data
   const metadata = useQuery({
-    queryKey: ['collection-file', ...identity, currentUri],
-    enabled:
-      connected &&
-      !!currentUri &&
-      (!!directReport || isDriveItemUri(currentUri)),
-    queryFn: () => drive.getFileFields(currentUri!),
+    queryKey: ['collection-file', ...identity, directReport],
+    enabled: connected && !!directReport,
+    queryFn: () => drive.getFileFields(directReport!),
     retry: false,
   })
-  // Disabled queries can still expose cached data. Drive sign-out must hide it.
-  const currentFile =
-    connected && !metadata.data?.trashed ? metadata.data : null
-  const selector = hasSelector ? fromLink : collectionForFile(currentFile)
   const editions = useQuery({
     queryKey: ['collection-editions', ...identity, selector],
     enabled: connected && !!selector,
@@ -75,151 +48,51 @@ export function useDriveCollection() {
     retry: false,
     refetchOnWindowFocus: false,
   })
+
+  // Wait for a fresh result before resolving a link that follows latest.
   const members =
-    connected && !editions.isError && (!hasSelector || !editions.isFetching)
+    connected && !editions.isError && !editions.isFetching
       ? editions.data
       : undefined
-  const selected = hasSelector
-    ? pinnedId === null
+  const selected =
+    pinnedId === null
       ? members?.[0]
       : members?.find((edition) => edition.id === pinnedId)
-    : members?.find((edition) => edition.id === currentFile?.id)
-  const nativeReport = hasSelector
-    ? selected?.isGoogleDoc
-      ? selected
-      : undefined
-    : directReport &&
-        currentFile?.mimeType === GOOGLE_DOC_MIME_TYPE &&
-        currentFile.id
-      ? {
-          id: currentFile.id,
-          uri: directReport,
-          name: currentFile.name ?? 'Google Doc',
-        }
+  const currentFile =
+    connected && !metadata.isError && !metadata.data?.trashed
+      ? metadata.data
+      : null
+  const nativeReport = selected?.isGoogleDoc
+    ? selected
+    : directReport && currentFile?.mimeType === GOOGLE_DOC_MIME_TYPE
+      ? { uri: directReport, name: currentFile.name ?? 'Google Doc' }
       : undefined
 
-  const requestedNotebook =
-    hasSelector && selected && !selected.isGoogleDoc ? selected : null
-  const requestedUri = requestedNotebook?.uri
+  const requestedUri = selected && !selected.isGoogleDoc ? selected.uri : null
   const requestedKey = requestedUri
     ? JSON.stringify([identity, requestedUri])
     : null
-  const requestedRef = useRef<string | null>(null)
+  const previousRequest = useRef<string | null>(null)
   useEffect(() => {
-    if (!requestedKey || !requestedUri) {
-      requestedRef.current = null
-      return
-    }
-    if (requestedRef.current === requestedKey) return
-    requestedRef.current = requestedKey
-    if (currentUri !== requestedUri) {
-      void driveLinkCoordinator.enqueue(requestedUri, 'url')
-    }
-  }, [requestedKey, requestedUri, currentUri])
+    if (previousRequest.current === requestedKey) return
+    previousRequest.current = requestedKey
+    if (requestedUri) void driveLinkCoordinator.enqueue(requestedUri, 'url')
+  }, [requestedKey, requestedUri])
 
-  const explicitReport = hasSelector || reportParam !== null
-  // Open the shared panel when a new report context is entered. Edition changes
-  // and repeated query results keep the user's current panel selection.
-  const autoOpenKey = hasSelector
-    ? JSON.stringify([
-        'selector',
-        params.get('collectionFolder'),
-        params.get('collection'),
-      ])
-    : reportParam !== null
-      ? JSON.stringify(['report', reportParam])
-      : selector
-        ? JSON.stringify(['notebook', notebookUri, selector])
-        : null
-  const labelUri = nativeReport?.uri ?? currentUri
-  const editingSelectedNative = hasSelector && !!nativeReport
-  const nativeMetadata = useQuery({
-    queryKey: ['collection-file', ...identity, nativeReport?.uri],
-    enabled: connected && editingSelectedNative,
-    queryFn: () => drive.getFileFields(nativeReport!.uri),
-    retry: false,
-  })
-  const labelFile = editingSelectedNative
-    ? nativeMetadata.data
-    : !hasSelector || selected?.id === currentFile?.id
-      ? currentFile
-      : null
-  const editable = !!(
-    labelFile?.parents?.[0] && labelFile?.capabilities?.canEdit
-  )
-  const currentLabel = labelFile?.properties?.[COLLECTION_PROPERTY] ?? ''
-
-  /** Open a selector or a native Google Doc in the same workspace. */
-  function openTarget(input: string) {
-    const direct = googleDocUri(input.trim())
-    const match =
-      /^folder:([\w-]+)\s+(?:collection=(.+)|"collection=(.+)")$/.exec(
-        input.trim()
-      )
-    const target = match && collectionSelector(match[1], match[2] ?? match[3])
-    if (!direct && !target) return false
-    const next = collectionSearch(params, target || undefined)
+  /** Open a native Drive report from Explorer without repeating a folder query. */
+  function openGoogleDoc(uri: string) {
+    const next = collectionSearch(params)
     next.delete('doc')
-    if (direct) next.set('report', direct)
-    setParams(next)
-    return true
+    next.set('report', uri)
+    if (params.toString() !== next.toString()) setParams(next)
   }
 
-  /** Preserve the selector while moving between editions, including browser back and forward. */
-  function selectEdition(edition?: CollectionEdition) {
-    if (!selector) return
-    const next = collectionSearch(params, selector, edition?.id)
-    next.delete('doc')
-    if (!edition) {
-      void editions.refetch()
-    } else if (next.toString() === params.toString() && !edition.isGoogleDoc) {
-      void driveLinkCoordinator.enqueue(edition.uri)
-    }
-    setParams(next)
-  }
-
-  /** Leave an explicit report view without changing the sidebar selection. */
+  /** Return to the normal notebook workspace when a file is opened or a preview closes. */
   function leaveReport() {
-    setParams(collectionSearch(params))
+    if (hasSelector || reportParam !== null) setParams(collectionSearch(params))
   }
 
-  /** Copy a selector-only link that resolves the newest accessible edition on open. */
-  async function copyLatest() {
-    if (!selector) return
-    const url = new URL(window.location.href)
-    url.search = collectionSearch(new URLSearchParams(), selector).toString()
-    url.hash = ''
-    try {
-      await navigator.clipboard.writeText(url.href)
-      showToast({ message: 'Latest report link copied', tone: 'success' })
-    } catch {
-      showToast({
-        message: 'Could not copy the latest report link',
-        tone: 'error',
-      })
-    }
-  }
-
-  /** Save one Drive property, then reload membership and report history. */
-  async function saveLabel(value: string) {
-    if (!editable || !labelUri) return
-    setSaving(true)
-    try {
-      await setCollectionLabel(drive, labelUri, value)
-      await Promise.all([
-        client.invalidateQueries({
-          queryKey: ['collection-file', ...identity, labelUri],
-        }),
-        client.invalidateQueries({
-          queryKey: ['collection-editions', ...identity],
-        }),
-      ])
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  /** Sign in only after an explicit request from the collection panel. */
+  /** Let Drive prompt only after the reader chooses to connect. */
   async function connect() {
     try {
       await ensureAccessToken({ interactive: true })
@@ -231,33 +104,26 @@ export function useDriveCollection() {
   return {
     drive,
     identity: JSON.stringify(identity),
-    autoOpenKey,
-    explicitReport,
+    nativeReport,
+    openGoogleDoc,
     leaveReport,
-    openTarget,
-    selectEdition,
-    copyLatest,
-    saveLabel,
     connect,
     connected,
-    selector,
-    nativeReport,
-    members,
     selected,
-    currentLabel,
-    labelUri,
-    editable,
-    saving,
-    pinnedId,
-    invalid:
-      (hasSelector && !fromLink) || (reportParam !== null && !directReport),
+    showCollectionScreen:
+      (hasSelector || reportParam !== null) && !selected && !nativeReport,
+    invalid: hasSelector ? !selector : reportParam !== null && !directReport,
     loading:
-      (Boolean(selector) && editions.isFetching) ||
+      Boolean(selector && editions.isFetching) ||
       Boolean(directReport && metadata.isFetching),
     failed:
-      (Boolean(selector) && editions.isError) ||
+      Boolean(selector && editions.isError) ||
       Boolean(directReport && metadata.isError),
-    showCollectionScreen: explicitReport && !selected && !nativeReport,
+    empty: members?.length === 0,
+    missingEdition: Boolean(pinnedId !== null && members?.length && !selected),
+    openLatest: () => {
+      if (selector) setParams(collectionSearch(params, selector))
+    },
     refresh: () => {
       void (selector ? editions.refetch() : metadata.refetch())
     },

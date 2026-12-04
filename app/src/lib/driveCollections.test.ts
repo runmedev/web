@@ -1,9 +1,10 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
 
 import { driveFileUrl } from '../storage/drive'
 import {
   GOOGLE_DOC_MIME_TYPE,
-  collectionForFile,
+  buildCollectionLink,
   collectionSearch,
   collectionSelector,
   listCollectionEditions,
@@ -17,14 +18,12 @@ const folder = {
 const selector = { folderId: 'reports-folder', label: "team's \\ reports" }
 
 describe('Drive collections', () => {
-  it('uses the public property and encodes a selector-only latest link', () => {
-    const file = {
-      parents: [selector.folderId],
-      properties: { collection: selector.label },
-      appProperties: { collection: 'private' },
-    }
-    expect(collectionForFile(file)).toEqual(selector)
-    expect(collectionForFile({ ...file, properties: {} })).toBeNull()
+  it('encodes a selector-only latest link with the folder resource key', () => {
+    const url = new URL(
+      buildCollectionLink({ ...selector, folderResourceKey: 'folder-key' })
+    )
+    expect(url.searchParams.get('collectionFolderKey')).toBe('folder-key')
+    expect(url.searchParams.get('edition')).toBeNull()
     expect(collectionSelector("bad' id", 'reports')).toBeNull()
 
     const params = collectionSearch(
@@ -84,11 +83,13 @@ describe('Drive collections', () => {
         corpora: 'drive',
         driveId: 'team-drive',
         orderBy: 'createdTime desc',
-      })
+      }),
+      undefined
     )
     expect(search).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ pageToken: 'second' })
+      expect.objectContaining({ pageToken: 'second' }),
+      undefined
     )
     expect(results.map(({ id }) => id)).toEqual(['latest', 'old'])
     expect(results[0].uri).toBe(

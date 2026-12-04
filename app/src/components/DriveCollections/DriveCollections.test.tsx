@@ -1,26 +1,23 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
-  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from '@testing-library/react'
-import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { GOOGLE_DOC_MIME_TYPE } from '../../lib/driveCollections'
 import { driveLinkCoordinator } from '../../lib/driveLinkCoordinator'
 import { useDriveCollection } from '../../lib/useDriveCollection'
 import { DriveNotebookStore, driveFileUrl } from '../../storage/drive'
-import { DriveCollectionsPanel } from './DriveCollections'
+import { DriveReportLinkStatus } from './DriveCollections'
 
 const mocks = vi.hoisted(() => ({
-  currentDoc: null as string | null,
   ensureAccessToken: vi.fn(),
-  store: { getMetadata: vi.fn() },
 }))
 vi.mock('../../contexts/GoogleAuthContext', () => ({
   useGoogleAuth: () => ({
@@ -32,27 +29,16 @@ vi.mock('../../contexts/GoogleAuthContext', () => ({
     },
   }),
 }))
-vi.mock('../../contexts/CurrentDocContext', () => ({
-  useCurrentDoc: () => ({ getCurrentDoc: () => mocks.currentDoc }),
-}))
-vi.mock('../../contexts/NotebookStoreContext', () => ({
-  useNotebookStore: () => ({ store: mocks.store }),
-}))
-
 const collectionUrl = '/?collectionFolder=reports&collection=health'
 
 /** Observe the report chosen by the same hook that drives the main page. */
 function TestPage() {
   const collection = useDriveCollection()
-  const navigate = useNavigate()
-  const location = useLocation()
   return (
     <>
-      <button onClick={() => navigate(-1)}>Back</button>
-      <output aria-label="Location">{location.search}</output>
       <output aria-label="Preview">{collection.nativeReport?.name}</output>
-      {collection.autoOpenKey && (
-        <DriveCollectionsPanel collection={collection} />
+      {collection.showCollectionScreen && (
+        <DriveReportLinkStatus collection={collection} />
       )}
     </>
   )
@@ -69,7 +55,6 @@ function openPage(url: string) {
 }
 
 beforeEach(() => {
-  mocks.currentDoc = null
   vi.spyOn(DriveNotebookStore.prototype, 'getFileFields').mockImplementation(
     async (uri) =>
       uri.includes('/folders/')
@@ -106,33 +91,24 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('opens latest from a selector, navigates to an older notebook through shared-link review and restores latest on Back', async () => {
+it('opens latest from a selector', async () => {
   openPage(collectionUrl)
-  const older = await screen.findByRole('button', {
-    name: /Older health report/,
-  })
-  expect(screen.getByLabelText('Preview').textContent).toBe(
-    'Latest health report'
+  await waitFor(() =>
+    expect(screen.getByLabelText('Preview').textContent).toBe(
+      'Latest health report'
+    )
   )
-  fireEvent.click(older)
+})
+
+it('opens an older pinned notebook through shared-link review', async () => {
+  openPage(collectionUrl + '&edition=older')
   await waitFor(() =>
     expect(driveLinkCoordinator.enqueue).toHaveBeenCalledWith(
       driveFileUrl('older'),
       'url'
     )
   )
-  expect(screen.getByLabelText('Location').textContent).toContain(
-    'edition=older'
-  )
   expect(screen.getByLabelText('Preview').textContent).toBe('')
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-  })
-  await waitFor(() =>
-    expect(screen.getByLabelText('Preview').textContent).toBe(
-      'Latest health report'
-    )
-  )
 })
 
 it('shows an unavailable pinned edition until the reader requests latest', async () => {
@@ -147,16 +123,8 @@ it('shows an unavailable pinned edition until the reader requests latest', async
   )
 })
 
-it('infers history for an existing tagged notebook and keeps that notebook selected', async () => {
-  mocks.currentDoc = 'local://file/older'
-  mocks.store.getMetadata.mockResolvedValue({
-    remoteUri: driveFileUrl('older'),
-  })
+it('does not read Drive metadata in an ordinary workspace', () => {
   openPage('/')
-  const older = await screen.findByRole('button', {
-    name: /Older health report/,
-  })
-  expect(older.getAttribute('aria-current')).toBe('true')
-  expect(screen.getByLabelText('Preview').textContent).toBe('')
-  expect(driveLinkCoordinator.enqueue).not.toHaveBeenCalled()
+  expect(DriveNotebookStore.prototype.getFileFields).not.toHaveBeenCalled()
+  expect(DriveNotebookStore.prototype.search).not.toHaveBeenCalled()
 })
