@@ -26,6 +26,7 @@ export type CollectionEdition = {
 }
 
 const driveIdPattern = /^[\w-]+$/
+const collectionParentQuery = /^'([\w-]+)' in parents$/
 
 /** Build the native Docs URL from validated Drive metadata. */
 export function googleDocUrl(id: string, resourceKey?: string): string {
@@ -54,7 +55,7 @@ export function isCollectionLabel(label: string): boolean {
   )
 }
 
-/** Structured selectors keep query syntax out of URLs and user input. */
+/** Validate the folder and exact label before building a collection selector. */
 export function collectionSelector(
   folderId: string | null,
   label: string | null,
@@ -73,6 +74,22 @@ export function collectionSelector(
     label,
     ...(folderResourceKey ? { folderResourceKey } : {}),
   }
+}
+
+/** Resolve the supported Drive predicate to a folder and accept older saved links. */
+export function parseCollectionSearch(
+  params: URLSearchParams
+): CollectionSelector | null {
+  const query = params.get('query')
+  const folderId =
+    query === null
+      ? params.get('collectionFolder')
+      : (collectionParentQuery.exec(query)?.[1] ?? null)
+  return collectionSelector(
+    folderId,
+    params.get('collection'),
+    params.get('collectionFolderKey') ?? undefined
+  )
 }
 
 /** Recognize an exact Google Docs URL before passing it to Drive. */
@@ -99,6 +116,7 @@ export function collectionSearch(
 ): URLSearchParams {
   const next = new URLSearchParams(current)
   for (const key of [
+    'query',
     'collection',
     'collectionFolder',
     'collectionFolderKey',
@@ -107,7 +125,7 @@ export function collectionSearch(
   ])
     next.delete(key)
   if (selector) {
-    next.set('collectionFolder', selector.folderId)
+    next.set('query', `'${selector.folderId}' in parents`)
     next.set('collection', selector.label)
     if (selector.folderResourceKey)
       next.set('collectionFolderKey', selector.folderResourceKey)

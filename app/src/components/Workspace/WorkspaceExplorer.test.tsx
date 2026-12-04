@@ -772,7 +772,7 @@ describe('WorkspaceExplorer current document handling', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Copy collection link' }))
       const url = new URL(writeText.mock.calls[0][0])
       expect(Object.fromEntries(url.searchParams)).toEqual({
-        collectionFolder: 'reports',
+        query: "'reports' in parents",
         collection: 'service_health',
       })
     } finally {

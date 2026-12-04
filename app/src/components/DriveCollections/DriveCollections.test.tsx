@@ -29,7 +29,7 @@ vi.mock('../../contexts/GoogleAuthContext', () => ({
     },
   }),
 }))
-const collectionUrl = '/?collectionFolder=reports&collection=health'
+const collectionUrl = '/?query=%27reports%27+in+parents&collection=health'
 
 /** Observe the report chosen by the same hook that drives the main page. */
 function TestPage() {
@@ -91,13 +91,28 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('opens latest from a selector', async () => {
-  openPage(collectionUrl)
-  await waitFor(() =>
-    expect(screen.getByLabelText('Preview').textContent).toBe(
-      'Latest health report'
+it.each([collectionUrl, '/?collectionFolder=reports&collection=health'])(
+  'opens latest from %s',
+  async (url) => {
+    openPage(url)
+    await waitFor(() =>
+      expect(screen.getByLabelText('Preview').textContent).toBe(
+        'Latest health report'
+      )
     )
-  )
+  }
+)
+
+it('rejects unsupported Drive predicates before issuing requests', () => {
+  const params = new URLSearchParams({
+    query: "'reports' in parents or sharedWithMe",
+    collectionFolder: 'reports',
+    collection: 'health',
+  })
+  openPage('/?' + params)
+  expect(screen.getByText(/invalid/i)).toBeTruthy()
+  expect(DriveNotebookStore.prototype.getFileFields).not.toHaveBeenCalled()
+  expect(DriveNotebookStore.prototype.search).not.toHaveBeenCalled()
 })
 
 it('opens an older pinned notebook through shared-link review', async () => {

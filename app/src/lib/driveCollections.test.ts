@@ -8,6 +8,7 @@ import {
   collectionSearch,
   collectionSelector,
   listCollectionEditions,
+  parseCollectionSearch,
   setCollectionLabel,
 } from './driveCollections'
 
@@ -23,6 +24,10 @@ describe('Drive collections', () => {
       buildCollectionLink({ ...selector, folderResourceKey: 'folder-key' })
     )
     expect(url.searchParams.get('collectionFolderKey')).toBe('folder-key')
+    expect(parseCollectionSearch(url.searchParams)).toEqual({
+      ...selector,
+      folderResourceKey: 'folder-key',
+    })
     expect(url.searchParams.get('edition')).toBeNull()
     expect(collectionSelector("bad' id", 'reports')).toBeNull()
 
@@ -31,7 +36,8 @@ describe('Drive collections', () => {
       selector
     )
     expect(params.get('collection')).toBe(selector.label)
-    expect(params.get('collectionFolder')).toBe(selector.folderId)
+    expect(params.get('query')).toBe("'reports-folder' in parents")
+    expect(params.get('collectionFolder')).toBeNull()
     expect(params.get('edition')).toBeNull()
     expect(params.get('session')).toBe('tab')
   })

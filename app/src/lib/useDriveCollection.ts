@@ -8,9 +8,9 @@ import { DriveNotebookStore } from '../storage/drive'
 import {
   GOOGLE_DOC_MIME_TYPE,
   collectionSearch,
-  collectionSelector,
   googleDocUri,
   listCollectionEditions,
+  parseCollectionSearch,
 } from './driveCollections'
 import { driveLinkCoordinator } from './driveLinkCoordinator'
 import { showToast } from './toast'
@@ -24,12 +24,11 @@ export function useDriveCollection() {
     () => new DriveNotebookStore(ensureAccessToken),
     [ensureAccessToken]
   )
-  const hasSelector = params.has('collection') || params.has('collectionFolder')
-  const selector = collectionSelector(
-    params.get('collectionFolder'),
-    params.get('collection'),
-    params.get('collectionFolderKey') ?? undefined
-  )
+  const hasSelector =
+    params.has('collection') ||
+    params.has('query') ||
+    params.has('collectionFolder')
+  const selector = parseCollectionSearch(params)
   const pinnedId = params.get('edition')
   const reportParam = params.get('report')
   const directReport =
