@@ -53,6 +53,11 @@ explorer once coordination completes.
 
 ## Share-link actions
 
+To link to a specific page, click the chain icon beside its name in **Outline**,
+or right-click its page tab and choose **Copy link to page**. The link opens
+that page even after you rename or reorder it. A local-only notebook link
+requires access to the same local notebook.
+
 The explorer can copy share links for remote items that retain a `remoteUri`.
 For a Drive-backed `.ipynb` notebook, open the notebook tab's context menu and
 choose **Copy Google Colab Link** to copy a link that opens the same Drive file

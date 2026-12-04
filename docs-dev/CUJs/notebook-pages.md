@@ -6,6 +6,12 @@
 4. Rename a page through its row menu. Drag its title or page icon above or below another page and check the new order. Unassigned cells appear on whichever page is first. Cells assigned to a page stay there when pages move. Close the original notebook tab and verify its name still labels the group.
 5. Reload and reopen the notebook. Verify that both edits and the new page order persist. Removing a page keeps its cells accessible on the effective default.
 
+## Link to a page
+
+1. In Outline, use the chain icon beside Investigation to copy its link. Open the link in another browser tab and verify Investigation is selected.
+2. Right-click the Investigation page tab and choose **Copy link to page**. Rename and reorder the page. Paste the original URL into **Open notebook** and verify it opens the renamed page.
+3. Remove the linked page and reopen its link. Use **Open first page** to return to the remaining content.
+
 ## Arrange and close workspace tabs
 
 1. Open a notebook and two of its pages. Drag a page title onto the left half of the notebook tab, then onto the right half of another page tab. Verify the insertion marker and resulting order. Reload and verify the tab order. The page order in the Outline stays the same.

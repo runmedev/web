@@ -3137,7 +3137,7 @@ describe('Action component', () => {
     expect(window.location.hash).toBe('#cell=markup%2Fintro')
   })
 
-  it('routes Drive-backed Runme links through shared-link coordination', async () => {
+  it('routes Drive-backed page links through shared-link coordination', async () => {
     const targetUri = 'https://drive.google.com/file/d/file123/view'
     const enqueue = vi
       .spyOn(driveLinkCoordinator, 'enqueue')
@@ -3153,7 +3153,7 @@ describe('Action component', () => {
       refId: 'markdown-drive-link',
       kind: parser_pb.CellKind.MARKUP,
       languageId: 'markdown',
-      value: `[Notes](/?doc=${encodeURIComponent(targetUri)})`,
+      value: `[Notes](/?doc=${encodeURIComponent(targetUri)}&page=review)`,
       metadata: {},
     })
 
@@ -3167,7 +3167,9 @@ describe('Action component', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Notes' }))
 
     await waitFor(() => {
-      expect(enqueue).toHaveBeenCalledWith(targetUri, 'manual')
+      expect(enqueue).toHaveBeenCalledWith(targetUri, 'manual', {
+        pageId: 'review',
+      })
     })
     expect(contextMocks.openNotebook).not.toHaveBeenCalled()
 

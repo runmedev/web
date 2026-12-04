@@ -273,7 +273,9 @@ describe("driveLinkCoordinator intent storage", () => {
     const deps = createCoordinatorDeps("partner@external.example");
     driveLinkCoordinator.configure(deps);
 
-    await driveLinkCoordinator.enqueue(remoteUri, "manual");
+    await driveLinkCoordinator.enqueue(remoteUri, "manual", {
+      pageId: "review",
+    });
     const intent = driveLinkCoordinator.getSnapshot().intents[0];
     expect(intent?.status).toBe("awaiting_review");
 
@@ -282,6 +284,7 @@ describe("driveLinkCoordinator intent storage", () => {
     expect(deps.importFile).toHaveBeenCalledTimes(1);
     expect(deps.openNotebook).toHaveBeenCalledWith("local://file/file123", {
       focus: true,
+      pageId: "review",
     });
     expect(driveLinkCoordinator.getSnapshot().intents).toEqual([]);
     const { loadSharedNotebookTrustRecords } = await import(

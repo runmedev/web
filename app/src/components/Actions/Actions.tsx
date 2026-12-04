@@ -1,4 +1,5 @@
 import { CellPageMove, CellPageMoveContext } from './CellPageMove'
+import { openLinkedNotebookPage } from '../../lib/openLinkedNotebookPage'
 import { NotebookPageTabMenu } from './NotebookPageTabMenu'
 import { CELL_PAGE, notebookPages, resolvePage } from '../../lib/notebookPages'
 import {
@@ -1036,8 +1037,11 @@ export function Action({
               title: result.entry.name,
             })
             setCurrentDoc(result.localUri)
+            openLinkedNotebookPage(result.localUri, target.pageId)
           } else {
-            await driveLinkCoordinator.enqueue(target.notebookUri, 'manual')
+            await driveLinkCoordinator.enqueue(target.notebookUri, 'manual', {
+              pageId: target.pageId,
+            })
             const isPending = driveLinkCoordinator
               .getSnapshot()
               .intents.some((intent) => intent.remoteUri === target.notebookUri)
