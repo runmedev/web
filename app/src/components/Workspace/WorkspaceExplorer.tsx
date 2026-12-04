@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type FormEvent,
   type MouseEvent,
 } from "react";
 import {
@@ -16,7 +17,7 @@ import {
   type TreeApi,
 } from "react-arborist";
 import { ChevronRightIcon, ChevronDownIcon } from "@heroicons/react/20/solid";
-import { ArrowPathIcon, CloudArrowUpIcon, DocumentTextIcon, FolderIcon, FolderPlusIcon } from "@heroicons/react/24/outline";
+import { ArchiveBoxIcon, ArrowPathIcon, CloudArrowUpIcon, DocumentTextIcon, FolderIcon, FolderPlusIcon } from "@heroicons/react/24/outline";
 import useResizeObserver from "use-resize-observer";
 
 import { GoogleDrivePickerButton } from "./GoogleDrivePickerButton";
@@ -26,6 +27,19 @@ import {
   type WorkspaceRow,
   type WorkspaceFolderCandidate,
 } from "./workspaceTree";
+import {
+  projectWorkspaceCollections,
+  type TreeNode,
+  type TreeNodeType,
+} from "./workspaceCollections";
+import {
+  buildCollectionLink,
+  googleDocUrl,
+  GOOGLE_DOC_MIME_TYPE,
+  isCollectionReport,
+  type CollectionSelector,
+} from "../../lib/driveCollections";
+import { setDriveCollection } from "../../lib/driveTransfer";
 import { useWorkspace } from "../../contexts/WorkspaceContext";
 import { useNotebookStore } from "../../contexts/NotebookStoreContext";
 import { useFilesystemStore } from "../../contexts/FilesystemStoreContext";
@@ -45,6 +59,7 @@ import {
 } from "../../lib/shareLinks";
 import { showToast } from "../../lib/toast";
 import {
+  type DriveCollectionMembership,
   NotebookStoreItem,
   NotebookStoreItemType,
 } from "../../storage/notebook";
@@ -87,18 +102,15 @@ interface ContextMenuState {
   type: TreeNodeType;
   remoteUri?: string;
   parentUri?: string;
+  mimeType?: string;
+  collection?: CollectionSelector;
+  collectionLabel?: string;
   position: { x: number; y: number };
 }
 
-type TreeNodeType = NotebookStoreItemType | "placeholder";
-
-type TreeNode = {
-  uri: string;
-  name: string;
-  type: TreeNodeType;
-  remoteUri?: string;
-  parentUri?: string;
-  children?: TreeNode[];
+export type WorkspaceReportNavigation = {
+  openGoogleDoc: (uri: string) => void;
+  leaveReport: () => void;
 };
 
 function createPlaceholderNode(uri: string, label: string): TreeNode {
@@ -200,6 +212,7 @@ function createFileNode(
     name: item.name,
     type: NotebookStoreItemType.File,
     remoteUri: item.remoteUri,
+    mimeType: item.mimeType,
     parentUri: options?.parentUri,
   };
 }
@@ -247,32 +260,35 @@ function setChildrenForFolder(
   nodes: TreeNode[],
   folderUri: string,
   children: TreeNode[],
-  preserveDescendants = false,
+  childCollections?: Record<string, DriveCollectionMembership>,
 ): TreeNode[] {
   let changed = false;
   const next = nodes.map((node) => {
     if (node.uri === folderUri) {
       changed = true;
+      if (!childCollections) return { ...node, children };
+      // A parent refresh replaces its direct children. Retain the already
+      // loaded listing for folders with the same URI in the new result.
+      const previousFolders = new Map(
+        node.children?.filter((child) => child.type === NotebookStoreItemType.Folder)
+          .map((child) => [child.uri, child]),
+      );
       return {
         ...node,
-        children: preserveDescendants
-          ? children.map((child) => {
-              const previous = node.children?.find((entry) => entry.uri === child.uri);
-              return previous?.type === NotebookStoreItemType.Folder && child.type === NotebookStoreItemType.Folder
-                ? { ...child, children: previous.children }
-                : child;
-            })
-          : children,
+        childCollections,
+        children: children.map((child) => {
+          const previous = previousFolders.get(child.uri);
+          return previous && child.type === NotebookStoreItemType.Folder
+            ? { ...child, children: previous.children, childCollections: previous.childCollections }
+            : child;
+        }),
       };
     }
     if (node.children?.length) {
-      const updated = setChildrenForFolder(node.children, folderUri, children, preserveDescendants);
+      const updated = setChildrenForFolder(node.children, folderUri, children, childCollections);
       if (updated !== node.children) {
         changed = true;
-        return {
-          ...node,
-          children: updated,
-        };
+        return { ...node, children: updated };
       }
     }
     return node;
@@ -396,7 +412,11 @@ function EditableTreeNode({
 // in the workspace.
 // In addition to viewing Google Drive folders it also supports "local://" URIs
 // which are stored in the browser's IndexedDB.
-export function WorkspaceExplorer() {
+export function WorkspaceExplorer({
+  reportNavigation,
+}: {
+  reportNavigation?: WorkspaceReportNavigation;
+} = {}) {
   const { getItems, addItem, removeItem, persistenceError } = useWorkspace();
   const { store } = useNotebookStore();
   const { fsStore } = useFilesystemStore();
@@ -447,13 +467,18 @@ export function WorkspaceExplorer() {
 
   const [treeNodes, setTreeNodes] = useState<TreeNode[]>([]);
   // The scheduler reads current tree state through refs without restarting its timer.
-  const rows = useMemo(() => workspaceRows(treeNodes), [treeNodes]);
+  const rows = useMemo(
+    () => workspaceRows(projectWorkspaceCollections(treeNodes)),
+    [treeNodes],
+  );
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const listingRequests = useRef(new Map<string, number>());
   const syncing = useSyncExternalStore(explorerSync.subscribe, explorerSync.getSnapshot);
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [labelDraft, setLabelDraft] = useState<{ uri: string; folderUri: string; name: string; value: string } | null>(null);
+  const [savingLabel, setSavingLabel] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingEdit, setPendingEdit] = useState<string | { uri: string } | null>(null);
 
@@ -818,7 +843,9 @@ export function WorkspaceExplorer() {
           } else if (childMetadata?.type === NotebookStoreItemType.File) {
             if (
               folderMetadata.remoteUri &&
-              !isVisibleDocumentFile(childMetadata.name)
+              !isVisibleDocumentFile(childMetadata.name) &&
+              !(childMetadata.mimeType === GOOGLE_DOC_MIME_TYPE &&
+                folderMetadata.childCollections?.[childUri])
             ) {
               continue;
             }
@@ -830,6 +857,7 @@ export function WorkspaceExplorer() {
           }
         }
 
+        const childCollections = folderMetadata.childCollections ?? {};
         const nodes = childNodes.length
           ? childNodes
           : [createPlaceholderNode(uri, "Folder is empty")];
@@ -837,7 +865,7 @@ export function WorkspaceExplorer() {
         if (listingRequests.current.get(uri) !== request) return;
         setTreeNodes((prev) =>
           (folderMutationVersionsRef.current.get(uri) ?? 0) === mutationVersion
-            ? setChildrenForFolder(prev, uri, nodes, true)
+            ? setChildrenForFolder(prev, uri, nodes, childCollections)
             : setChildrenForFolder(
                 prev,
                 uri,
@@ -854,7 +882,7 @@ export function WorkspaceExplorer() {
                     .filter((addition) => addition.version > mutationVersion)
                     .map((addition) => addition.node),
                 ),
-                true,
+                childCollections,
               ),
         );
       } catch (error) {
@@ -927,6 +955,29 @@ export function WorkspaceExplorer() {
     }
   };
 
+  /** Save through the same Drive property API used by publishing scripts. */
+  async function handleSaveCollectionLabel(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!labelDraft || savingLabel) return;
+    setSavingLabel(true);
+    setErrorMessage(null);
+    try {
+      await ensureAccessToken({ interactive: true });
+      await setDriveCollection(labelDraft.uri, labelDraft.value);
+      setLabelDraft(null);
+      showToast({ message: "Collection label saved", tone: "success" });
+      await refreshFolder(labelDraft.folderUri);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error && (error.message === "The collection label is too long." || isDriveAuthorizationMessage(error.message))
+          ? error.message
+          : "Could not update the collection label. Check your Drive access and try again.",
+      );
+    } finally {
+      setSavingLabel(false);
+    }
+  }
+
   const handleFileOpen = useCallback(
     async (nodeData: TreeNode) => {
       if (!store) {
@@ -937,6 +988,13 @@ export function WorkspaceExplorer() {
         const item = await store.getMetadata(uri);
         if (!item) {
           console.error("Notebook metadata missing for", uri);
+          return;
+        }
+        if (item.mimeType === GOOGLE_DOC_MIME_TYPE) {
+          if (!item.remoteUri) throw new Error("Google Docs requires a Drive file.");
+          const { id, resourceKey } = parseDriveItem(item.remoteUri);
+          reportNavigation?.openGoogleDoc(googleDocUrl(id, resourceKey));
+          setErrorMessage(null);
           return;
         }
         if (isExcalidrawDocumentMetadata(item)) {
@@ -951,11 +1009,13 @@ export function WorkspaceExplorer() {
             requestedUri: remoteUri,
             mimeType: item.mimeType ?? EXCALIDRAW_MIME_TYPE,
           });
+          reportNavigation?.leaveReport();
           setCurrentDoc(item.uri);
           setErrorMessage(null);
           return;
         }
         const result = await openNotebook(item.uri, { name: item.name });
+        reportNavigation?.leaveReport();
         setCurrentDoc(result.localUri);
         setErrorMessage(null);
       } catch (error) {
@@ -965,7 +1025,7 @@ export function WorkspaceExplorer() {
         );
       }
     },
-    [openNotebook, setCurrentDoc, showDocument, store],
+    [openNotebook, reportNavigation, setCurrentDoc, showDocument, store],
   );
 
   const handleCreateExcalidrawDocument = useCallback(
@@ -1184,6 +1244,8 @@ function formatShortTimestamp(date: Date): string {
       const data = node.data;
       const isPlaceholder = data.type === "placeholder";
       const isFolder = data.type === NotebookStoreItemType.Folder;
+      const isCollection = data.type === "collection";
+      const parent = node.parent?.data.type === "collection" ? node.parent.parent : node.parent;
       const handleContextMenu = (event: MouseEvent) => {
         event.preventDefault();
         node.handleClick(event);
@@ -1192,12 +1254,15 @@ function formatShortTimestamp(date: Date): string {
         }
         setContextMenu({
           rowId: node.id,
-          parentRowId: node.parent?.id ?? "",
+          parentRowId: parent?.id ?? "",
           uri: data.uri,
           name: data.name,
           type: data.type,
           remoteUri: data.remoteUri,
-          parentUri: data.parentUri ?? node.parent?.data.uri,
+          parentUri: data.parentUri ?? parent?.data.uri,
+          mimeType: data.mimeType,
+          collection: data.collection,
+          collectionLabel: node.parent?.data.collection?.label,
           position: { x: event.clientX, y: event.clientY },
         });
       };
@@ -1210,10 +1275,10 @@ function formatShortTimestamp(date: Date): string {
           data-node-type={data.type}
           onContextMenu={handleContextMenu}
         >
-          {isFolder && (
+          {(isFolder || isCollection) && (
             <button
               type="button"
-              aria-label={node.isOpen ? "Collapse folder" : "Expand folder"}
+              aria-label={`${node.isOpen ? "Collapse" : "Expand"} ${isCollection ? "collection" : "folder"}`}
               className="flex h-5 w-5 items-center justify-center rounded hover:bg-nb-surface-2 focus:outline-none"
               onClick={(event) => {
                 event.stopPropagation();
@@ -1227,7 +1292,9 @@ function formatShortTimestamp(date: Date): string {
               )}
             </button>
           )}
-          {isFolder ? (
+          {isCollection ? (
+            <ArchiveBoxIcon className="h-4 w-4 text-nb-text-muted" aria-hidden="true" />
+          ) : isFolder ? (
             <FolderIcon className="h-4 w-4 text-nb-text-muted" />
           ) : data.type === NotebookStoreItemType.File ? (
             <DocumentTextIcon className="h-4 w-4 text-nb-text-faint" />
@@ -1248,6 +1315,19 @@ function formatShortTimestamp(date: Date): string {
               <span className="block truncate leading-5">
                 {data.name}
               </span>
+            </button>
+          ) : isCollection ? (
+            <button
+              type="button"
+              className="block min-w-0 flex-1 truncate text-left leading-5 hover:underline"
+              title={data.name}
+              aria-expanded={node.isOpen}
+              onClick={(event) => {
+                event.stopPropagation();
+                node.toggle();
+              }}
+            >
+              {data.name}
             </button>
           ) : (
             <span
@@ -1370,7 +1450,7 @@ function formatShortTimestamp(date: Date): string {
             renamedRemoteUri: renamedItem.remoteUri,
           },
         });
-        const parentUri = node.parent?.data.uri;
+        const parentUri = target.parentUri ?? node.parent?.data.uri;
         if (parentUri) {
           await fetchChildren(parentUri);
         }
@@ -1700,6 +1780,29 @@ function formatShortTimestamp(date: Date): string {
         </p>
       )}
 
+      {labelDraft && (
+        <form id="workspace-collection-label" className="space-y-2 p-2 text-sm" onSubmit={handleSaveCollectionLabel}>
+          <label className="block break-words" htmlFor="workspace-collection-label-input">
+            Collection label for {labelDraft.name}
+          </label>
+          <input
+            id="workspace-collection-label-input"
+            className="w-full rounded-nb-sm border border-nb-border bg-nb-surface px-2 py-1"
+            value={labelDraft.value}
+            onChange={(event) => {
+              const value = event.target.value;
+              setLabelDraft((draft) => draft ? { ...draft, value } : draft);
+            }}
+            placeholder="Leave blank to remove the label"
+            autoFocus
+          />
+          <div id="workspace-collection-label-actions" className="flex gap-2">
+            <button type="submit" className="rounded-nb-sm border border-nb-border px-2 py-1" disabled={savingLabel}>Save</button>
+            <button type="button" className="px-2 py-1" disabled={savingLabel} onClick={() => setLabelDraft(null)}>Cancel</button>
+          </div>
+        </form>
+      )}
+
       {treeNodes.length === 0 ? (
         <p className="text-sm text-nb-text-muted">
           No notebook locations have been configured yet.
@@ -1775,7 +1878,28 @@ function formatShortTimestamp(date: Date): string {
           }}
           onClick={(event) => event.stopPropagation()}
         >
-          {contextMenu.type === NotebookStoreItemType.File ? (
+          {contextMenu.collection && (
+            <button
+              type="button"
+              className="ctx-menu-item"
+              onClick={async () => {
+                setContextMenu(null);
+                try {
+                  await navigator.clipboard.writeText(buildCollectionLink(contextMenu.collection!));
+                  showToast({ message: "Collection link copied", tone: "success" });
+                } catch {
+                  showToast({ message: "Could not copy collection link", tone: "error" });
+                }
+              }}
+            >
+              Copy collection link
+            </button>
+          )}
+          {contextMenu.type === NotebookStoreItemType.File && contextMenu.mimeType === GOOGLE_DOC_MIME_TYPE ? (
+            <a className="ctx-menu-item" href={contextMenu.remoteUri} target="_blank" rel="noopener noreferrer" onClick={() => setContextMenu(null)}>
+              Open in Google Drive
+            </a>
+          ) : contextMenu.type === NotebookStoreItemType.File ? (
             <>
               {!contextMenu.remoteUri?.startsWith("fs://") && (
                 <button
@@ -2155,6 +2279,25 @@ function formatShortTimestamp(date: Date): string {
               )}
             </>
           ) : null}
+          {contextMenu.type === NotebookStoreItemType.File &&
+            contextMenu.parentUri && contextMenu.remoteUri && isDriveItemUri(contextMenu.remoteUri) &&
+            isCollectionReport(contextMenu.name, contextMenu.mimeType) && (
+            <button
+              type="button"
+              className="ctx-menu-item"
+              onClick={() => {
+                setLabelDraft({
+                  uri: contextMenu.remoteUri!,
+                  folderUri: contextMenu.parentUri!,
+                  name: contextMenu.name,
+                  value: contextMenu.collectionLabel ?? "",
+                });
+                setContextMenu(null);
+              }}
+            >
+              Edit collection label…
+            </button>
+          )}
         </div>
       )}
     </div>

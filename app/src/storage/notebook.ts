@@ -3,6 +3,14 @@ export enum NotebookStoreItemType {
   Folder = "folder",
 }
 
+/** Searchable Drive metadata used to group reports without opening their content. */
+export const DRIVE_COLLECTION_PROPERTY = "collection";
+
+export type DriveCollectionMembership = {
+  label: string;
+  createdTime: string;
+};
+
 export interface NotebookStoreItem {
   uri: string;
   name: string;
@@ -10,6 +18,10 @@ export interface NotebookStoreItem {
   children: string[];
   remoteUri?: string;
   mimeType?: string;
+  /** A report's membership returned by its upstream folder listing. */
+  driveCollection?: DriveCollectionMembership;
+  /** Sparse membership indexed by local child URI on a mirrored folder. */
+  childCollections?: Record<string, DriveCollectionMembership>;
   parents: string[];
 }
 

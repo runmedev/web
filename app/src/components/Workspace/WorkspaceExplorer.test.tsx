@@ -732,6 +732,54 @@ describe('WorkspaceExplorer current document handling', () => {
     })
   })
 
+  it('groups tagged Drive reports in Explorer and copies a selector-only link', async () => {
+    const folder = 'local://folder/drive'
+    const old = 'local://file/older'
+    const latest = 'local://file/latest'
+    const untagged = 'local://file/untagged'
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', Object.assign(Object.create(window.navigator), { clipboard: { writeText } }))
+    mocks.parseDriveItem.mockImplementation((uri: string) => ({ id: new URL(uri).pathname.split('/')[3] ?? 'reports' }))
+    mocks.store.getMetadata.mockImplementation(async (uri: string) => {
+      if (uri === folder) {
+        return {
+          uri, name: 'Reports', type: NotebookStoreItemType.Folder,
+          remoteUri: 'https://drive.google.com/drive/folders/reports',
+          children: [old, latest, untagged],
+          childCollections: {
+            [old]: { label: 'service_health', createdTime: '2026-12-01T00:00:00Z' },
+            [latest]: { label: 'service_health', createdTime: '2026-12-02T00:00:00Z' },
+          },
+        }
+      }
+      return {
+        uri, name: uri.split('/').at(-1) + '.runme', type: NotebookStoreItemType.File,
+        remoteUri: 'https://drive.google.com/file/d/' + uri.split('/').at(-1) + '/view',
+        parents: [folder],
+      }
+    })
+    try {
+      render(<WorkspaceExplorer />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Collapse folder' }))
+      const collection = await screen.findByRole('button', { name: 'service_health' })
+      const children = mocks.treeProps.data[0].children
+      expect(children.map((node: { name: string }) => node.name)).toEqual(['service_health', 'untagged.runme'])
+      expect(children[0].children.map((node: { uri: string }) => node.uri)).toEqual([latest, old])
+      const listingRequests = mocks.store.sync.mock.calls.length
+      fireEvent.click(collection)
+      expect(mocks.store.sync).toHaveBeenCalledTimes(listingRequests)
+      fireEvent.contextMenu(collection)
+      fireEvent.click(screen.getByRole('button', { name: 'Copy collection link' }))
+      const url = new URL(writeText.mock.calls[0][0])
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        query: "'reports' in parents",
+        collection: 'service_health',
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('uses the same creation order from a notebook context menu', async () => {
     mocks.workspaceItems = ['local://folder/drive']
     mocks.store.getMetadata.mockImplementation(async (uri: string) => {

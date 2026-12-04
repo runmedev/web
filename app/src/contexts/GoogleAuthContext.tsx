@@ -510,7 +510,8 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   // stored in refs instead of state. This keeps React from re-rendering whenever
   // these values change and also gives us stable references across function
   // calls.
-  const tokenInfoRef = useRef<AccessTokenInfo | null>(null)
+  // Children can request a cached token before the provider's effects run.
+  const tokenInfoRef = useRef<AccessTokenInfo | null>(tokenInfo)
   const tokenClientRef = useRef<TokenClient | null>(null)
   const oauthClientIdRef = useRef<string | null>(null)
   const oauthLoginHintRef = useRef<string | null>(null)

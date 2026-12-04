@@ -625,6 +625,7 @@ describe('SidePanelToolbar drive status button', () => {
 })
 
 describe('SidePanelContent', () => {
+
   beforeEach(() => {
     activePanelState = 'explorer'
     currentDocUri = null
