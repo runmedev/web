@@ -2116,6 +2116,7 @@ export function Action({
           <div
             className="overflow-hidden rounded-t-nb-md"
             data-cell-focus-role="editor"
+            data-code-cell-source=""
             hidden={hasWidgetOutput && !widgetEditing}
           >
             <Editor
@@ -4278,7 +4279,51 @@ function NotebookTabContent({
                   <div
                     key={`commented-cell-${refId}`}
                     id={`commented-cell-${refId}`}
-                    className="relative"
+                    className="relative focus-visible:outline-nb-accent"
+                    tabIndex={readOnly ? undefined : 0}
+                    role="group"
+                    aria-label={`Cell ${index + 1}`}
+                    aria-keyshortcuts={readOnly ? undefined : 'A B'}
+                    onKeyDown={(event) => {
+                      if (
+                        readOnly ||
+                        !isSelected ||
+                        event.altKey ||
+                        event.ctrlKey ||
+                        event.metaKey ||
+                        event.shiftKey ||
+                        event.repeat ||
+                        event.nativeEvent.isComposing
+                      )
+                        return
+                      const target = event.target
+                      if (!(target instanceof HTMLElement)) return
+                      // Monaco prevents default on every Escape, and stops propagation
+                      // when an editor command handles it (e.g. dismiss suggestions).
+                      if (
+                        event.key === 'Escape' &&
+                        target.closest('[data-code-cell-source]')
+                      ) {
+                        event.stopPropagation()
+                        event.currentTarget.focus()
+                        return
+                      }
+                      if (event.defaultPrevented) return
+                      // Only the frame and preview itself accept letter commands.
+                      // Nested editors, links, terminals and controls own their keys.
+                      if (
+                        target !== event.currentTarget &&
+                        target.id !== `markdown-rendered-${refId}` &&
+                        target.id !== `html-rendered-${refId}`
+                      )
+                        return
+                      const key = event.key.toLowerCase()
+                      if (key !== 'a' && key !== 'b') return
+                      event.preventDefault()
+                      event.stopPropagation()
+                      if (key === 'a') cellData.addBefore()
+                      else cellData.addAfter()
+                    }}
                   >
                     <CellPageMove
                       destinations={moveDestinations}

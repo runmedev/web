@@ -10,6 +10,15 @@ description: >-
 
 # Keyboard Shortcuts
 
+## Insert a code cell
+
+In an editable notebook, press **Tab** until the cell frame has focus, or press **Esc** in a code editor to focus its frame. Use either shortcut without Shift. While editing text, the letters type normally.
+
+| Focus | Keys | Action |
+| --- | --- | --- |
+| Cell frame or rendered Markdown or HTML preview | **A** | Insert a code cell immediately above the focused cell. |
+| Cell frame or rendered Markdown or HTML preview | **B** | Insert a code cell immediately below the focused cell. |
+
 ## Toggle a Markdown cell
 
 Click the rendered text of a Markdown cell, or press **Tab** until the cell has focus. Press **Esc** to edit its source. Press **Esc** again to render it and return focus to the rendered cell. Empty Markdown cells stay in the editor until you enter some text.
