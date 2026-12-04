@@ -22,11 +22,16 @@ export function DriveCollectionsButton({
       aria-label="Collections"
       aria-expanded={collection.open}
       aria-controls={collection.open ? 'drive-collections' : undefined}
-      title="Collections"
-      className={`side-btn ${collection.open ? 'side-btn-active' : 'side-btn-inactive'}`}
+      className={`group side-btn ${collection.open ? 'side-btn-active' : 'side-btn-inactive'} focus-visible:ring-2 focus-visible:ring-nb-accent`}
       onClick={collection.toggle}
     >
       <ArchiveBoxIcon className="h-5 w-5" aria-hidden="true" />
+      <span
+        aria-hidden="true"
+        className="side-tooltip group-focus-visible:opacity-100"
+      >
+        Browse report collections
+      </span>
     </button>
   )
 }
