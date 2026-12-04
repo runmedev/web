@@ -34,7 +34,10 @@ function escapeMarkdownLinkText(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/\[/g, '\\[').replace(/\]/g, '\\]')
 }
 
-export function buildNotebookShareUrl(remoteUri: string): string {
+export function buildNotebookShareUrl(
+  remoteUri: string,
+  pageId?: string
+): string {
   const trimmed = remoteUri.trim()
   if (!trimmed) {
     throw new Error('A notebook URI is required to build a share link')
@@ -42,6 +45,7 @@ export function buildNotebookShareUrl(remoteUri: string): string {
 
   const url = getShareBaseUrl()
   url.searchParams.set('doc', trimmed)
+  if (pageId) url.searchParams.set('page', pageId)
   return url.toString()
 }
 
@@ -88,6 +92,7 @@ export function parseNotebookCellFragment(hash: string): string | null {
 export type NotebookShareLinkTarget = {
   notebookUri: string
   cellRefId: string | null
+  pageId?: string
 }
 
 const RUNME_GATEWAY_HOSTNAME =
@@ -146,8 +151,10 @@ export function parseNotebookShareLink(
     if (!notebookUri) {
       return null
     }
+    const pageId = url.searchParams.get('page')
     return {
       notebookUri,
+      ...(pageId ? { pageId } : {}),
       cellRefId: parseNotebookCellFragment(url.hash),
     }
   } catch {
@@ -175,7 +182,10 @@ export function buildNotebookCellMarkdownLink(
   return `[${linkText}](${buildNotebookCellShareUrl(remoteUri, cellRefId)})`
 }
 
-export async function copyNotebookShareUrl(remoteUri: string): Promise<string> {
+export async function copyNotebookShareUrl(
+  remoteUri: string,
+  pageId?: string
+): Promise<string> {
   if (
     typeof window === 'undefined' ||
     !window.navigator?.clipboard?.writeText
@@ -183,7 +193,7 @@ export async function copyNotebookShareUrl(remoteUri: string): Promise<string> {
     throw new Error('Clipboard access is unavailable in this browser')
   }
 
-  const shareUrl = buildNotebookShareUrl(remoteUri)
+  const shareUrl = buildNotebookShareUrl(remoteUri, pageId)
   await window.navigator.clipboard.writeText(shareUrl)
   markOnboardingTaskComplete('share-notebook')
   return shareUrl
@@ -300,16 +310,25 @@ export function getNotebookShareTarget(
   return trimmedLocal
 }
 
-export function normalizeNotebookReferenceUri(reference: string): string {
+/** Unwrap pasted Markdown and encoded URLs before inspecting their targets. */
+function unwrapNotebookReference(reference: string): string {
   const unformatted = reference
     .trim()
     .replace(/^\*\*([\s\S]+)\*\*$/, '$1')
     .replace(/\\([:()])/g, '$1')
   const href = extractMarkdownLinkHref(unformatted) ?? unformatted
   // Decode only a fully encoded URI. Escapes inside an ordinary URL are data.
-  const trimmed = /^[a-z][a-z\d+.-]*%3a%2f%2f/i.test(href)
+  return /^[a-z][a-z\d+.-]*%3a%2f%2f/i.test(href)
     ? decodeURIComponent(href)
     : href
+}
+
+/** Pasting explicitly opens the reference in this workspace, even from a different Runme host. */
+export function parsePastedNotebookReference(reference: string): {
+  notebookUri: string
+  pageId?: string
+} {
+  const trimmed = unwrapNotebookReference(reference)
   if (!trimmed) {
     throw new Error('A notebook reference is required')
   }
@@ -318,11 +337,18 @@ export function normalizeNotebookReferenceUri(reference: string): string {
     const url = new URL(trimmed)
     const doc = url.searchParams.get('doc')?.trim()
     if (doc) {
-      return doc
+      return {
+        notebookUri: doc,
+        pageId: url.searchParams.get('page') || undefined,
+      }
     }
   } catch {
     // Not a URL; return the trimmed local/fs/Drive reference as-is.
   }
 
-  return trimmed
+  return { notebookUri: trimmed }
+}
+
+export function normalizeNotebookReferenceUri(reference: string): string {
+  return parsePastedNotebookReference(reference).notebookUri
 }

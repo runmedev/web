@@ -1,3 +1,4 @@
+import { openLinkedNotebookPage } from '../lib/openLinkedNotebookPage'
 import { useEffect } from 'react'
 import { useCurrentDoc } from '../contexts/CurrentDocContext'
 import { useNotebookContext } from '../contexts/NotebookContext'
@@ -24,6 +25,7 @@ function isNotebookDocParam(uri: string): boolean {
 function clearDocParam(): void {
   const nextUrl = new URL(window.location.href)
   nextUrl.searchParams.delete('doc')
+  nextUrl.searchParams.delete('page')
   window.history.replaceState(
     null,
     '',
@@ -95,6 +97,7 @@ export function CurrentDocInitializer() {
           })
           setCurrentDoc(result.localUri)
           clearDocParam()
+          openLinkedNotebookPage(result.localUri, params.get('page'))
         } catch (error) {
           console.error('Failed to open notebook from URL', error)
         }

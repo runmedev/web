@@ -66,11 +66,11 @@ describe('Open notebook link', () => {
             <OpenNotebookLink />
           </Theme>
         )
-        fireEvent.click(
-          screen.getByRole('button', { name: 'Open notebook' })
-        )
+        fireEvent.click(screen.getByRole('button', { name: 'Open notebook' }))
         fireEvent.change(screen.getByRole('combobox'), {
-          target: { value: drive },
+          target: {
+            value: `${window.location.origin}/?doc=${encodeURIComponent(drive)}&page=recovery`,
+          },
         })
         fireEvent.click(screen.getByRole('button', { name: 'Open' }))
         await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -78,7 +78,9 @@ describe('Open notebook link', () => {
           expect(focus).toHaveBeenCalledWith(uri)
           expect(enqueue).not.toHaveBeenCalled()
         } else {
-          expect(enqueue).toHaveBeenCalledWith(drive)
+          expect(enqueue).toHaveBeenCalledWith(drive, 'manual', {
+            pageId: 'recovery',
+          })
           expect(focus).not.toHaveBeenCalled()
         }
       } finally {
@@ -128,9 +130,7 @@ describe('Open notebook link', () => {
             <OpenNotebookLink />
           </Theme>
         )
-        fireEvent.click(
-          screen.getByRole('button', { name: 'Open notebook' })
-        )
+        fireEvent.click(screen.getByRole('button', { name: 'Open notebook' }))
         const field = screen.getByRole('combobox')
         fireEvent.change(field, { target: { value: '[ops]' } })
         await screen.findByRole('option', { name: /alerts.runme/ })
@@ -180,12 +180,16 @@ describe('Open notebook link', () => {
     fireEvent.change(input, {
       target: {
         value:
-          '[Notes](https://old.example/?doc=' + encodeURIComponent(drive) + ')',
+          '[Notes](https://old.example/?doc=' +
+          encodeURIComponent(drive) +
+          '&page=recovery)',
       },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Open' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(enqueue).toHaveBeenCalledWith(drive)
+    expect(enqueue).toHaveBeenCalledWith(drive, 'manual', {
+      pageId: 'recovery',
+    })
     enqueue.mockRestore()
   })
 })

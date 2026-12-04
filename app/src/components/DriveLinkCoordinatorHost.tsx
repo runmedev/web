@@ -1,3 +1,4 @@
+import { openLinkedNotebookPage } from "../lib/openLinkedNotebookPage";
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 
@@ -45,13 +46,17 @@ export function DriveLinkCoordinatorHost() {
       addWorkspaceItem: addItem,
       removeWorkspaceItem: removeItem,
       getWorkspaceItems: getItems,
-      openNotebook: async (localUri: string, options?: { focus?: boolean }) => {
+      openNotebook: async (
+        localUri: string,
+        options?: { focus?: boolean; pageId?: string },
+      ) => {
         const result = await openNotebook(localUri);
         if (options?.focus !== false) {
           showDocument(result.localUri, {
             title: result.entry.name,
           });
           setCurrentDoc(result.localUri);
+          openLinkedNotebookPage(result.localUri, options?.pageId);
         }
       },
     });

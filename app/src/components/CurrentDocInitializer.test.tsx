@@ -2,6 +2,8 @@
 import { render, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { getWorkspaceDocumentController } from '../lib/workspaceDocuments/workspaceDocumentController'
+import { notebookPageUri } from '../lib/workspaceDocuments/workspaceDocumentTypes'
 import { CurrentDocInitializer } from './CurrentDocInitializer'
 
 const mocks = vi.hoisted(() => ({
@@ -110,6 +112,28 @@ describe('CurrentDocInitializer', () => {
     })
     expect(window.location.search).toBe('?existing=1')
     expect(window.location.hash).toBe('#section')
+  })
+
+  it('opens a page against the resolved local URI and consumes its URL parameters', async () => {
+    const uri = 'local://file/mirror'
+    const url = new URL(window.location.href)
+    url.searchParams.set('doc', 'fs://workspace/example.json')
+    url.searchParams.set('page', 'recovery')
+    window.history.replaceState(null, '', url)
+    mocks.getStore.mockReturnValue({})
+    mocks.openNotebook.mockResolvedValue({
+      localUri: uri,
+      entry: { name: 'Example' },
+    })
+    render(<CurrentDocInitializer />)
+    await waitFor(() =>
+      expect(
+        getWorkspaceDocumentController()
+          .getSnapshot()
+          .documents.some((doc) => doc.uri === notebookPageUri(uri, 'recovery'))
+      ).toBe(true)
+    )
+    expect(window.location.search).toBe('')
   })
 
   it('opens the runner status document from a doc param', async () => {
