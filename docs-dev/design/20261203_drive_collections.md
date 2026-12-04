@@ -26,7 +26,7 @@ Clearing the label removes membership. Moving the report changes its collection 
 
 ## File Explorer
 
-Request `properties` and `createdTime` on the existing paginated Drive folder listing. Keep a sparse map from local child URI to label and creation time alongside the mirrored child list. A successful refresh replaces the list and map together. Cached folders can still show their last known grouping offline. Older mirrors populate the map on their next successful refresh.
+File Explorer uses its existing Drive folder listing to group reports. The listing includes the collection label and creation time for each tagged report. Runme stores those fields by local file URI and saves them with the folder’s child list after each successful refresh. That cached information lets Explorer show the last known collections offline. Folders saved before this change gain collection metadata on their next successful refresh.
 
 Group immediate children in one pass by exact label when projecting Explorer rows. Sort each group by Drive `createdTime` descending, breaking ties by file ID. Editing an older report leaves its position intact. The rendered rows use stable identities derived from the folder and label. Expanding a collection reveals members already present in the folder listing. It performs no Drive request or report-content download.
 
