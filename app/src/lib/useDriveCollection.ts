@@ -38,10 +38,6 @@ export function useDriveCollection() {
   const notebookUri =
     parseNotebookPageUri(currentDoc ?? '')?.notebookUri ?? currentDoc
 
-  const [visibility, setVisibility] = useState<{
-    scope: string
-    open: boolean
-  }>()
   const [saving, setSaving] = useState(false)
   const hasSelector = params.has('collection') || params.has('collectionFolder')
   const fromLink = collectionSelector(
@@ -121,12 +117,20 @@ export function useDriveCollection() {
     }
   }, [requestedKey, requestedUri, currentUri])
 
-  const scope =
-    hasSelector || reportParam !== null
-      ? params.toString()
-      : (notebookUri ?? '')
-  const defaultOpen = hasSelector || reportParam !== null || Boolean(selector)
-  const open = visibility?.scope === scope ? visibility.open : defaultOpen
+  const explicitReport = hasSelector || reportParam !== null
+  // Open the shared panel when a new report context is entered. Edition changes
+  // and repeated query results keep the user's current panel selection.
+  const autoOpenKey = hasSelector
+    ? JSON.stringify([
+        'selector',
+        params.get('collectionFolder'),
+        params.get('collection'),
+      ])
+    : reportParam !== null
+      ? JSON.stringify(['report', reportParam])
+      : selector
+        ? JSON.stringify(['notebook', notebookUri, selector])
+        : null
   const labelUri = nativeReport?.uri ?? currentUri
   const editingSelectedNative = hasSelector && !!nativeReport
   const nativeMetadata = useQuery({
@@ -157,7 +161,6 @@ export function useDriveCollection() {
     const next = collectionSearch(params, target || undefined)
     next.delete('doc')
     if (direct) next.set('report', direct)
-    setVisibility(undefined)
     setParams(next)
     return true
   }
@@ -175,14 +178,9 @@ export function useDriveCollection() {
     setParams(next)
   }
 
-  /** Close explicit collection navigation or hide the automatic sidebar for this document. */
-  function toggle() {
-    if (open && (hasSelector || reportParam !== null)) {
-      setParams(collectionSearch(params))
-      setVisibility({ scope: notebookUri ?? '', open: false })
-    } else {
-      setVisibility({ scope, open: !open })
-    }
+  /** Leave an explicit report view without changing the sidebar selection. */
+  function leaveReport() {
+    setParams(collectionSearch(params))
   }
 
   /** Copy a selector-only link that resolves the newest accessible edition on open. */
@@ -233,8 +231,9 @@ export function useDriveCollection() {
   return {
     drive,
     identity: JSON.stringify(identity),
-    open,
-    toggle,
+    autoOpenKey,
+    explicitReport,
+    leaveReport,
     openTarget,
     selectEdition,
     copyLatest,
@@ -258,8 +257,7 @@ export function useDriveCollection() {
     failed:
       (Boolean(selector) && editions.isError) ||
       Boolean(directReport && metadata.isError),
-    showCollectionScreen:
-      (hasSelector || reportParam !== null) && !selected && !nativeReport,
+    showCollectionScreen: explicitReport && !selected && !nativeReport,
     refresh: () => {
       void (selector ? editions.refetch() : metadata.refetch())
     },

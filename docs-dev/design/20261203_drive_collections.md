@@ -1,6 +1,6 @@
 # Drive collections for recurring reports
 
-A collection groups dated reports that readers can browse in Runme. Opening a collection link shows the newest accessible edition and keeps earlier editions in a sidebar. Publishers create one Drive file per edition and apply the same collection label to each file.
+A collection groups dated reports that readers can browse in Runme. Opening a collection link shows the newest accessible edition and keeps earlier editions in Runme’s shared left sidebar. Publishers create one Drive file per edition and apply the same collection label to each file.
 
 ## Membership and ordering
 
@@ -16,7 +16,7 @@ Order editions by Drive `createdTime` descending and use file ID as a stable tie
 
 ## Navigation and links
 
-A Drive-backed notebook with a label opens the sidebar for its parent folder and highlights the notebook. Open a native Google Doc from the Collections panel to read it and discover its collection. The label field is available to editors of files in a folder. Local-only notebooks can still use the Collections toolbar button to open a Drive selector.
+A Drive-backed notebook with a label opens Collections in the shared sidebar for its parent folder and highlights the notebook. Open a native Google Doc from the Collections panel to read it and discover its collection. The label field is available to editors of files in a folder. Local-only notebooks can still use the Collections toolbar button to open a Drive selector.
 
 ```text
 /?collectionFolder=<id>&collection=service-health-report

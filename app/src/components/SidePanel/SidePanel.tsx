@@ -1,6 +1,7 @@
 import {
   ChatBubbleLeftIcon,
   BookOpenIcon,
+  ArchiveBoxIcon,
   CommandLineIcon,
   FolderIcon,
   DocumentTextIcon,
@@ -241,7 +242,7 @@ function OpenDocumentsPanel() {
   )
 }
 
-export function SidePanelToolbar({ collectionButton }: { collectionButton?: ReactNode } = {}) {
+export function SidePanelToolbar() {
   const versionAttention = useReleaseAttention()
   // This mounted toolbar provides the Information entry point and update badge
   // even when notebook storage is unavailable. Release its UI ownership on
@@ -489,7 +490,21 @@ export function SidePanelToolbar({ collectionButton }: { collectionButton?: Reac
           <FolderIcon className="h-5 w-5" />
           <span className={tooltipBase}>File Explorer</span>
         </button>
-        {collectionButton}
+        <button
+          type="button"
+          className={`${sideButtonBase} ${activePanel === 'collections' ? sideButtonActive : sideButtonInactive} focus-visible:ring-2 focus-visible:ring-nb-accent`}
+          aria-pressed={activePanel === 'collections'}
+          aria-label="Collections"
+          onClick={() => togglePanel('collections')}
+        >
+          <ArchiveBoxIcon className="h-5 w-5" aria-hidden="true" />
+          <span
+            aria-hidden="true"
+            className={`${tooltipBase} group-focus-visible:opacity-100`}
+          >
+            Browse report collections
+          </span>
+        </button>
         <button
           type="button"
           data-tour-id="left-nav.open-documents"
@@ -759,11 +774,16 @@ export function SidePanelToolbar({ collectionButton }: { collectionButton?: Reac
   )
 }
 
-export function SidePanelContent() {
+export function SidePanelContent({
+  collections,
+}: {
+  collections?: ReactNode
+} = {}) {
   const { activePanel } = useSidePanel()
 
   return (
     <div className="relative h-full min-h-0 w-full">
+      {activePanel === 'collections' && collections}
       {activePanel === 'keyvault' && <KeyVaultPanel />}
       {activePanel === 'grader' && <SuggestionGraderSettings />}
       <div

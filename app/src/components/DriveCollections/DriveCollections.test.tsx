@@ -51,7 +51,9 @@ function TestPage() {
       <button onClick={() => navigate(-1)}>Back</button>
       <output aria-label="Location">{location.search}</output>
       <output aria-label="Preview">{collection.nativeReport?.name}</output>
-      {collection.open && <DriveCollectionsPanel collection={collection} />}
+      {collection.autoOpenKey && (
+        <DriveCollectionsPanel collection={collection} />
+      )}
     </>
   )
 }

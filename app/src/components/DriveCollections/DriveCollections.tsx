@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArchiveBoxIcon } from '@heroicons/react/24/outline'
 import type { useDriveCollection } from '../../lib/useDriveCollection'
 import type { DriveNotebookStore } from '../../storage/drive'
 
@@ -9,32 +8,6 @@ const inputStyle =
   'w-full rounded-nb-sm border border-nb-border bg-white px-2 py-1.5'
 const actionStyle =
   'rounded-nb-sm border border-nb-border px-2 py-1 hover:bg-nb-surface-3 focus-visible:ring-2 focus-visible:ring-nb-accent disabled:opacity-50'
-
-/** Open collections from the same toolbar as Explorer and Open Documents. */
-export function DriveCollectionsButton({
-  collection,
-}: {
-  collection: CollectionState
-}) {
-  return (
-    <button
-      type="button"
-      aria-label="Collections"
-      aria-expanded={collection.open}
-      aria-controls={collection.open ? 'drive-collections' : undefined}
-      className={`group side-btn ${collection.open ? 'side-btn-active' : 'side-btn-inactive'} focus-visible:ring-2 focus-visible:ring-nb-accent`}
-      onClick={collection.toggle}
-    >
-      <ArchiveBoxIcon className="h-5 w-5" aria-hidden="true" />
-      <span
-        aria-hidden="true"
-        className="side-tooltip group-focus-visible:opacity-100"
-      >
-        Browse report collections
-      </span>
-    </button>
-  )
-}
 
 /** Label edits are scoped to the file shown when this form mounts. */
 function LabelForm({ collection }: { collection: CollectionState }) {
@@ -102,11 +75,16 @@ export function DriveCollectionsPanel({
     <aside
       id="drive-collections"
       aria-label="Collections"
-      className="h-full w-64 max-w-[40vw] shrink-0 space-y-3 overflow-auto border-r border-nb-border bg-nb-surface p-3 text-sm"
+      className="h-full w-full space-y-3 overflow-auto p-3 text-sm"
     >
       <h2 className="font-semibold">
         {collection.selector?.label ?? 'Collections'}
       </h2>
+      {collection.explicitReport && !collection.nativeReport && (
+        <button className={actionStyle} onClick={collection.leaveReport}>
+          Back to workspace
+        </button>
+      )}
       {!collection.connected && (
         <button
           className={actionStyle}
@@ -237,9 +215,11 @@ export function DriveCollectionsPanel({
 export function GoogleReportPreview({
   drive,
   report,
+  onClose,
 }: {
   drive: DriveNotebookStore
   report: { uri: string; name: string }
+  onClose: () => void
 }) {
   const [preview, setPreview] = useState<{ uri: string; url: string | null }>()
   const { uri, name } = report
@@ -271,14 +251,17 @@ export function GoogleReportPreview({
     >
       <header className="flex items-center justify-between gap-3 border-b border-nb-border p-3">
         <h1 className="break-words font-semibold">{name}</h1>
-        <a
-          className="shrink-0 underline"
-          href={uri}
-          target="_blank"
-          rel="noreferrer"
+        <div
+          id="google-report-actions"
+          className="flex flex-wrap items-center gap-3"
         >
-          Open in Google Docs
-        </a>
+          <a className="underline" href={uri} target="_blank" rel="noreferrer">
+            Open in Google Docs
+          </a>
+          <button className={actionStyle} onClick={onClose}>
+            Back to workspace
+          </button>
+        </div>
       </header>
       {preview?.uri !== uri ? (
         <p className="p-3" role="status">

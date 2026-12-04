@@ -1,6 +1,5 @@
 import Actions from '../Actions/Actions'
 import {
-  DriveCollectionsButton,
   DriveCollectionsPanel,
   GoogleReportPreview,
 } from '../DriveCollections/DriveCollections'
@@ -44,7 +43,11 @@ export default function MainPage() {
   )
   const restarting =
     recovery.phase === 'preparing' || recovery.phase === 'restarting'
-  const { activePanel } = useSidePanel()
+  const { activePanel, setPanel } = useSidePanel()
+  const { autoOpenKey } = collection
+  useEffect(() => {
+    if (autoOpenKey) setPanel('collections')
+  }, [autoOpenKey, setPanel])
   const sidePanelVisible = Boolean(activePanel)
 
   return (
@@ -61,11 +64,7 @@ export default function MainPage() {
             className="flex h-full flex-col bg-nb-surface border-r border-nb-border"
             style={{ width: TOOLBAR_WIDTH }}
           >
-            <SidePanelToolbar
-              collectionButton={
-                <DriveCollectionsButton collection={collection} />
-              }
-            />
+            <SidePanelToolbar />
           </div>
           <div
             id="sidepanel-column"
@@ -76,9 +75,10 @@ export default function MainPage() {
               width: sidePanelVisible ? SIDE_PANEL_WIDTH : 0,
             }}
           >
-            <SidePanelContent />
+            <SidePanelContent
+              collections={<DriveCollectionsPanel collection={collection} />}
+            />
           </div>
-          {collection.open && <DriveCollectionsPanel collection={collection} />}
           <div
             id="content-area"
             className={`flex h-full flex-1 min-w-0 flex-col ${
@@ -119,6 +119,7 @@ export default function MainPage() {
                   ])}
                   drive={collection.drive}
                   report={collection.nativeReport}
+                  onClose={collection.leaveReport}
                 />
               )}
             </div>
