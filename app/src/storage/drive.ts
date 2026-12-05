@@ -17,6 +17,7 @@ import {
 import { parser_pb } from '../runme/client'
 import {
   type ConflictResult,
+  DRIVE_COLLECTION_PROPERTY,
   NotebookStoreItem,
   NotebookStoreItemType,
 } from './notebook'
@@ -396,7 +397,8 @@ interface DriveFilesClient {
     resourceKeyHeaders?: Record<string, string>
   ): Promise<DriveDoc>
   get(
-    request: Record<string, unknown>
+    request: Record<string, unknown>,
+    headers?: Record<string, string>
   ): Promise<{ body?: string; result?: unknown }>
   readVersionMetadata(
     fileId: string,
@@ -861,7 +863,8 @@ export class FetchDriveFilesClient implements DriveFilesClient {
   }
 
   get(
-    request: Record<string, unknown>
+    request: Record<string, unknown>,
+    headers?: Record<string, string>
   ): Promise<{ body?: string; result?: unknown }> {
     const fileId = String(request.fileId ?? '')
     return this.request(
@@ -874,6 +877,7 @@ export class FetchDriveFilesClient implements DriveFilesClient {
           )
         ),
         expectText: request.alt === 'media',
+        headers,
       }
     )
   }
@@ -1210,7 +1214,7 @@ function driveResourceKeysHeaders(
 }
 
 /** Creates the Drive header required to dereference one resource-key URL. */
-function driveResourceKeyHeaders(
+export function driveResourceKeyHeaders(
   item: Pick<DriveItem, 'id' | 'resourceKey'>
 ): Record<string, string> {
   return driveResourceKeysHeaders([item])
@@ -2501,10 +2505,13 @@ export class DriveNotebookStore {
           orderBy: 'name',
           pageSize: 1000,
           pageToken,
-          fields: 'nextPageToken,files(id,name,mimeType,resourceKey)',
+          fields: 'nextPageToken,incompleteSearch,files(id,name,mimeType,resourceKey,createdTime,properties)',
         },
         driveResourceKeyHeaders(item)
       )
+      if (response.incompleteSearch) {
+        throw new Error('Google Drive returned an incomplete folder listing.')
+      }
       files.push(...response.files)
       pageToken = response.nextPageToken
     } while (pageToken)
@@ -2515,6 +2522,7 @@ export class DriveNotebookStore {
 
     return validFiles.map((file) => {
       const isFolder = file.mimeType === DRIVE_FOLDER_MIME_TYPE
+      const label = file.properties?.[DRIVE_COLLECTION_PROPERTY]
       return {
         uri: isFolder
           ? driveFolderUrl(file.id, file.resourceKey)
@@ -2528,6 +2536,9 @@ export class DriveNotebookStore {
           ? driveFolderUrl(file.id, file.resourceKey)
           : driveFileUrl(file.id, file.resourceKey),
         mimeType: file.mimeType,
+        ...(typeof label === 'string' && label.trim() && !isFolder
+          ? { driveCollection: { label, createdTime: optionalString(file.createdTime) ?? '' } }
+          : {}),
         parents: [],
       }
     })
@@ -3055,6 +3066,52 @@ export class DriveNotebookStore {
       resourceKey,
     })
     return extractBody(response)
+  }
+
+  /** Read lightweight Drive metadata for collection membership and folder scope. */
+  async getFileFields(uri: string): Promise<DriveDoc & {
+    capabilities?: { canEdit?: boolean }
+  }> {
+    const item = parseDriveItem(uri)
+    const client = await this.getFilesClient()
+    const response = await client.get(
+      {
+        fileId: item.id,
+        supportsAllDrives: true,
+        fields: 'id,name,mimeType,parents,driveId,properties,trashed,capabilities(canEdit)',
+      },
+      driveResourceKeyHeaders(item)
+    )
+    return (response.result ?? {}) as DriveDoc & {
+      capabilities?: { canEdit?: boolean }
+    }
+  }
+
+  /** Update one searchable file property without modifying document content. */
+  async updateFileProperty(
+    uri: string,
+    key: string,
+    value: string | null
+  ): Promise<void> {
+    const { id, resourceKey } = parseDriveItem(uri)
+    const client = await this.getFilesClient()
+    await client.setPublicProperty(id, key, value, resourceKey)
+  }
+
+  /** Export a native Google Doc for the read-only report preview. */
+  async exportDocumentPdf(uri: string, signal: AbortSignal): Promise<Blob> {
+    const item = parseDriveItem(uri)
+    const mimeType = 'application/pdf'
+    const response = await this.resourceFetch(
+      driveApiUrl(`/drive/v3/files/${encodeURIComponent(item.id)}/export`, {
+        mimeType,
+      }),
+      { signal, headers: driveResourceKeyHeaders(item) }
+    )
+    if (!response.ok) throw await driveErrorFromResponse(response, 'download')
+    const pdf = await response.blob()
+    if (pdf.type !== mimeType) throw new Error('Google Drive did not return a PDF.')
+    return pdf
   }
 
   async getMetadata(uri: string): Promise<NotebookStoreItem | null> {

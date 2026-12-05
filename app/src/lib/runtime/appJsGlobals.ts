@@ -49,6 +49,7 @@ import {
   moveDriveFileToTrash,
   saveNotebookAsDriveCopy,
   searchDriveFiles,
+  setDriveCollection,
   updateDriveFileBytes,
 } from '../driveTransfer'
 import { explorerSync } from '../explorerSync'
@@ -2116,6 +2117,7 @@ export function createAppJsGlobals({
         emitLine(sendOutput, `Found ${result.files.length} Drive item(s)`)
         return result
       },
+      setCollection: setDriveCollection,
       create: async (folder: string, name: string) => {
         const id = await createDriveFile(folder, name)
         emitLine(sendOutput, `Created Drive file ${id}`)
@@ -2230,6 +2232,7 @@ export function createAppJsGlobals({
         return [
           'drive.list(folder)            - List Drive items in a folder',
           'drive.search(request)         - Run a Google Drive files.list request with native q/list parameters',
+          'drive.setCollection(fileIdOrUri, labelOrNull) - Set or clear the collection label on a Drive report',
           'drive.authorize(options?)      - Start a fresh Google Drive OAuth flow; options: { mode?, prompt? }',
           'drive.refreshAuth(options?)    - Alias for drive.authorize(options?)',
           'drive.create(folder, name)     - Create a Drive file in folder; returns file id',

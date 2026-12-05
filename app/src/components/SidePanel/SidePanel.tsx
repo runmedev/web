@@ -26,7 +26,7 @@ import {
 
 import OpenNotebookLink from './OpenNotebookLink'
 import NotebookOutlinePanel from './NotebookOutlinePanel'
-import WorkspaceExplorer from '../Workspace/WorkspaceExplorer'
+import WorkspaceExplorer, { type WorkspaceReportNavigation } from '../Workspace/WorkspaceExplorer'
 import DocumentationExplorer from '../Documentation/DocumentationExplorer'
 import {
   getBrowserAdapter,
@@ -757,7 +757,11 @@ export function SidePanelToolbar() {
   )
 }
 
-export function SidePanelContent() {
+export function SidePanelContent({
+  reportNavigation,
+}: {
+  reportNavigation?: WorkspaceReportNavigation
+} = {}) {
   const { activePanel } = useSidePanel()
 
   return (
@@ -768,7 +772,7 @@ export function SidePanelContent() {
         className={`h-full min-h-0 w-full ${activePanel === 'explorer' ? 'flex' : 'hidden'}`}
         aria-hidden={activePanel !== 'explorer'}
       >
-        <WorkspaceExplorer />
+        <WorkspaceExplorer reportNavigation={reportNavigation} />
       </div>
       <div
         className={`h-full min-h-0 w-full ${activePanel === 'documentation' ? 'flex' : 'hidden'}`}

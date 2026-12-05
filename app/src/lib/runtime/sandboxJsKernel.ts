@@ -158,6 +158,7 @@ const DEFAULT_SANDBOX_ALLOWED_METHODS = [
   'drive.refreshAuth',
   'drive.list',
   'drive.search',
+  'drive.setCollection',
   'drive.create',
   'drive.update',
   'drive.saveAsCurrentNotebook',
@@ -615,6 +616,7 @@ export function buildSandboxSrcDoc(options: {
           refreshAuth: (options) => hostCall("drive.refreshAuth", [options]),
           list: (folder) => hostCall("drive.list", [folder]),
           search: (request) => hostCall("drive.search", [request]),
+          setCollection: (file, label) => hostCall("drive.setCollection", [file, label]),
           create: (folder, name) => hostCall("drive.create", [folder, name]),
           createNotebook: (folder, name, options) =>
             hostCall("drive.createNotebook", [folder, name, options]),
@@ -626,6 +628,7 @@ export function buildSandboxSrcDoc(options: {
             consoleProxy.log("drive.refreshAuth({ mode?, prompt? })");
             consoleProxy.log("drive.list(folderIdOrUri)");
             consoleProxy.log("drive.search(filesListRequest)");
+            consoleProxy.log("drive.setCollection(fileIdOrUri, labelOrNull)");
             consoleProxy.log("drive.create(folderIdOrUri, name)");
             consoleProxy.log("drive.createNotebook(folderIdOrUri, name, { cells? })");
             consoleProxy.log("drive.update(fileIdOrUri, bytes)");

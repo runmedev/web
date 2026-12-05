@@ -139,7 +139,7 @@ import {
   type IpynbShadowStorage,
   createDefaultIpynbShadowStorage,
 } from './ipynbShadows'
-import { NotebookStoreItem, NotebookStoreItemType } from './notebook'
+import { NotebookStoreItem, NotebookStoreItemType, type DriveCollectionMembership } from './notebook'
 import {
   type OperationLogRef,
   type OperationLogSnapshot,
@@ -420,6 +420,8 @@ export interface LocalFolderRecord {
    * ordering stable and allows quick traversal when rendering the notebook tree.
    */
   children: string[]
+  /** Drive labels and creation times from the same listing as folder membership. */
+  childCollections?: Record<string, DriveCollectionMembership>
   /**
    * Children attached by a direct Drive create but not yet observed in a Drive
    * folder listing. A stale eventual-consistency response must not remove them.
@@ -1833,7 +1835,8 @@ export class LocalNotebooks extends Dexie {
 
   private async mutateFolderChildren(
     folderId: string,
-    mutate: (children: string[]) => string[]
+    mutate: (children: string[]) => string[],
+    addedCollection?: { uri: string; membership: DriveCollectionMembership }
   ): Promise<void> {
     const initial = await this.folders.get(folderId)
     if (!initial) {
@@ -1848,6 +1851,14 @@ export class LocalNotebooks extends Dexie {
         throw new Error(`Local folder record not found for ${folderId}`)
       }
       const nextChildren = mutate([...current.children])
+      const childCollections = { ...current.childCollections }
+      if (addedCollection) childCollections[addedCollection.uri] = addedCollection.membership
+      if (current.childCollections || addedCollection) {
+        const memberUris = new Set(nextChildren)
+        for (const child of Object.keys(childCollections)) {
+          if (!memberUris.has(child)) delete childCollections[child]
+        }
+      }
       const nextProvisionalChildren = (
         current.provisionalChildren ?? []
       ).filter((childUri) => nextChildren.includes(childUri))
@@ -1859,6 +1870,7 @@ export class LocalNotebooks extends Dexie {
       )
       await this.folders.update(folderId, {
         children: nextChildren,
+        ...(current.childCollections || addedCollection ? { childCollections } : {}),
         provisionalChildren: nextProvisionalChildren,
         provisionalChildrenAttachedAt: nextProvisionalChildrenAttachedAt,
         lastSynced: nowIsoString(),
@@ -1962,6 +1974,7 @@ export class LocalNotebooks extends Dexie {
       throw error
     }
     const childUris: string[] = []
+    const childCollections: Record<string, DriveCollectionMembership> = {}
 
     for (const item of items) {
       if (item.type === NotebookStoreItemType.File) {
@@ -1969,6 +1982,7 @@ export class LocalNotebooks extends Dexie {
           mimeType: item.mimeType,
         })
         childUris.push(localUri)
+        if (item.driveCollection) childCollections[localUri] = item.driveCollection
         if (recursive && isFilesystemUri(remoteUri)) this.enqueueSync(localUri, true)
       } else if (item.type === NotebookStoreItemType.Folder) {
         const localFolderUri = recursive
@@ -2026,6 +2040,7 @@ export class LocalNotebooks extends Dexie {
     await this.folders.update(folderId, {
       name: resolvedName,
       children: childUris,
+      childCollections,
       provisionalChildren,
       provisionalChildrenAttachedAt,
     })
@@ -2309,6 +2324,7 @@ export class LocalNotebooks extends Dexie {
         name: record.name,
         type: NotebookStoreItemType.Folder,
         children: [...record.children],
+        ...(record.childCollections ? { childCollections: record.childCollections } : {}),
         remoteUri: publicRemoteUri(record),
         parents: parentFolder ? [parentFolder.id] : [],
       }
@@ -5084,8 +5100,11 @@ export class LocalNotebooks extends Dexie {
     await this.mutateFolderChildren(sourceParent.id, (children) =>
       children.filter((childUri) => childUri !== uri)
     )
-    await this.mutateFolderChildren(destinationFolder.id, (children) =>
-      children.includes(uri) ? children : [...children, uri]
+    const membership = sourceParent.childCollections?.[uri]
+    await this.mutateFolderChildren(
+      destinationFolder.id,
+      (children) => children.includes(uri) ? children : [...children, uri],
+      membership ? { uri, membership } : undefined
     )
 
     if (file?.operationLogRef) this.enqueueIpynbSync(uri)

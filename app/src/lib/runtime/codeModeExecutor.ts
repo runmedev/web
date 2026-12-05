@@ -4,6 +4,7 @@ import {
   listDriveFolderItems,
   saveNotebookAsDriveCopy,
   searchDriveFiles,
+  setDriveCollection,
   updateDriveFileBytes,
 } from '../driveTransfer'
 import { googleClientManager } from '../googleClientManager'
@@ -576,6 +577,8 @@ async function handleSandboxAppKernelBridgeCall({
       return listDriveFolderItems(String(args[0] ?? ''))
     case 'drive.search':
       return searchDriveFiles(args[0] as Record<string, unknown>)
+    case 'drive.setCollection':
+      return setDriveCollection(args[0] as string, args[1] as string | null)
     case 'drive.create':
       return createDriveFile(String(args[0] ?? ''), String(args[1] ?? ''))
     case 'drive.update': {
