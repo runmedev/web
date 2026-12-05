@@ -7,6 +7,7 @@ import {
   buildCollectionLink,
   collectionSearch,
   collectionSelector,
+  compareCollectionEditions,
   listCollectionEditions,
   parseCollectionSearch,
   setCollectionLabel,
@@ -19,6 +20,23 @@ const folder = {
 const selector = { folderId: 'reports-folder', label: "team's \\ reports" }
 
 describe('Drive collections', () => {
+  it('keeps an unrelated query when leaving a direct report', () => {
+    const params = new URLSearchParams({ query: 'notes', report: 'example' })
+    expect(collectionSearch(params).toString()).toBe('query=notes')
+  })
+
+  it('sorts valid timestamps ahead of missing dates and breaks ties by file ID', () => {
+    const epoch = '1970-01-01T00:00:00Z'
+    const editions = [
+      { id: 'A-missing', createdTime: '' },
+      { id: 'a', createdTime: epoch },
+      { id: 'A', createdTime: epoch },
+    ]
+    expect(editions.sort(compareCollectionEditions).map(({ id }) => id)).toEqual(
+      ['A', 'a', 'A-missing']
+    )
+  })
+
   it('encodes a selector-only latest link with the folder resource key', () => {
     const url = new URL(
       buildCollectionLink({ ...selector, folderResourceKey: 'folder-key' })

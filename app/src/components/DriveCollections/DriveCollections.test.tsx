@@ -138,8 +138,12 @@ it('shows an unavailable pinned edition until the reader requests latest', async
   )
 })
 
-it('does not read Drive metadata in an ordinary workspace', () => {
-  openPage('/')
-  expect(DriveNotebookStore.prototype.getFileFields).not.toHaveBeenCalled()
-  expect(DriveNotebookStore.prototype.search).not.toHaveBeenCalled()
-})
+it.each(['/', '/?query=notes'])(
+  'leaves the ordinary workspace visible without reading Drive metadata at %s',
+  (url) => {
+    openPage(url)
+    expect(screen.queryByRole('button', { name: 'Back to workspace' })).toBeNull()
+    expect(DriveNotebookStore.prototype.getFileFields).not.toHaveBeenCalled()
+    expect(DriveNotebookStore.prototype.search).not.toHaveBeenCalled()
+  }
+)

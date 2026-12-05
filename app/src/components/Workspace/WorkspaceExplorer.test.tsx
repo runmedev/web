@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   addItem: vi.fn(),
   removeItem: vi.fn(),
   ensureAccessToken: vi.fn(),
+  setDriveCollection: vi.fn(),
   fsStore: null as any,
   store: {
     getMetadata: vi.fn(),
@@ -35,6 +36,11 @@ const mocks = vi.hoisted(() => ({
   treeEdit: vi.fn(),
   treeProps: null as any,
   workspaceItems: [] as string[],
+}))
+
+vi.mock('../../lib/driveTransfer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/driveTransfer')>()),
+  setDriveCollection: mocks.setDriveCollection,
 }))
 
 vi.mock('react-arborist', async () => {
@@ -778,6 +784,39 @@ describe('WorkspaceExplorer current document handling', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('reports a refresh error separately after saving a collection label', async () => {
+    const folder = 'local://folder/drive'
+    const report = 'local://file/report'
+    const remoteUri = 'https://drive.google.com/file/d/report/view'
+    mocks.store.getMetadata.mockImplementation(async (uri: string) =>
+      uri === folder
+        ? {
+            uri,
+            name: 'Reports',
+            type: NotebookStoreItemType.Folder,
+            remoteUri: 'https://drive.google.com/drive/folders/reports',
+            children: [report],
+          }
+        : { uri, name: 'report.runme', type: NotebookStoreItemType.File, remoteUri }
+    )
+    mocks.setDriveCollection.mockReset().mockImplementation(async () => {
+      mocks.store.sync.mockRejectedValueOnce(new Error('Drive is offline'))
+    })
+
+    render(<WorkspaceExplorer />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Collapse folder' }))
+    fireEvent.contextMenu(await screen.findByRole('button', { name: 'report.runme' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit collection label…' }))
+    fireEvent.change(screen.getByLabelText('Collection label for report.runme'), {
+      target: { value: 'health' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await screen.findByText('Collection label saved. Sync folders to refresh Explorer.')
+    expect(mocks.setDriveCollection.mock.calls).toEqual([[remoteUri, 'health']])
+    expect(screen.queryByLabelText('Collection label for report.runme')).toBeNull()
   })
 
   it('uses the same creation order from a notebook context menu', async () => {

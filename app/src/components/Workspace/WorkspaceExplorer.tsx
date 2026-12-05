@@ -966,7 +966,9 @@ export function WorkspaceExplorer({
       await setDriveCollection(labelDraft.uri, labelDraft.value);
       setLabelDraft(null);
       showToast({ message: "Collection label saved", tone: "success" });
-      await refreshFolder(labelDraft.folderUri);
+      await refreshFolder(labelDraft.folderUri).catch(() => {
+        setErrorMessage("Collection label saved. Sync folders to refresh Explorer.");
+      });
     } catch (error) {
       setErrorMessage(
         error instanceof Error && (error.message === "The collection label is too long." || isDriveAuthorizationMessage(error.message))

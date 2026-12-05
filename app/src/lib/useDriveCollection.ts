@@ -24,10 +24,9 @@ export function useDriveCollection() {
     () => new DriveNotebookStore(ensureAccessToken),
     [ensureAccessToken]
   )
-  const hasSelector =
-    params.has('collection') ||
-    params.has('query') ||
-    params.has('collectionFolder')
+  // `query` is generic. Only the collection-specific parameters opt in to
+  // report routing, so unrelated workspace URLs leave the editor visible.
+  const hasSelector = params.has('collection') || params.has('collectionFolder')
   const selector = parseCollectionSearch(params)
   const pinnedId = params.get('edition')
   const reportParam = params.get('report')

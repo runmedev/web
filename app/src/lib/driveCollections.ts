@@ -115,8 +115,10 @@ export function collectionSearch(
   edition?: string
 ): URLSearchParams {
   const next = new URLSearchParams(current)
+  if (selector || current.has('collection') || current.has('collectionFolder')) {
+    next.delete('query')
+  }
   for (const key of [
-    'query',
     'collection',
     'collectionFolder',
     'collectionFolderKey',
@@ -146,10 +148,13 @@ export function compareCollectionEditions(
   a: Pick<CollectionEdition, 'id' | 'createdTime'>,
   b: Pick<CollectionEdition, 'id' | 'createdTime'>
 ): number {
-  return (
-    (Date.parse(b.createdTime) || -Infinity) -
-      (Date.parse(a.createdTime) || -Infinity) || a.id.localeCompare(b.id)
-  )
+  const aTime = Date.parse(a.createdTime)
+  const bTime = Date.parse(b.createdTime)
+  const aOrder = Number.isNaN(aTime) ? -Infinity : aTime
+  const bOrder = Number.isNaN(bTime) ? -Infinity : bTime
+  if (aOrder !== bOrder) return bOrder - aOrder
+  if (a.id === b.id) return 0
+  return a.id < b.id ? -1 : 1
 }
 
 /** Only Google Docs and supported notebook formats can be opened as reports. */
