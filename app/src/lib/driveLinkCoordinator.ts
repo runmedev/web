@@ -29,6 +29,7 @@ export interface DriveLinkIntent {
   source: "url" | "manual";
   /** Whether the imported notebook should become the visible document. */
   focus: boolean;
+  pageId?: string;
   status: DriveLinkIntentStatus;
   createdAt: string;
   updatedAt: string;
@@ -74,7 +75,7 @@ type DriveLinkCoordinatorDeps = {
   getWorkspaceItems: () => string[];
   openNotebook: (
     localUri: string,
-    options?: { focus?: boolean },
+    options?: { focus?: boolean; pageId?: string },
   ) => Promise<void> | void;
 };
 
@@ -285,7 +286,7 @@ class DriveLinkCoordinatorRuntime {
   async enqueue(
     remoteUri: string,
     source: "url" | "manual" = "manual",
-    options: { focus?: boolean } = {},
+    options: { focus?: boolean; pageId?: string } = {},
   ): Promise<void> {
     const action = this.resolveAction(remoteUri);
     const focus = options.focus !== false;
@@ -293,8 +294,8 @@ class DriveLinkCoordinatorRuntime {
       (intent) => intent.remoteUri === remoteUri && intent.action === action,
     );
     if (existing) {
-      if (focus && !existing.focus) {
-        this.updateIntent(existing.id, { focus: true });
+      if (focus && (!existing.focus || existing.pageId !== options.pageId)) {
+        this.updateIntent(existing.id, { focus: true, pageId: options.pageId });
       }
       return;
     }
@@ -308,6 +309,7 @@ class DriveLinkCoordinatorRuntime {
         action,
         source,
         focus,
+        pageId: options.pageId,
         status: "pending",
         createdAt: nowIso(),
         updatedAt: nowIso(),
@@ -335,7 +337,10 @@ class DriveLinkCoordinatorRuntime {
       return false;
     }
 
-    void this.enqueue(doc, "url");
+    void this.enqueue(doc, "url", {
+      pageId: url.searchParams.get("page") || undefined,
+    });
+    url.searchParams.delete("page");
     url.searchParams.delete("doc");
     window.history.replaceState(
       null,
@@ -549,7 +554,14 @@ class DriveLinkCoordinatorRuntime {
           },
         });
         deps.removeWorkspaceItem(intent.remoteUri);
-        await deps.openNotebook(localFileUri, { focus: intent.focus });
+        // A second link to this file may have selected a different page during import.
+        const navigation = this.intents.find((item) => item.id === intentId);
+        if (navigation) {
+          await deps.openNotebook(localFileUri, {
+            focus: navigation.focus,
+            pageId: navigation.pageId,
+          });
+        }
 
         if (trustDecision.basis && trustDecision.effectivePrincipal) {
           rememberSharedNotebookTrust(

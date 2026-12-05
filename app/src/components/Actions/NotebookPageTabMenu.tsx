@@ -1,3 +1,4 @@
+import { copyPageLink, useNotebookShareTarget } from '../notebookPageLink'
 import { useRef, useState, type ReactElement } from 'react'
 import { ContextMenu } from '@radix-ui/themes'
 import { useNotebookContext } from '../../contexts/NotebookContext'
@@ -21,22 +22,14 @@ export function NotebookPageTabMenu({
   children: ReactElement
 }) {
   const { useNotebookSnapshot, getNotebookData } = useNotebookContext()
+  const target = useNotebookShareTarget(notebookUri)
   const snapshot = useNotebookSnapshot(notebookUri)
   const data = getNotebookData(notebookUri)
   const pages = notebookPages(snapshot?.notebook.metadata ?? {})
   const page = pages.find((p) => p.id === pageId)
   const [name, setName] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  if (
-    !data ||
-    !snapshot?.loaded ||
-    readOnly ||
-    snapshot.readOnly ||
-    snapshot.releasePending ||
-    snapshot.reviewPending ||
-    !page
-  )
-    return children
+  if (!data || !snapshot?.loaded || !page) return children
   return (
     <>
       <ContextMenu.Root>
@@ -50,13 +43,26 @@ export function NotebookPageTabMenu({
             }
           }}
         >
-          <NotebookPageMenuItems
-            contextMenu
-            pages={pages}
-            id={pageId}
-            data={data}
-            rename={() => setName(page.name)}
-          />
+          <ContextMenu.Item
+            disabled={!target}
+            onSelect={() => target && void copyPageLink(target, pageId)}
+          >
+            Copy link to page
+          </ContextMenu.Item>
+          {!(
+            readOnly ||
+            snapshot.readOnly ||
+            snapshot.releasePending ||
+            snapshot.reviewPending
+          ) && (
+            <NotebookPageMenuItems
+              contextMenu
+              pages={pages}
+              id={pageId}
+              data={data}
+              rename={() => setName(page.name)}
+            />
+          )}
           <ContextMenu.Separator />
           <ContextMenu.Item onSelect={() => closeTabs(false)}>
             Close All Tabs

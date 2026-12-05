@@ -8,6 +8,8 @@ import { explorerSync } from '../explorerSync'
 import { GoogleClientManager } from '../googleClientManager'
 import { dismissTour, tourGuideStore } from '../tourGuide'
 import { tourUiController } from '../tourUiController'
+import { WORKSPACE_DOCUMENT_FOCUS_EVENT } from '../workspaceDocuments/workspaceDocumentController'
+import { notebookPageUri } from '../workspaceDocuments/workspaceDocumentTypes'
 import { appState } from './AppState'
 import { createAppJsGlobals } from './appJsGlobals'
 import type { NotebookDataLike, RunmeConsoleApi } from './runmeConsole'
@@ -213,6 +215,28 @@ describe('createAppJsGlobals notebook reference helpers', () => {
     expect(opened).toHaveBeenCalledWith('local://file/opened')
     expect(focused).not.toHaveBeenCalled()
     expect(info.opened).toBe('local://file/opened')
+  })
+
+  it('preserves a page reference when sharing and only selects its tab on visible navigation', async () => {
+    const uri = 'local://file/mirror'
+    const reference = '[Recovery](https://web.runme.dev/?doc=fs%3A%2F%2Fmount%2Fnotes&page=recovery)'
+    const globals = createAppJsGlobals({
+      runme: createRunme(),
+      openNotebook: async () => uri,
+      focusNotebook: vi.fn(),
+    })
+    const focus = vi.fn()
+    window.addEventListener(WORKSPACE_DOCUMENT_FOCUS_EVENT, focus)
+    try {
+      const info = await globals.notebooks.open(reference)
+      expect(info.shareUrl).toContain('&page=recovery')
+      expect(info.markdownLink).toContain('&page=recovery)')
+      expect(focus).not.toHaveBeenCalled()
+      await globals.notebooks.show(reference)
+      expect(focus.mock.calls[0][0].detail.uri).toBe(notebookPageUri(uri, 'recovery'))
+    } finally {
+      window.removeEventListener(WORKSPACE_DOCUMENT_FOCUS_EVENT, focus)
+    }
   })
 
   it('returns the imported local URI after opening a Drive reference', async () => {

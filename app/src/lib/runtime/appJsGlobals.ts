@@ -75,6 +75,7 @@ import {
 } from '../markdownImport'
 import { createNotebookDiffRuntimeApi } from '../notebookDiff/runtime'
 import { detectNotebookFileFormat } from '../notebookFormat'
+import { openLinkedNotebookPage } from '../openLinkedNotebookPage'
 import { CELL_PAGE, notebookPages } from '../notebookPages'
 import {
   type OutputReferenceStore,
@@ -86,6 +87,7 @@ import {
   buildNotebookShareUrl,
   getNotebookShareTarget,
   normalizeNotebookReferenceUri,
+  parsePastedNotebookReference,
 } from '../shareLinks'
 import { createSuggestionGraderApi } from '../suggestionGraderRuntime'
 import { gradeNotebookUpdate } from '../suggestionGraderUpdate'
@@ -133,6 +135,7 @@ type WorkspaceApi = {
 }
 
 type NotebookReferenceInfo = {
+  pageId?: string
   input?: string
   uri: string
   localUri?: string
@@ -445,12 +448,13 @@ export function createAppJsGlobals({
     }
     return await appState.loadNotebook(uri)
   }
-  const focusNotebookForRuntime = async (uri: string) => {
+  const focusNotebookForRuntime = async (uri: string, pageId?: string) => {
     if (focusNotebook) {
       await focusNotebook(uri)
-      return
+    } else {
+      await appState.focusNotebook(uri)
     }
-    await appState.focusNotebook(uri)
+    openLinkedNotebookPage(uri, pageId)
   }
   const resolveLocalMirrorStore = () => {
     if (!appState.localNotebooks) {
@@ -702,7 +706,7 @@ export function createAppJsGlobals({
       return current.getUri()
     }
     if (typeof reference === 'string') {
-      return normalizeNotebookReferenceUri(reference)
+      return reference
     }
     if (
       typeof reference === 'object' &&
@@ -710,7 +714,7 @@ export function createAppJsGlobals({
       typeof reference.uri === 'string' &&
       reference.uri.trim()
     ) {
-      return normalizeNotebookReferenceUri(reference.uri)
+      return reference.uri
     }
     if (
       typeof reference === 'object' &&
@@ -719,9 +723,7 @@ export function createAppJsGlobals({
       typeof (reference.handle as { uri?: unknown }).uri === 'string' &&
       (reference.handle as { uri: string }).uri.trim()
     ) {
-      return normalizeNotebookReferenceUri(
-        (reference.handle as { uri: string }).uri
-      )
+      return (reference.handle as { uri: string }).uri
     }
     throw new Error(
       'Usage: notebooks.resolve(reference). Reference must be a local URI, Drive URL, Runme share URL, Markdown link, or notebook target.'
@@ -901,7 +903,9 @@ export function createAppJsGlobals({
     reference?: unknown
   ): Promise<NotebookReferenceInfo> => {
     const input = typeof reference === 'string' ? reference : undefined
-    const parsedUri = resolveReferenceInput(reference)
+    const { notebookUri: parsedUri, pageId } = parsePastedNotebookReference(
+      resolveReferenceInput(reference)
+    )
     const driveUri = canonicalizeDriveUri(parsedUri)
     const uri = driveUri ?? parsedUri
     const localStore = appState.localNotebooks
@@ -940,14 +944,15 @@ export function createAppJsGlobals({
       title || deriveTitleFromUri(remoteUri ?? localUri ?? uri)
     return {
       input,
+      ...(pageId ? { pageId } : {}),
       uri,
       localUri,
       remoteUri,
       googleDriveUrl:
         remoteUri && isDriveItemUri(remoteUri) ? remoteUri : undefined,
       shareTarget,
-      shareUrl: buildNotebookShareUrl(shareTarget),
-      markdownLink: buildNotebookMarkdownLink(resolvedTitle, shareTarget),
+      shareUrl: buildNotebookShareUrl(shareTarget, pageId),
+      markdownLink: buildNotebookMarkdownLink(resolvedTitle, shareTarget, pageId),
       title: resolvedTitle,
       name: resolvedTitle,
       source:
@@ -966,10 +971,13 @@ export function createAppJsGlobals({
     options: { focus: boolean } = { focus: false }
   ) => {
     const info = await resolveNotebookReference(reference)
-    if (info.localUri?.startsWith('local://file/')) {
+    if (
+      info.localUri?.startsWith('local://file/') ||
+      info.localUri?.startsWith('fs://')
+    ) {
       const opened = await openNotebookForRuntime(info.localUri)
       if (options.focus) {
-        await focusNotebookForRuntime(opened)
+        await focusNotebookForRuntime(opened, info.pageId)
       }
       return {
         ...info,
@@ -981,11 +989,12 @@ export function createAppJsGlobals({
     if (info.remoteUri && isDriveItemUri(info.remoteUri)) {
       await driveLinkCoordinator.enqueue(info.remoteUri, 'manual', {
         focus: options.focus,
+        ...(options.focus && info.pageId ? { pageId: info.pageId } : {}),
       })
-      const imported = await resolveNotebookReference(info.remoteUri)
+      const imported = await resolveNotebookReference(reference)
       if (imported.localUri?.startsWith('local://file/')) {
         if (options.focus) {
-          await focusNotebookForRuntime(imported.localUri)
+          await focusNotebookForRuntime(imported.localUri, info.pageId)
         }
         return {
           ...imported,
@@ -1011,7 +1020,7 @@ export function createAppJsGlobals({
         `Unable to focus notebook reference ${info.uri}. Call notebooks.open(reference) first and wait for any Drive import to finish.`
       )
     }
-    await focusNotebookForRuntime(info.localUri)
+    await focusNotebookForRuntime(info.localUri, info.pageId)
     return {
       ...info,
       focused: info.localUri,

@@ -637,6 +637,73 @@ describe('Actions tabs', () => {
     expect(contextMocks.setCurrentDoc).toHaveBeenCalledWith(uri)
   })
 
+  it.each([false, true])(
+    'scopes insertion shortcuts to the focused cell with readOnly=%s',
+    async (readOnly) => {
+      const uri = 'local://file/cell-shortcuts'
+      const cell = create(parser_pb.CellSchema, {
+        refId: 'anchor',
+        kind: parser_pb.CellKind.MARKUP,
+        languageId: 'markdown',
+        value: '[Example](https://example.com)',
+      })
+      const cellData = new StubCellData(cell)
+      const code = new StubCellData(
+        create(parser_pb.CellSchema, {
+          refId: 'code',
+          kind: parser_pb.CellKind.CODE,
+          languageId: 'python',
+          value: 'pass',
+        })
+      )
+      const notebook = create(parser_pb.NotebookSchema, {
+        cells: [cell, code.snapshot],
+      })
+      contextMocks.currentDoc = uri
+      contextMocks.workspaceDocuments = [
+        { uri, title: 'Shortcuts', state: 'loaded', readOnly },
+      ]
+      contextMocks.notebookSnapshots.set(uri, {
+        uri,
+        loaded: true,
+        notebook,
+        readOnly,
+      })
+      contextMocks.getNotebookData.mockReturnValue({
+        getCell: (id: string) => (id === 'code' ? code : cellData),
+        getNotebook: () => notebook,
+      })
+      render(<Actions />)
+      const frame = await screen.findByRole('group', { name: 'Cell 1' })
+      const preview = within(frame).getByTestId('markdown-rendered')
+      fireEvent.keyDown(within(preview).getByRole('link'), { key: 'a' })
+      fireEvent.keyDown(frame, { key: 'a', ctrlKey: true })
+      fireEvent.keyDown(frame, { key: 'b', repeat: true })
+      expect(cellData.addBefore).not.toHaveBeenCalled()
+      expect(cellData.addAfter).not.toHaveBeenCalled()
+      fireEvent.keyDown(frame, { key: 'a' })
+      fireEvent.keyDown(preview, { key: 'b' })
+      expect(cellData.addBefore).toHaveBeenCalledTimes(readOnly ? 0 : 1)
+      expect(cellData.addAfter).toHaveBeenCalledTimes(readOnly ? 0 : 1)
+
+      const codeFrame = screen.getByRole('group', { name: 'Cell 2' })
+      const source = codeFrame.querySelector<HTMLElement>(
+        '[data-code-cell-source]'
+      )!
+      fireEvent.keyDown(source, { key: 'b' })
+      expect(code.addAfter).not.toHaveBeenCalled()
+      if (!readOnly) {
+        // Monaco cancels the browser default even for an unhandled Escape.
+        source.addEventListener('keydown', (e) => e.preventDefault(), { once: true })
+        fireEvent.keyDown(source, { key: 'Escape' })
+        expect(document.activeElement).toBe(codeFrame)
+        fireEvent.keyDown(codeFrame, { key: 'B', shiftKey: true })
+        fireEvent.keyDown(codeFrame, { key: 'B' }) // Caps Lock, without Shift
+        expect(code.addAfter).toHaveBeenCalledTimes(1)
+      }
+    }
+  )
+
   it('opens suggestion review as a separate workspace tab', async () => {
     const uri = 'local://file/suggestions'
     const suggestionUri = getOperationLogSuggestionDocumentUri(uri)
@@ -3070,7 +3137,7 @@ describe('Action component', () => {
     expect(window.location.hash).toBe('#cell=markup%2Fintro')
   })
 
-  it('routes Drive-backed Runme links through shared-link coordination', async () => {
+  it('routes Drive-backed page links through shared-link coordination', async () => {
     const targetUri = 'https://drive.google.com/file/d/file123/view'
     const enqueue = vi
       .spyOn(driveLinkCoordinator, 'enqueue')
@@ -3086,7 +3153,7 @@ describe('Action component', () => {
       refId: 'markdown-drive-link',
       kind: parser_pb.CellKind.MARKUP,
       languageId: 'markdown',
-      value: `[Notes](/?doc=${encodeURIComponent(targetUri)})`,
+      value: `[Notes](/?doc=${encodeURIComponent(targetUri)}&page=review)`,
       metadata: {},
     })
 
@@ -3100,7 +3167,9 @@ describe('Action component', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Notes' }))
 
     await waitFor(() => {
-      expect(enqueue).toHaveBeenCalledWith(targetUri, 'manual')
+      expect(enqueue).toHaveBeenCalledWith(targetUri, 'manual', {
+        pageId: 'review',
+      })
     })
     expect(contextMocks.openNotebook).not.toHaveBeenCalled()
 
