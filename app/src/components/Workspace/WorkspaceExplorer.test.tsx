@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react'
+import { Theme } from '@radix-ui/themes'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { appLogger } from '../../lib/logging/runtime'
+import { setShowOnlyRunmeFiles } from '../../lib/explorerOptions'
 import { NotebookStoreItemType } from '../../storage/notebook'
 import { DriveCreateNotCommittedError } from '../../storage/drive'
 import { WorkspaceExplorer } from './WorkspaceExplorer'
+
+const render: typeof renderView = (ui, options) =>
+  renderView(ui, { wrapper: Theme, ...options })
 
 const mocks = vi.hoisted(() => ({
   currentDoc: 'diff://notebook/diff-1',
@@ -156,7 +161,11 @@ vi.mock('../../lib/notebookDiff/conflict', () => ({
 }))
 
 describe('WorkspaceExplorer current document handling', () => {
+  afterEach(() => window.localStorage.clear())
+
   beforeEach(() => {
+    // Legacy file actions need the non-.runme formats to be visible.
+    setShowOnlyRunmeFiles(false)
     mocks.currentDoc = 'diff://notebook/diff-1'
     mocks.setCurrentDoc.mockReset()
     mocks.fetchDriveItemWithParents.mockReset()
@@ -765,6 +774,7 @@ describe('WorkspaceExplorer current document handling', () => {
       }
     })
     try {
+      window.localStorage.clear()
       render(<WorkspaceExplorer />)
       fireEvent.click(await screen.findByRole('button', { name: 'Collapse folder' }))
       const collection = await screen.findByRole('button', { name: 'service_health' })
@@ -784,6 +794,49 @@ describe('WorkspaceExplorer current document handling', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('filters collection members and restores them without fetching the folder again', async () => {
+    window.localStorage.clear()
+    const folder = 'local://folder/drive'
+    const runme = 'local://file/example'
+    const legacy = 'local://file/legacy'
+    mocks.parseDriveItem.mockImplementation((uri: string) => ({
+      id: new URL(uri).pathname.split('/')[3],
+    }))
+    mocks.store.getMetadata.mockImplementation(async (uri: string) =>
+      uri === folder
+        ? {
+            uri,
+            name: 'Reports',
+            type: NotebookStoreItemType.Folder,
+            remoteUri: 'https://drive.google.com/drive/folders/reports',
+            children: [runme, legacy],
+            childCollections: {
+              [runme]: { label: 'health', createdTime: '' },
+              [legacy]: { label: 'health', createdTime: '' },
+            },
+          }
+        : {
+            uri,
+            name: uri === runme ? 'example.runme' : 'legacy.ipynb',
+            type: NotebookStoreItemType.File,
+            remoteUri: 'https://drive.google.com/file/d/' + uri.split('/').at(-1) + '/view',
+          }
+    )
+
+    const view = render(<WorkspaceExplorer />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Collapse folder' }))
+    await screen.findByRole('button', { name: 'example.runme' })
+    expect(screen.queryByRole('button', { name: 'legacy.ipynb' })).toBeNull()
+    const syncCalls = mocks.store.sync.mock.calls.length
+    act(() => { setShowOnlyRunmeFiles(false) })
+    await screen.findByRole('button', { name: 'legacy.ipynb' })
+    expect(mocks.store.sync).toHaveBeenCalledTimes(syncCalls)
+    view.unmount()
+    render(<WorkspaceExplorer />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Collapse folder' }))
+    await screen.findByRole('button', { name: 'legacy.ipynb' })
   })
 
   it('reports a refresh error separately after saving a collection label', async () => {

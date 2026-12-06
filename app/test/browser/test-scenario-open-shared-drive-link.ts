@@ -387,7 +387,10 @@ run("agent-browser wait 2500");
 const seedRuntime = run(
   `agent-browser eval "(async () => {
     const { ensureSessionQueryParam } = await import('/src/lib/tabIdentity.ts');
+    const { setShowOnlyRunmeFiles } = await import('/src/lib/explorerOptions.ts');
     ensureSessionQueryParam();
+    // This journey uses legacy .json files to exercise conversion and sharing.
+    setShowOnlyRunmeFiles(false);
     localStorage.setItem('${GOOGLE_DRIVE_RUNTIME_STORAGE_KEY}', JSON.stringify({ baseUrl: '${FAKE_DRIVE_URL}' }));
     localStorage.setItem('${GOOGLE_CLIENT_STORAGE_KEY}', JSON.stringify({}));
     localStorage.removeItem('${GOOGLE_AUTH_STORAGE_KEY}');

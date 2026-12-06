@@ -53,6 +53,7 @@ import {
   updateDriveFileBytes,
 } from '../driveTransfer'
 import { explorerSync } from '../explorerSync'
+import { getShowOnlyRunmeFiles, setShowOnlyRunmeFiles } from '../explorerOptions'
 import { googleClientManager } from '../googleClientManager'
 import {
   type EmbeddedImageSource,
@@ -1951,6 +1952,8 @@ export function createAppJsGlobals({
       return message
     },
     explorer: {
+      getShowOnlyRunmeFiles,
+      setShowOnlyRunmeFiles,
       sync: () => explorerSync.sync(),
       addFolder: (path?: string) => {
         if (path) {
@@ -2039,6 +2042,8 @@ export function createAppJsGlobals({
           'explorer.renameFolder(uri,name) - Rename a workspace folder programmatically',
           'explorer.listFolders()          - List all workspace folders',
           'explorer.sync()                 - Sync mounted and expanded folder listings',
+          'explorer.getShowOnlyRunmeFiles() - Read the saved .runme-only Explorer preference',
+          'explorer.setShowOnlyRunmeFiles(enabled) - Set and save the Explorer file filter',
           'explorer.help()                 - Show this help',
         ].join('\n')
       },

@@ -24,11 +24,17 @@ export type TreeNode = {
   collection?: CollectionSelector
 }
 
-/** Project loaded Drive children into virtual collection rows without changing the storage hierarchy. */
-export function projectWorkspaceCollections(nodes: TreeNode[]): TreeNode[] {
-  return nodes.map((folder) => {
+/** Filter the view before grouping so a collection only shows visible files. */
+export function projectWorkspaceCollections(
+  nodes: TreeNode[],
+  showOnlyRunmeFiles: boolean
+): TreeNode[] {
+  const visible = showOnlyRunmeFiles
+    ? nodes.filter((node) => node.type !== NotebookStoreItemType.File || /\.runme$/i.test(node.name))
+    : nodes
+  return visible.map((folder) => {
     if (!folder.children?.length) return folder
-    const children = projectWorkspaceCollections(folder.children)
+    const children = projectWorkspaceCollections(folder.children, showOnlyRunmeFiles)
     if (
       !folder.childCollections ||
       !folder.remoteUri ||
