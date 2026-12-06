@@ -10,6 +10,12 @@ import {
   type FormEvent,
   type MouseEvent,
 } from "react";
+import { ContextMenu } from "@radix-ui/themes";
+import {
+  getShowOnlyRunmeFiles,
+  setShowOnlyRunmeFiles,
+  subscribeToExplorerOptions,
+} from "../../lib/explorerOptions";
 import {
   Tree,
   type NodeApi,
@@ -466,10 +472,15 @@ export function WorkspaceExplorer({
   const { ref: containerRef, width = 0, height = 0 } = useResizeObserver<HTMLDivElement>();
 
   const [treeNodes, setTreeNodes] = useState<TreeNode[]>([]);
+  const showOnlyRunmeFiles = useSyncExternalStore(
+    subscribeToExplorerOptions,
+    getShowOnlyRunmeFiles,
+    () => true,
+  );
   // The scheduler reads current tree state through refs without restarting its timer.
   const rows = useMemo(
-    () => workspaceRows(projectWorkspaceCollections(treeNodes)),
-    [treeNodes],
+    () => workspaceRows(projectWorkspaceCollections(treeNodes, showOnlyRunmeFiles)),
+    [treeNodes, showOnlyRunmeFiles],
   );
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
@@ -1249,11 +1260,9 @@ function formatShortTimestamp(date: Date): string {
       const isCollection = data.type === "collection";
       const parent = node.parent?.data.type === "collection" ? node.parent.parent : node.parent;
       const handleContextMenu = (event: MouseEvent) => {
+        if (isPlaceholder) return;
         event.preventDefault();
         node.handleClick(event);
-        if (data.type === "placeholder") {
-          return;
-        }
         setContextMenu({
           rowId: node.id,
           parentRowId: parent?.id ?? "",
@@ -1733,8 +1742,16 @@ function formatShortTimestamp(date: Date): string {
     );
   }
 
-  return (
-    <div id="workspace-explorer-box" className="flex h-full min-h-0 w-full flex-col gap-1" onClick={() => setContextMenu(null)}>
+  const explorer = (
+    <div
+      id="workspace-explorer-box"
+      className="flex h-full min-h-0 w-full flex-col gap-1"
+      tabIndex={0}
+      onClick={() => setContextMenu(null)}
+      onContextMenu={(event) => {
+        if (!event.defaultPrevented) setContextMenu(null);
+      }}
+    >
       <div id="workspace-explorer-toolbar-row" className="flex items-center justify-between w-full">
         <h2 className="text-base font-semibold text-nb-text">
           Explorer
@@ -2303,6 +2320,31 @@ function formatShortTimestamp(date: Date): string {
         </div>
       )}
     </div>
+  );
+
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>{explorer}</ContextMenu.Trigger>
+      <ContextMenu.Content size="1">
+        <ContextMenu.Sub>
+          <ContextMenu.SubTrigger>Options</ContextMenu.SubTrigger>
+          <ContextMenu.SubContent size="1">
+            <ContextMenu.CheckboxItem
+              checked={showOnlyRunmeFiles}
+              onCheckedChange={(enabled) => {
+                try {
+                  setShowOnlyRunmeFiles(enabled);
+                } catch {
+                  showToast({ message: "Could not save Explorer options", tone: "error" });
+                }
+              }}
+            >
+              Show only .runme files
+            </ContextMenu.CheckboxItem>
+          </ContextMenu.SubContent>
+        </ContextMenu.Sub>
+      </ContextMenu.Content>
+    </ContextMenu.Root>
   );
 }
 

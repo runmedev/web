@@ -14,6 +14,24 @@ import { appState } from './AppState'
 import { createAppJsGlobals } from './appJsGlobals'
 import type { NotebookDataLike, RunmeConsoleApi } from './runmeConsole'
 
+it('persists the Explorer file filter across runtime instances', () => {
+  const key = 'runme/explorer/show-only-runme-files'
+  window.localStorage.removeItem(key)
+  try {
+    const globals = createAppJsGlobals({ runme: createRunme() })
+    expect(globals.explorer.getShowOnlyRunmeFiles()).toBe(true)
+    expect(globals.explorer.setShowOnlyRunmeFiles(false)).toBe(false)
+    const next = createAppJsGlobals({ runme: createRunme() })
+    expect(next.explorer.getShowOnlyRunmeFiles()).toBe(false)
+    expect(() =>
+      next.explorer.setShowOnlyRunmeFiles('false' as unknown as boolean)
+    ).toThrow('expects a boolean')
+    expect(next.explorer.getShowOnlyRunmeFiles()).toBe(false)
+  } finally {
+    window.localStorage.removeItem(key)
+  }
+})
+
 vi.mock('@excalidraw/excalidraw', () => ({
   CaptureUpdateAction: { NEVER: 'never' },
   Excalidraw: () => null,

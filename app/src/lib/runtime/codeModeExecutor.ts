@@ -546,6 +546,10 @@ async function handleSandboxAppKernelBridgeCall({
       )
     case 'explorer.sync':
       return globals.explorer.sync()
+    case 'explorer.getShowOnlyRunmeFiles':
+      return globals.explorer.getShowOnlyRunmeFiles()
+    case 'explorer.setShowOnlyRunmeFiles':
+      return globals.explorer.setShowOnlyRunmeFiles(args[0] as boolean)
     case 'explorer.listFolders':
       return globals.explorer.listFolders()
     case 'credentials.google.setServiceAccountFromFilePath': {

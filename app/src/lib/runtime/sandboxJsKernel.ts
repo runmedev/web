@@ -152,6 +152,8 @@ const DEFAULT_SANDBOX_ALLOWED_METHODS = [
   'explorer.renameFolder',
   'explorer.listFolders',
   'explorer.sync',
+  'explorer.getShowOnlyRunmeFiles',
+  'explorer.setShowOnlyRunmeFiles',
   'credentials.google.getServiceAccountCredentials',
   'credentials.google.setServiceAccountFromFilePath',
   'drive.authorize',
@@ -594,6 +596,8 @@ export function buildSandboxSrcDoc(options: {
           renameFolder: (uri, name) => hostCall("explorer.renameFolder", [uri, name]),
           listFolders: () => hostCall("explorer.listFolders", []),
           sync: () => hostCall("explorer.sync", []),
+          getShowOnlyRunmeFiles: () => hostCall("explorer.getShowOnlyRunmeFiles", []),
+          setShowOnlyRunmeFiles: (enabled) => hostCall("explorer.setShowOnlyRunmeFiles", [enabled]),
           help: () => {
             consoleProxy.log("explorer.mountDrive(driveUrl)");
             consoleProxy.log("explorer.removeFolder(uri)");
@@ -601,6 +605,8 @@ export function buildSandboxSrcDoc(options: {
             consoleProxy.log("explorer.renameFolder(uri, name)");
             consoleProxy.log("explorer.listFolders()");
             consoleProxy.log("await explorer.sync() - Sync mounted and expanded folder listings");
+            consoleProxy.log("await explorer.getShowOnlyRunmeFiles() - Read the saved .runme-only filter");
+            consoleProxy.log("await explorer.setShowOnlyRunmeFiles(enabled) - Set and save the Explorer file filter");
           },
         };
         const credentials = {
@@ -707,6 +713,8 @@ export function buildSandboxSrcDoc(options: {
           consoleProxy.log("- await explorer.renameFolder(uri, name)");
           consoleProxy.log("- await explorer.listFolders()");
           consoleProxy.log("- await explorer.sync()");
+          consoleProxy.log("- await explorer.getShowOnlyRunmeFiles()");
+          consoleProxy.log("- await explorer.setShowOnlyRunmeFiles(enabled)");
           consoleProxy.log("- await credentials.google.getServiceAccountCredentials(serviceAccount, options)");
           consoleProxy.log("- await credentials.google.setServiceAccountFromFilePath(path)");
           consoleProxy.log("- await drive.authorize({ mode?, prompt? })");
