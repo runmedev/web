@@ -578,6 +578,13 @@ describe('SidePanelToolbar drive status button', () => {
     expect(get).not.toHaveBeenCalled()
   })
 
+  it('opens the agent feed in the document area from the left rail', () => {
+    render(<SidePanelToolbar />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open agent feed' }))
+    expect(showDocumentMock).toHaveBeenCalledWith('app://agent-feed', { title: 'Agent feed' })
+    expect(setCurrentDocMock).toHaveBeenCalledWith('app://agent-feed')
+  })
+
   it('opens the runner status document from the toolbar', () => {
     runnersState = [
       {

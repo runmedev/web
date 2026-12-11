@@ -1,6 +1,7 @@
 import {
   ChatBubbleLeftIcon,
   BookOpenIcon,
+  RssIcon,
   CommandLineIcon,
   FolderIcon,
   DocumentTextIcon,
@@ -53,6 +54,7 @@ import {
   RUNNER_STATUS_DOCUMENT_URI,
   isAppConsoleUri,
   APP_CONSOLE_DOCUMENT_URI,
+  AGENT_FEED_DOCUMENT_URI,
   isLogsUri,
   LOGS_DOCUMENT_URI,
 } from '../../lib/workspaceDocuments/workspaceDocumentTypes'
@@ -520,6 +522,19 @@ export function SidePanelToolbar() {
             <path d="M9 4h13v2H9zM9 11h13v2H9zM9 18h13v2H9z" />
           </svg>
           <span className={tooltipBase}>Outline</span>
+        </button>
+        <button
+          type="button"
+          className={`${sideButtonBase} ${getCurrentDoc() === AGENT_FEED_DOCUMENT_URI ? sideButtonActive : sideButtonInactive}`}
+          aria-pressed={getCurrentDoc() === AGENT_FEED_DOCUMENT_URI}
+          aria-label="Open agent feed"
+          onClick={() => {
+            showDocument(AGENT_FEED_DOCUMENT_URI, { title: 'Agent feed' })
+            setCurrentDoc(AGENT_FEED_DOCUMENT_URI)
+          }}
+        >
+          <RssIcon className="h-5 w-5" aria-hidden="true" />
+          <span className={tooltipBase}>Agent feed</span>
         </button>
         <OpenNotebookLink />
         <button

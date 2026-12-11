@@ -12,6 +12,7 @@ export const PIN_RELEASE_DOCUMENT_URI = 'app://pin-release'
 export const RUNNER_STATUS_DOCUMENT_URI = 'status://runners'
 const RUNNER_KERNELS_DOCUMENT_PREFIX = `${RUNNER_STATUS_DOCUMENT_URI}/`
 const RUNNER_KERNELS_DOCUMENT_SUFFIX = '/kernels'
+export const AGENT_FEED_DOCUMENT_URI = 'app://agent-feed'
 export const APP_CONSOLE_DOCUMENT_URI = 'app://console'
 export const LOGS_DOCUMENT_URI = 'app://logs'
 const OPERATION_LOG_SUGGESTION_DOCUMENT_PREFIX = 'suggestion://notebook/'
@@ -193,6 +194,7 @@ export function deriveWorkspaceDocumentTitle(uri: string): string {
   if (isVersionInfoUri(documentUri)) {
     return 'Version Information'
   }
+  if (documentUri === AGENT_FEED_DOCUMENT_URI) return 'Agent feed'
   if (isRunnerStatusUri(documentUri)) {
     return 'Notebook Runner Status'
   }

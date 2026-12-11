@@ -123,6 +123,7 @@ import {
   getOperationLogSuggestionDocumentUri,
   parseOperationLogSuggestionDocumentUri,
   isVersionInfoUri,
+  AGENT_FEED_DOCUMENT_URI,
   isRunnerStatusUri,
   parseRunnerKernelsDocumentUri,
   type WorkspaceDocument,
@@ -172,6 +173,7 @@ import type { RenderedMarkdownCommentRange } from '../../lib/markdown/renderedMa
 import DriveLinkStatusTab from '../DriveLinkStatusTab'
 import OidcStatusTab from '../OidcStatusTab'
 import DriveSyncStatusTab from '../DriveSyncStatusTab'
+import AgentFeedTab from '../AgentFeed/AgentFeedTab'
 import RunnerStatusTab from '../RunnerStatusTab'
 import KernelStatusTab from '../KernelStatusTab'
 import { NotebookDiffContent } from '../NotebookDiff/NotebookDiffView'
@@ -4714,6 +4716,8 @@ function renderWorkspaceDocument({
   if (isVersionInfoUri(document.uri)) {
     return <VersionInfoTab />
   }
+
+  if (document.uri === AGENT_FEED_DOCUMENT_URI) return <AgentFeedTab selected={isSelected} />
 
   if (isRunnerStatusUri(document.uri)) {
     return <RunnerStatusTab />

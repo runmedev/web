@@ -5,6 +5,7 @@ import { useNotebookContext } from '../contexts/NotebookContext'
 import { useNotebookStore } from '../contexts/NotebookStoreContext'
 import { useWorkspaceDocumentContext } from '../contexts/WorkspaceDocumentContext'
 import {
+  AGENT_FEED_DOCUMENT_URI,
   deriveWorkspaceDocumentTitle,
   isAppConsoleUri,
   isDocumentationDocumentUri,
@@ -50,6 +51,7 @@ export function CurrentDocInitializer() {
       return
     }
     if (
+      docParam === AGENT_FEED_DOCUMENT_URI ||
       isRunnerStatusUri(docParam) ||
       isRunnerKernelsUri(docParam) ||
       isDriveSyncStatusUri(docParam) ||

@@ -1,0 +1,182 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  decodePost,
+  historyKey,
+  publishReply,
+  pullBatch,
+  recordPosts,
+  validateConfig,
+  verifySubscription,
+} from './pubsub'
+
+const config = {
+  topic: 'projects/demo-project/topics/events',
+  subscription: 'projects/demo-project/subscriptions/feed-reader',
+}
+const grant = {
+  email: 'reader@example.org',
+  accessToken: 'fixture',
+  expiresAt: Date.now() + 600000,
+}
+const signal = new AbortController().signal
+const wire = {
+  messageId: '111',
+  publishTime: '2026-01-01T10:10:10Z',
+  attributes: { agent: 'worker-1' },
+  data: btoa('hello'),
+}
+const http = vi.fn()
+const json = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), { status })
+beforeEach(() => {
+  http.mockReset()
+  vi.stubGlobal('fetch', http)
+  sessionStorage.clear()
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('Pub/Sub timeline', () => {
+  it('confines names to fixed Google resource paths', () => {
+    expect(validateConfig(config)).toEqual(config)
+    for (const topic of [
+      'https://example.org',
+      'projects/q/topics/../subscriptions/abc',
+      'projects/q/topics/x?steal',
+      'projects/q/subscriptions/my-topic',
+    ])
+      expect(() => validateConfig({ ...config, topic })).toThrow()
+  })
+  it('refuses a different topic or non-pull subscription before consuming anything', async () => {
+    for (const metadata of [
+      { topic: 'projects/demo/topics/other' },
+      {
+        topic: config.topic,
+        pushConfig: { pushEndpoint: 'https://example.org/push' },
+      },
+      { topic: config.topic, detached: true },
+    ]) {
+      http.mockResolvedValueOnce(json(metadata))
+      await expect(verifySubscription(config, grant, signal)).rejects.toThrow()
+    }
+    expect(
+      http.mock.calls.every(
+        ([url, opt]) =>
+          url === 'https://pubsub.googleapis.com/v1/' + config.subscription &&
+          opt.method === 'GET'
+      )
+    ).toBe(true)
+  })
+  it('records before acknowledging, deduplicates deliveries, separates readers', async () => {
+    const key = historyKey(config, grant.email)
+    for (let i = 0; i < 2; i++) {
+      http.mockResolvedValueOnce(
+        json({ receivedMessages: [{ ackId: 'ack' + i, message: wire }] })
+      )
+      http.mockImplementationOnce(async (url, options) => {
+        expect(url).toBe(
+          'https://pubsub.googleapis.com/v1/' +
+            config.subscription +
+            ':acknowledge'
+        )
+        expect(JSON.parse(options.body)).toEqual({ ackIds: ['ack' + i] })
+        expect(JSON.parse(sessionStorage.getItem(key)!)).toHaveLength(1)
+        return json({})
+      })
+      await pullBatch(config, grant, signal, (b) => {
+        recordPosts(sessionStorage, key, b)
+      })
+    }
+    expect(recordPosts(sessionStorage, key, [])[0]).toMatchObject({
+      author: 'worker-1',
+      text: 'hello',
+    })
+    expect(
+      recordPosts(sessionStorage, historyKey(config, 'other'), [])
+    ).toEqual([])
+  })
+  it('never acknowledges failed storage or records/acks a cancelled pull', async () => {
+    const batch = () =>
+      json({ receivedMessages: [{ ackId: 'a', message: wire }] })
+    http.mockResolvedValueOnce(batch())
+    await expect(
+      pullBatch(config, grant, signal, () => {
+        throw Error('quota')
+      })
+    ).rejects.toThrow('quota')
+    const abort = new AbortController(),
+      record = vi.fn()
+    http.mockImplementationOnce(async () => {
+      abort.abort()
+      return batch()
+    })
+    await expect(
+      pullBatch(config, grant, abort.signal, record)
+    ).rejects.toThrow()
+    expect(record).not.toHaveBeenCalled()
+    expect(http).toHaveBeenCalledTimes(2)
+  })
+  it('sorts and caps history, keeping the server version of repeated IDs', () => {
+    const posts = Array.from({ length: 120 }, (_, i) => ({
+      ...decodePost(wire),
+      id: String(i),
+      time: new Date(i * 1000).toISOString(),
+    }))
+    const key = historyKey(config, 'me')
+    const result = recordPosts(sessionStorage, key, posts.reverse())
+    expect(result).toHaveLength(100)
+    expect(result[0].id).toBe('119')
+    expect(
+      recordPosts(sessionStorage, key, [{ ...result[0], text: 'echo' }])[0].text
+    ).toBe('echo')
+  })
+  it('publishes Unicode and links the reply without replaying the incoming command', async () => {
+    http.mockResolvedValueOnce(json({ messageIds: ['222'] }))
+    const parent = decodePost({
+      ...wire,
+      data: btoa(
+        JSON.stringify({
+          type: 'control.example',
+          session_id: 's1',
+          incident_key: 'i1',
+        })
+      ),
+    })
+    const post = await publishReply(config, grant, parent, ' Check ✅ ', signal)
+    const [[url, opt]] = http.mock.calls
+    expect(url).toBe(
+      'https://pubsub.googleapis.com/v1/' + config.topic + ':publish'
+    )
+    expect(opt.headers.Authorization).toBe('Bearer fixture')
+    const msg = JSON.parse(opt.body).messages[0]
+    expect(
+      JSON.parse(
+        new TextDecoder().decode(
+          Uint8Array.from(atob(msg.data), (c) => c.charCodeAt(0))
+        )
+      )
+    ).toEqual({
+      version: '1',
+      type: 'feed.reply',
+      reply_to: '111',
+      session_id: 's1',
+      incident_key: 'i1',
+      author: grant.email,
+      text: 'Check ✅',
+    })
+    expect(post).toMatchObject({ id: '222', text: 'Check ✅', parent: '111' })
+  })
+  it('does not invent success or retry a failed publish', async () => {
+    http.mockResolvedValueOnce(json({}, 403)).mockResolvedValueOnce(json({}))
+    const p = decodePost(wire)
+    await expect(
+      publishReply(config, grant, p, 'Hello', signal)
+    ).rejects.toThrow('403')
+    await expect(
+      publishReply(config, grant, p, 'Hello', signal)
+    ).rejects.toThrow('not confirmed')
+    await expect(publishReply(config, grant, p, '  ', signal)).rejects.toThrow()
+    expect(http).toHaveBeenCalledTimes(2)
+  })
+})

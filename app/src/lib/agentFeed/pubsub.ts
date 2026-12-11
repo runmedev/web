@@ -1,0 +1,249 @@
+import type { FeedGrant } from './authorization'
+
+export interface FeedConfig {
+  topic: string
+  subscription: string
+}
+export interface FeedPost {
+  id: string
+  author: string
+  time: string
+  text: string
+  parent?: string
+  session?: string
+  incident?: string
+}
+interface WireMessage {
+  messageId: string
+  publishTime: string
+  data?: string
+  attributes?: Record<string, string>
+}
+
+const RESOURCE =
+  /^projects\/([a-z0-9][a-z0-9-]*)\/(topics|subscriptions)\/([A-Za-z][A-Za-z0-9_.~+%-]{2,254})$/
+const HISTORY_LIMIT = 100
+const MAX_TEXT = 4000
+export const CONFIG_KEY = 'runme.agentFeed.config.v1'
+
+/** Validate literal resource names; encode segments so user input cannot change the API path. */
+function resourcePath(value: string, kind: 'topics' | 'subscriptions') {
+  const match = RESOURCE.exec(value)
+  if (!match || match[2] !== kind || /^goog/i.test(match[3])) {
+    throw new Error('Expected projects/PROJECT/' + kind + '/NAME.')
+  }
+  return value.split('/').map(encodeURIComponent).join('/')
+}
+
+export function validateConfig(config: FeedConfig): FeedConfig {
+  const topic = config.topic.trim(),
+    subscription = config.subscription.trim()
+  resourcePath(topic, 'topics')
+  resourcePath(subscription, 'subscriptions')
+  return { topic, subscription }
+}
+
+/** Only send bearer credentials to the fixed Google endpoint, never to a user-configured URL. */
+async function request<T>(
+  path: string,
+  grant: FeedGrant,
+  signal: AbortSignal,
+  body?: unknown
+): Promise<T> {
+  if (Date.now() >= grant.expiresAt - 5000)
+    throw new Error('Google authorization expired. Connect again.')
+  const response = await fetch('https://pubsub.googleapis.com/v1/' + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {
+      Authorization: 'Bearer ' + grant.accessToken,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+    redirect: 'error',
+  })
+  if (!response.ok) {
+    const hint =
+      response.status === 403
+        ? 'Check Pub/Sub consent and resource IAM permissions.'
+        : response.status === 404
+          ? 'Check the topic and subscription names.'
+          : response.status === 401
+            ? 'Connect again to sign in.'
+            : 'Check your connection and try again.'
+    throw new Error('Pub/Sub returned ' + response.status + '. ' + hint)
+  }
+  return response.json()
+}
+
+/** A mismatched or push/export subscription must not be consumed by the reader. */
+export async function verifySubscription(
+  config: FeedConfig,
+  grant: FeedGrant,
+  signal: AbortSignal
+) {
+  const sub = await request<{
+    topic: string
+    pushConfig?: { pushEndpoint?: string }
+    bigqueryConfig?: unknown
+    cloudStorageConfig?: unknown
+    detached?: boolean
+  }>(resourcePath(config.subscription, 'subscriptions'), grant, signal)
+  if (sub.topic !== config.topic)
+    throw new Error(
+      'This subscription is not attached to the configured topic.'
+    )
+  if (
+    sub.detached ||
+    sub.pushConfig?.pushEndpoint ||
+    sub.bigqueryConfig ||
+    sub.cloudStorageConfig
+  )
+    throw new Error('Use an attached pull subscription dedicated to this feed.')
+}
+
+function field(value: unknown, limit = 300): string | undefined {
+  return typeof value === 'string' && value.trim()
+    ? value.slice(0, limit)
+    : undefined
+}
+
+/** Render unfamiliar payloads as plain text; no event, even a controller command, executes in Runme. */
+export function decodePost(m: WireMessage): FeedPost {
+  let text = ''
+  try {
+    // Decode a bounded preview even if an agent publishes a multi-megabyte payload.
+    const base64 = m.data ?? ''
+    const bytes = Uint8Array.from(atob(base64.slice(0, 32768)), (c) =>
+      c.charCodeAt(0)
+    )
+    text = new TextDecoder().decode(bytes)
+    if (base64.length > 32768) text += '…'
+  } catch {
+    text = '[Unreadable message data]'
+  }
+  let event: Record<string, unknown> = {}
+  try {
+    const v = JSON.parse(text)
+    if (v && typeof v === 'object' && !Array.isArray(v)) event = v
+  } catch {
+    /* Plain-text messages are valid. */
+  }
+  const a = m.attributes ?? {}
+  return {
+    id: m.messageId,
+    time: m.publishTime,
+    author:
+      field(event.author) ??
+      field(event.agent) ??
+      field(a.author) ??
+      field(a.agent) ??
+      field(event.session_id) ??
+      'Unknown publisher',
+    text:
+      field(event.text, MAX_TEXT) ??
+      field(event.message, MAX_TEXT) ??
+      field(text, MAX_TEXT) ??
+      field(JSON.stringify(a), MAX_TEXT) ??
+      '(empty)',
+    parent: field(event.reply_to) ?? field(a.reply_to),
+    session: field(event.session_id),
+    incident: field(event.incident_key),
+  }
+}
+
+/** Bounded per-tab history is partitioned by principal and source; persist before acknowledging. */
+export function historyKey(config: FeedConfig, email: string) {
+  return (
+    'runme.agentFeed.history.v1:' +
+    JSON.stringify([email, config.topic, config.subscription])
+  )
+}
+
+export function recordPosts(
+  storage: Storage,
+  key: string,
+  additions: FeedPost[]
+): FeedPost[] {
+  const previous = JSON.parse(storage.getItem(key) ?? '[]') as FeedPost[]
+  const byId = new Map(previous.map((p) => [p.id, p]))
+  for (const post of additions) byId.set(post.id, post)
+  const result = [...byId.values()]
+    .sort(
+      (a, b) =>
+        Date.parse(b.time) - Date.parse(a.time) || b.id.localeCompare(a.id)
+    )
+    .slice(0, HISTORY_LIMIT)
+  if (additions.length) storage.setItem(key, JSON.stringify(result))
+  return result
+}
+
+export async function pullBatch(
+  config: FeedConfig,
+  grant: FeedGrant,
+  signal: AbortSignal,
+  record: (posts: FeedPost[]) => void
+) {
+  const path = resourcePath(config.subscription, 'subscriptions')
+  const { receivedMessages = [] } = await request<{
+    receivedMessages?: { ackId: string; message: WireMessage }[]
+  }>(path + ':pull', grant, signal, { maxMessages: 20 })
+  signal.throwIfAborted()
+  if (!receivedMessages.length) return
+  if (receivedMessages.some((r) => !r.ackId || !r.message?.messageId))
+    throw new Error('Incomplete delivery; no messages acknowledged.')
+  record(receivedMessages.map((r) => decodePost(r.message)))
+  await request(path + ':acknowledge', grant, signal, {
+    ackIds: receivedMessages.map((r) => r.ackId),
+  })
+}
+
+/** Distinct reply type: never copy an incoming command's type into an outbound reply. */
+export async function publishReply(
+  config: FeedConfig,
+  grant: FeedGrant,
+  parent: FeedPost,
+  draft: string,
+  signal: AbortSignal
+): Promise<FeedPost> {
+  const text = draft.trim()
+  if (!text || text.length > MAX_TEXT)
+    throw new Error('A reply must contain 1–4000 characters.')
+  const event = {
+    version: '1',
+    type: 'feed.reply',
+    author: grant.email,
+    reply_to: parent.id,
+    text,
+    session_id: parent.session,
+    incident_key: parent.incident,
+  }
+  const data = btoa(
+    Array.from(new TextEncoder().encode(JSON.stringify(event)), (n) =>
+      String.fromCharCode(n)
+    ).join('')
+  )
+  const { messageIds } = await request<{ messageIds?: string[] }>(
+    resourcePath(config.topic, 'topics') + ':publish',
+    grant,
+    signal,
+    {
+      messages: [
+        { data, attributes: { type: 'feed.reply', reply_to: parent.id } },
+      ],
+    }
+  )
+  if (messageIds?.length !== 1 || !messageIds[0])
+    throw new Error(
+      'Publish was not confirmed. Check the feed before retrying.'
+    )
+  return {
+    id: messageIds[0],
+    author: grant.email,
+    text,
+    time: new Date().toISOString(),
+    parent: parent.id,
+    session: parent.session,
+    incident: parent.incident,
+  }
+}
