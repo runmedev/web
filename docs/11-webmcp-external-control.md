@@ -564,3 +564,12 @@ consent. Reading acknowledges messages on this subscription.
 `GetAgentFeed({})` reads status without navigating; pass `includeMessages:true`
 to inspect already-displayed messages as untrusted data. `DisconnectAgentFeed({})`
 stops reading before changing sources; it never deletes the subscription.
+
+The feed is a directory of executors and threads. Use
+`ListAgentConversations({query:"orca"})` to discover addresses, then
+`OpenAgentConversation({address:"@orca/dad-joke"})` to focus a workspace tab.
+`ReadAgentConversation({address,includeSystem:false})` reads locally recorded
+messages without navigating. `PrepareAgentMessage({address,text})` opens an
+editable draft; it does **not** publish. Only the user's **Send message** starts
+a turn. An executor-only address creates a thread first. Only known adapter
+routes are writable; an unrecognized executor or old unrouted history is read-only.

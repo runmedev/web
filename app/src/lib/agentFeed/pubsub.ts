@@ -1,4 +1,9 @@
 import type { FeedGrant } from './authorization'
+import {
+  type ConversationEvent,
+  clientFor,
+  projectEvent,
+} from './conversations'
 
 export interface FeedConfig {
   topic: string
@@ -10,6 +15,7 @@ export interface FeedPost {
   author: string
   time: string
   text: string
+  event?: ConversationEvent
   parent?: string
   session?: string
   incident?: string
@@ -223,11 +229,11 @@ export function decodePost(m: WireMessage): FeedPost {
   try {
     // Decode a bounded preview even if an agent publishes a multi-megabyte payload.
     const base64 = m.data ?? ''
-    const bytes = Uint8Array.from(atob(base64.slice(0, 32768)), (c) =>
+    const bytes = Uint8Array.from(atob(base64.slice(0, 262144)), (c) =>
       c.charCodeAt(0)
     )
     text = new TextDecoder().decode(bytes)
-    if (base64.length > 32768) text += '…'
+    if (base64.length > 262144) text += '…'
   } catch {
     text = '[Unreadable message data]'
   }
@@ -239,7 +245,9 @@ export function decodePost(m: WireMessage): FeedPost {
     /* Plain-text messages are valid. */
   }
   const a = m.attributes ?? {}
+  const projected = projectEvent(a, event)
   return {
+    ...(projected ? { event: projected } : {}),
     id: m.messageId,
     time: m.publishTime,
     author:
@@ -291,7 +299,7 @@ export async function pullBatch(
   config: FeedConfig,
   grant: FeedGrant,
   signal: AbortSignal,
-  record: (posts: FeedPost[]) => void
+  record: (posts: FeedPost[]) => void | Promise<void>
 ) {
   const path = resourcePath(config.subscription, 'subscriptions')
   const { receivedMessages = [] } = await request<{
@@ -301,7 +309,8 @@ export async function pullBatch(
   if (!receivedMessages.length) return
   if (receivedMessages.some((r) => !r.ackId || !r.message?.messageId))
     throw new Error('Incomplete delivery; no messages acknowledged.')
-  record(receivedMessages.map((r) => decodePost(r.message)))
+  await record(receivedMessages.map((r) => decodePost(r.message)))
+  signal.throwIfAborted()
   await request(path + ':acknowledge', config.subscription, grant, signal, {
     ackIds: receivedMessages.map((r) => r.ackId),
   })
@@ -356,4 +365,60 @@ export async function publishReply(
     session: parent.session,
     incident: parent.incident,
   }
+}
+
+/** The adapter accepts only native text requests on its paired client route.
+ * Use separate UUIDs for transport deduplication and RPC correlation. */
+export async function publishPrompt(
+  config: FeedConfig,
+  grant: FeedGrant,
+  executor: string,
+  thread: string,
+  text: string,
+  rpc: string,
+  signal: AbortSignal
+) {
+  const client = clientFor(config.topic, executor)
+  if (!client || !text.trim() || text.length > 4000)
+    throw new Error('Choose a writable address and enter 1–4000 characters.')
+  const frame = thread
+    ? {
+        id: rpc,
+        method: 'turn/start',
+        params: {
+          threadId: thread,
+          input: [{ type: 'text', text: text.trim() }],
+        },
+      }
+    : { id: rpc, method: 'thread/start', params: {} }
+  const data = btoa(
+    Array.from(new TextEncoder().encode(JSON.stringify(frame)), (c) =>
+      String.fromCharCode(c)
+    ).join('')
+  )
+  const { messageIds } = await request<{ messageIds?: string[] }>(
+    resourcePath(config.topic, 'topics') + ':publish',
+    config.subscription,
+    grant,
+    signal,
+    {
+      messages: [
+        {
+          data,
+          orderingKey: client + '/' + executor,
+          attributes: {
+            protocol: 'codex-rpc-v1',
+            sender_type: 'client',
+            sender_id: client,
+            recipient_type: 'app-server',
+            recipient_id: executor,
+            message_id: crypto.randomUUID(),
+          },
+        },
+      ],
+    }
+  )
+  if (messageIds?.length !== 1 || !messageIds[0])
+    throw new Error('Publish not confirmed.')
+  return messageIds[0]
 }

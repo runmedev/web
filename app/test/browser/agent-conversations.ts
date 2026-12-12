@@ -1,0 +1,301 @@
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+
+const origin = process.env.FEED_TEST_URL || 'http://127.0.0.1:4318/'
+const topic =
+  'projects/olympus-executor-prod-449501/topics/olympus-executor-events'
+const pod = 'aisre-orca-codex',
+  client = 'aisre-orca-client'
+const route = {
+  protocol: 'codex-rpc-v1',
+  sender_type: 'app-server',
+  sender_id: pod,
+  recipient_type: 'client',
+  recipient_id: client,
+}
+let seq = 0
+/** Network recordings and publish receipts are in-memory test fixtures only. */
+function event(body: unknown, attributes = route) {
+  const id = String(++seq)
+  return {
+    ackId: 'ack-' + id,
+    message: {
+      messageId: id,
+      publishTime: new Date().toISOString(),
+      attributes,
+      data: Buffer.from(JSON.stringify(body)).toString('base64'),
+    },
+  }
+}
+const item = (threadId: string, text: string) =>
+  event({
+    method: 'item/completed',
+    params: {
+      threadId,
+      item: { id: 'item-' + threadId, type: 'agentMessage', text },
+    },
+  })
+const joke = item('thread-j', 'Why did the fixture cross the road?')
+const deliveries = [
+  event({
+    method: 'thread/name/updated',
+    params: { threadId: 'thread-j', threadName: 'Dad joke' },
+  }),
+  joke,
+  joke,
+  event({
+    method: 'thread/name/updated',
+    params: { threadId: 'thread-o', threadName: 'Operations' },
+  }),
+  item('thread-o', 'Other thread only.'),
+  event({ method: 'thread/status/changed', params: { threadId: 'thread-j' } }),
+]
+const published: Record<string, any>[] = []
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH,
+  headless: true,
+  ...(process.env.HTTPS_PROXY && !origin.includes('127.0.0.1')
+    ? {
+        proxy: {
+          server: process.env.HTTPS_PROXY,
+          bypass: 'localhost,127.0.0.1',
+        },
+      }
+    : {}),
+})
+try {
+  const context = await browser.newContext({
+    viewport: { width: 1180, height: 760 },
+  })
+  // A fresh profile has no Google credentials. Intercept fetch inside the test page
+  // as well as denying external Google requests at the context network boundary.
+  await context.route(/https:\/\/(pubsub|www)\.googleapis\.com\//, (r) =>
+    r.abort()
+  )
+  await context.exposeBinding(
+    'fixturePubSub',
+    async (_, url: string, body: any) => {
+      const path = new URL(url).pathname
+      if (path === '/oauth2/v2/userinfo')
+        return { email: 'fixture@example.org', verified_email: true }
+      if (path === '/v1/projects/fixture-dev/subscriptions/runme-fixture')
+        return { topic }
+      if (path.endsWith(':acknowledge')) return {}
+      if (path.endsWith(':pull'))
+        return { receivedMessages: deliveries.splice(0, 20) }
+      assert.equal(path, '/v1/' + topic + ':publish')
+      assert.equal(body.messages.length, 1)
+      const m = body.messages[0]
+      assert.equal(m.orderingKey, client + '/' + pod)
+      assert.deepEqual(m.attributes, {
+        protocol: 'codex-rpc-v1',
+        recipient_type: 'app-server',
+        recipient_id: pod,
+        sender_type: 'client',
+        sender_id: client,
+        message_id: m.attributes.message_id,
+      })
+      const f = JSON.parse(Buffer.from(m.data, 'base64').toString('utf8'))
+      assert.deepEqual(Object.keys(f).sort(), ['id', 'method', 'params'])
+      published.push(f)
+      if (f.method === 'thread/start') {
+        assert.deepEqual(f.params, {})
+        deliveries.push(
+          event({
+            id: f.id,
+            result: { thread: { id: 'thread-new', name: 'New thread' } },
+          })
+        )
+      } else {
+        assert.equal(f.method, 'turn/start')
+        if (f.params.input[0].text === 'Reject this fixture')
+          deliveries.push(
+            event({ id: f.id, error: { message: 'Fixture rejection' } })
+          )
+        else
+          deliveries.push(
+            event({ id: f.id, result: { turn: { id: 'turn-ok' } } }),
+            event({
+              method: 'item/completed',
+              params: {
+                threadId: f.params.threadId,
+                item: {
+                  id: f.id,
+                  type: 'userMessage',
+                  content: f.params.input,
+                },
+              },
+            })
+          )
+      }
+      return { messageIds: ['published-' + published.length] }
+    }
+  )
+  await context.addInitScript(() => {
+    const w = window as any
+    w.fixtureTools = new Map()
+    Object.defineProperty(document, 'modelContext', {
+      configurable: true,
+      value: { registerTool: (t: any) => w.fixtureTools.set(t.name, t) },
+    })
+    localStorage.setItem(
+      'googleClientConfig',
+      JSON.stringify({ oauthClientId: 'fixture' })
+    )
+    w.google = {
+      accounts: {
+        oauth2: {
+          initTokenClient: (o: any) => ({
+            requestAccessToken: () =>
+              o.callback({
+                access_token: 'not-a-real-token',
+                scope: 'https://www.googleapis.com/auth/pubsub',
+                expires_in: 3600,
+              }),
+          }),
+        },
+      },
+    }
+    const real = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = new URL(
+        input instanceof Request ? input.url : String(input),
+        location.href
+      )
+      if (
+        ['pubsub.googleapis.com', 'www.googleapis.com'].includes(url.hostname)
+      )
+        return w
+          .fixturePubSub(
+            url.href,
+            init?.body ? JSON.parse(String(init.body)) : null
+          )
+          .then((data: any) => Response.json(data))
+      return real(input, init)
+    }
+  })
+  const page = await context.newPage()
+  await page.goto(origin, { timeout: 90000 })
+  const ready = () =>
+    page.waitForFunction(
+      () => (window as any).fixtureTools?.has('PrepareAgentMessage'),
+      undefined,
+      { timeout: 120000 }
+    )
+  await ready()
+  const call = (name: string, input: Record<string, unknown> = {}) =>
+    page.evaluate(
+      async ({ name, input }) =>
+        JSON.parse(await (window as any).fixtureTools.get(name).execute(input)),
+      { name, input }
+    )
+  const connect = () =>
+    call('ConnectAgentFeed', { dedicatedSubscriptionConfirmed: true })
+  await call('ConfigureAgentFeed', {
+    topic,
+    subscriptionProject: 'fixture-dev',
+  })
+  await connect()
+  page.on('pageerror', (e) => console.error('Page error', e.message))
+  const feed = page.locator('#agent-feed')
+  await feed.getByRole('button', { name: /@orca\/dad-joke/ }).waitFor()
+  await feed.getByLabel('Filter conversations').fill('joke')
+  assert.equal(
+    await feed.getByRole('button', { name: /@orca\/operations/ }).count(),
+    0
+  )
+  await feed.getByRole('button', { name: /@orca\/dad-joke/ }).click()
+  await feed.getByText('Why did the fixture cross the road?').waitFor()
+  assert.equal(await feed.getByText('Other thread only.').count(), 0)
+  assert.equal(
+    (await call('ReadAgentConversation', { address: '@orca/dad-joke' })).length,
+    1
+  )
+  await feed.getByLabel('Show system events').check()
+  await feed.getByText('thread/status/changed').waitFor()
+  await feed.getByRole('button', { name: 'Compose', exact: true }).click()
+  assert.equal(
+    await feed.getByLabel('To', { exact: true }).inputValue(),
+    '@orca/dad-joke'
+  )
+  await feed
+    .getByRole('textbox', { name: 'Message', exact: true })
+    .fill('Draft for jokes')
+  await call('PrepareAgentMessage', {
+    address: '@orca/operations',
+    text: 'Fixture existing thread ✅',
+  })
+  await call('OpenAgentConversation', { address: '@orca/dad-joke' })
+  assert.equal(
+    await feed.getByRole('textbox', { name: /Message/ }).inputValue(),
+    'Draft for jokes'
+  )
+  assert.equal(published.length, 0)
+  await call('OpenAgentConversation', { address: '@orca/operations' })
+  await feed.getByRole('button', { name: 'Send message' }).click()
+  await feed.getByText('Message accepted by the executor.').waitFor()
+  assert.deepEqual(published[0]?.params, {
+    threadId: 'thread-o',
+    input: [{ type: 'text', text: 'Fixture existing thread ✅' }],
+  })
+  await call('PrepareAgentMessage', {
+    address: '@orca',
+    text: 'New fixture conversation',
+  })
+  await feed.getByRole('button', { name: 'Send message' }).click()
+  await feed.getByRole('heading', { name: '@orca/new-thread' }).waitFor()
+  assert.deepEqual(
+    published.map((x) => x.method),
+    ['turn/start', 'thread/start', 'turn/start']
+  )
+  assert.equal(published[2]?.params.threadId, 'thread-new')
+  await call('PrepareAgentMessage', {
+    address: '@orca/new-thread',
+    text: 'Reject this fixture',
+  })
+  await feed.getByRole('button', { name: 'Send message' }).click()
+  await feed
+    .getByRole('alert')
+    .filter({ hasText: 'Fixture rejection' })
+    .waitFor()
+  assert.equal(
+    await feed
+      .getByRole('textbox', { name: 'Message', exact: true })
+      .inputValue(),
+    'Reject this fixture'
+  )
+  await page.reload()
+  await ready()
+  await connect()
+  await call('OpenAgentConversation', { address: '@orca/operations' })
+  await feed.getByText('Other thread only.').waitFor()
+  assert.equal(
+    await page
+      .getByRole('tab', { name: '@orca/operations', exact: true })
+      .count(),
+    1
+  )
+  await call('ShowAgentFeed', { view: 'feed' })
+  await call('OpenAgentConversation', { address: '@orca/operations' })
+  await feed.getByRole('button', { name: 'Name this thread' }).click()
+  await feed.getByLabel('Local thread name').fill('incident-room')
+  await feed.getByRole('button', { name: 'Save name' }).click()
+  await feed.getByRole('heading', { name: '@orca/incident-room' }).waitFor()
+  assert.equal(
+    await page
+      .getByRole('tab', { name: '@orca/incident-room', exact: true })
+      .count(),
+    1
+  )
+  await call('ShowAgentFeed', { view: 'feed' })
+  const output = 'test/browser/test-output/agent-conversations'
+  await mkdir(output, { recursive: true })
+  await page.screenshot({ path: output + '/directory.png' })
+  assert.equal(published.length, 4)
+  console.log(
+    'PASS: tree filtering, workspace tabs, chat/system separation, redelivery, independent drafts, RPC sends, failure retention, WebMCP and durable reload. No real Pub/Sub requests.'
+  )
+} finally {
+  await browser.close()
+}

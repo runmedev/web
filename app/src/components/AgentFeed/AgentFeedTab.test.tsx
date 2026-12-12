@@ -7,7 +7,7 @@ import {
   cleanup,
 } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import AgentFeedTab from './AgentFeedTab'
+import AgentFeedTab, { AgentFeedHost } from './AgentFeedTab'
 import {
   SidePanelProvider,
   useSidePanel,
@@ -16,6 +16,16 @@ import { googleClientManager } from '../../lib/googleClientManager'
 import { PUBSUB_SCOPE } from '../../lib/agentFeed/authorization'
 vi.mock('../../contexts/GoogleAuthContext', () => ({
   useGoogleAuth: () => ({ driveAccount: 'hint@example.org' }),
+}))
+// Unit tests isolate OAuth and transport. The browser CUJ exercises the real Dexie store.
+vi.mock('../../lib/agentFeed/conversationStore', () => ({
+  ingest: vi.fn(),
+  listDirectory: async () => [],
+  markRead: vi.fn(),
+  readEntries: async () => [],
+  diagnosticsUri: (s: string) => s + '/unassigned',
+  sourceScope: async () => 'test-scope',
+  migrateHistory: vi.fn(),
 }))
 afterEach(() => {
   cleanup()
@@ -35,7 +45,7 @@ function ViewControls() {
 }
 
 it.each([true, false])(
-  'explicitly connects, reads and replies (automatic personal subscription: %s)',
+  'explicitly connects and reads only its dedicated subscription (automatic personal subscription: %s)',
   async (automatic) => {
     const topic = 'projects/test/topics/events',
       sub =
@@ -92,6 +102,7 @@ it.each([true, false])(
     render(
       <SidePanelProvider>
         <ViewControls />
+        <AgentFeedHost />
         <AgentFeedTab selected />
       </SidePanelProvider>
     )
@@ -117,16 +128,16 @@ it.each([true, false])(
     )
     expect(requests).toEqual([])
     fireEvent.click(connect)
-    await screen.findByText('robot A')
-    expect(screen.getByText('robot B')).toBeTruthy()
-    expect(screen.queryByLabelText('Topic')).toBeNull()
+    await screen.findByRole('heading', { name: 'Conversations' })
+    await waitFor(() =>
+      expect(requests.some((u) => u.endsWith(':acknowledge'))).toBe(true)
+    )
+    expect(screen.queryByText('Update 0')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Compose' })).toBeTruthy()
     fireEvent.click(screen.getByText('Rail Settings'))
-    expect(screen.queryByText('robot B')).toBeNull()
-    expect(
-      screen.getByRole('button', { name: 'Disconnect to change settings' })
-    ).toBeTruthy()
+    expect(screen.queryByLabelText('Filter conversations')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Back to feed' }))
-    expect(screen.getByText('robot B')).toBeTruthy()
+    await screen.findByLabelText('Filter conversations')
     expect(init).toHaveBeenCalledTimes(1)
     expect(init.mock.calls[0][0]).toMatchObject({
       client_id: 'shared-client',
@@ -136,15 +147,7 @@ it.each([true, false])(
     expect(init.mock.calls[0][0].scope).not.toMatch(
       /cloud-platform|auth\/drive/
     )
-    fireEvent.click(screen.getAllByRole('button', { name: 'Reply' })[0])
-    fireEvent.change(screen.getByLabelText('Reply to robot B'), {
-      target: { value: 'acknowledged' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Publish reply' }))
-    await screen.findByText('Published reply · confirmed')
-    expect(screen.getByText('acknowledged')).toBeTruthy()
-    expect(published).toMatchObject({ attributes: { reply_to: 'm1' } })
-    expect(requests.filter((u) => u.endsWith(':publish'))).toHaveLength(1)
+    expect(published).toBeNull()
     expect(
       JSON.stringify({ ...sessionStorage, ...localStorage })
     ).not.toContain('only-feed')
@@ -195,6 +198,7 @@ it('configures and opens both views via WebMCP without connecting; Connect uses 
   await tools.ConfigureAgentFeed.execute(config)
   render(
     <SidePanelProvider>
+      <AgentFeedHost />
       <AgentFeedTab selected />
     </SidePanelProvider>
   )

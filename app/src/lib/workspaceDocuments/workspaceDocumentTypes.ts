@@ -1,3 +1,4 @@
+import { isThreadUri, rootUri } from '../agentFeed/conversations'
 import { isExcalidrawDocumentMetadata } from '../../storage/excalidraw'
 import { isRemoteMarkdownUri } from '../documentation'
 import type { NotebookTabState } from '../notebookDataController'
@@ -12,7 +13,7 @@ export const PIN_RELEASE_DOCUMENT_URI = 'app://pin-release'
 export const RUNNER_STATUS_DOCUMENT_URI = 'status://runners'
 const RUNNER_KERNELS_DOCUMENT_PREFIX = `${RUNNER_STATUS_DOCUMENT_URI}/`
 const RUNNER_KERNELS_DOCUMENT_SUFFIX = '/kernels'
-export const AGENT_FEED_DOCUMENT_URI = 'app://agent-feed'
+export const AGENT_FEED_DOCUMENT_URI = rootUri
 export const APP_CONSOLE_DOCUMENT_URI = 'app://console'
 export const LOGS_DOCUMENT_URI = 'app://logs'
 const OPERATION_LOG_SUGGESTION_DOCUMENT_PREFIX = 'suggestion://notebook/'
@@ -173,6 +174,8 @@ export function isDocumentationDocumentUri(
 
 export function isRestorableWorkspaceDocument(uri: string): boolean {
   return (
+    uri === rootUri ||
+    isThreadUri(uri) ||
     isNotebookDocumentUri(uri) ||
     !!parseNotebookPageUri(uri) ||
     isOperationLogSuggestionDocumentUri(uri) ||

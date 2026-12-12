@@ -187,7 +187,7 @@ describe('Pub/Sub timeline', () => {
       json({ receivedMessages: [{ ackId: 'a', message: wire }] })
     http.mockResolvedValueOnce(batch())
     await expect(
-      pullBatch(config, grant, signal, () => {
+      pullBatch(config, grant, signal, async () => {
         throw Error('quota')
       })
     ).rejects.toThrow('quota')

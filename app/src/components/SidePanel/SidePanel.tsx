@@ -1,3 +1,4 @@
+import { isThreadUri } from '../../lib/agentFeed/conversations'
 import {
   ChatBubbleLeftIcon,
   BookOpenIcon,
@@ -534,8 +535,8 @@ export function SidePanelToolbar() {
         </button>
         <button
           type="button"
-          className={`${sideButtonBase} ${getCurrentDoc() === AGENT_FEED_DOCUMENT_URI ? sideButtonActive : sideButtonInactive}`}
-          aria-pressed={getCurrentDoc() === AGENT_FEED_DOCUMENT_URI}
+          className={`${sideButtonBase} ${(getCurrentDoc() === AGENT_FEED_DOCUMENT_URI || isThreadUri(getCurrentDoc())) ? sideButtonActive : sideButtonInactive}`}
+          aria-pressed={(getCurrentDoc() === AGENT_FEED_DOCUMENT_URI || isThreadUri(getCurrentDoc()))}
           aria-label="Open agent feed"
           title="Open feed. Right-click for Settings."
           aria-haspopup="menu"

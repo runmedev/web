@@ -11,6 +11,10 @@ export type FeedView = 'settings' | 'feed'
 type Reader = {
   view: FeedView
   selected: boolean
+  active: boolean
+  uri: string
+  scope?: string
+  prepare: (to: string, text: string) => void
   settings: FeedConfig
   connected: FeedConfig | null
   listening: boolean
@@ -55,11 +59,15 @@ export function bindFeedReader(next: Reader) {
 export function getFeedStatus(includeMessages = false) {
   return {
     config: reader?.settings ?? readFeedSettings(),
-    view: reader?.selected ? reader.view : null,
+    view: reader?.selected
+      ? reader.view
+      : reader?.active
+        ? 'conversation'
+        : null,
     connected: reader?.connected ?? null,
     listening: !!(
       reader?.connected &&
-      reader.selected &&
+      reader.active &&
       reader.view === 'feed' &&
       reader.listening
     ),
@@ -105,6 +113,36 @@ export async function showFeed(view: FeedView) {
 
 /** Reuse the mounted reader; never start a separate pull loop from a tool. */
 export function activeFeedReader() {
-  if (!reader?.selected) throw new Error('Show the feed or its settings first.')
+  if (!reader?.active) throw new Error('Show the feed or its settings first.')
+  return reader
+}
+
+/** Wait for a regular conversation tab to mount before preparing a draft in it. */
+export async function focusConversation(uri: string, title: string) {
+  showWorkspaceDocument(uri, { title })
+  if (reader?.uri !== uri)
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer)
+        changes.removeEventListener('render', check)
+      }
+      const check = () => {
+        if (reader?.uri === uri) {
+          cleanup()
+          resolve()
+        }
+      }
+      const timer = setTimeout(() => {
+        cleanup()
+        reject(new Error('Conversation did not open.'))
+      }, 10000)
+      changes.addEventListener('render', check)
+      check()
+    })
+}
+
+export function connectedFeedReader() {
+  if (!reader?.scope || !reader.connected)
+    throw new Error('Connect the dedicated reader first.')
   return reader
 }

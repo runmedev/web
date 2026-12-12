@@ -272,7 +272,7 @@ describe('WebMcpToolRegistrationHost', () => {
 
     render(<WebMcpToolRegistrationHost />)
 
-    expect(registerTool).toHaveBeenCalledTimes(24)
+    expect(registerTool).toHaveBeenCalledTimes(28)
   })
 
   it('prefers the current document.modelContext API', () => {
@@ -289,7 +289,7 @@ describe('WebMcpToolRegistrationHost', () => {
 
     render(<WebMcpToolRegistrationHost />)
 
-    expect(documentRegisterTool).toHaveBeenCalledTimes(24)
+    expect(documentRegisterTool).toHaveBeenCalledTimes(28)
     expect(navigatorRegisterTool).not.toHaveBeenCalled()
   })
 
@@ -350,7 +350,7 @@ describe('WebMcpToolRegistrationHost', () => {
 
     const rendered = render(<WebMcpToolRegistrationHost />)
 
-    expect(registerTool).toHaveBeenCalledTimes(24)
+    expect(registerTool).toHaveBeenCalledTimes(28)
     expect(
       registered.some(({ tool }) => tool.name === 'listNotebookComments')
     ).toBe(false)

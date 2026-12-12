@@ -1,4 +1,30 @@
-import { bindFeedReader, readFeedSettings } from '../../lib/agentFeed/controls'
+import { createPortal } from 'react-dom'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { useFeedOutlet } from './feedOutlet'
+export { AgentFeedTab as default } from './feedOutlet'
+import {
+  ConversationPanel,
+  openConversation,
+  type Draft,
+} from './ConversationPanel'
+import {
+  ingest,
+  listDirectory,
+  migrateHistory,
+  sourceScope,
+} from '../../lib/agentFeed/conversationStore'
+import {
+  clientFor,
+  rootUri,
+  resolveAddress,
+  threadUri,
+  type ConversationEvent,
+} from '../../lib/agentFeed/conversations'
+import {
+  bindFeedReader,
+  readFeedSettings,
+  showFeed,
+} from '../../lib/agentFeed/controls'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { RssIcon } from '@heroicons/react/24/outline'
 import { useSidePanel } from '../../contexts/SidePanelContext'
@@ -10,10 +36,8 @@ import {
 } from '../../lib/agentFeed/authorization'
 import {
   CONFIG_KEY,
-  historyKey,
-  publishReply,
+  publishPrompt,
   pullBatch,
-  recordPosts,
   validateConfig,
   ensureFeedSubscription,
   type FeedConfig,
@@ -27,29 +51,17 @@ const primary =
 const input =
   'mt-1 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm'
 
-export default function AgentFeedTab({ selected }: { selected: boolean }) {
+export function AgentFeedHost() {
   const { driveAccount } = useGoogleAuth()
-  // Drop any in-memory feed identity when the surrounding Drive account changes.
-  return (
-    <FeedReader
-      key={driveAccount ?? ''}
-      loginHint={driveAccount}
-      selected={selected}
-    />
-  )
+  return <FeedReader key={driveAccount ?? ''} loginHint={driveAccount} />
 }
-
-type Connection = { config: FeedConfig; grant: FeedGrant }
-
-/** One visible reader owns one serial pull loop. Closing or changing sources cancels in-flight work. */
-function FeedReader({
-  selected,
-  loginHint,
-}: {
-  selected: boolean
-  loginHint: string | null
-}) {
-  const { agentFeedView: view, setAgentFeedView: showView } = useSidePanel()
+type Connection = { config: FeedConfig; grant: FeedGrant; scope: string }
+function FeedReader({ loginHint }: { loginHint: string | null }) {
+  const outlet = useFeedOutlet(),
+    uri = outlet?.uri ?? '',
+    selected = uri === rootUri
+  const { agentFeedView, setAgentFeedView: showView } = useSidePanel()
+  const view = selected ? agentFeedView : 'feed'
   const [settings, setSettings] = useState(readFeedSettings)
   const [connection, setConnection] = useState<Connection | null>(null)
   const [confirmed, setConfirmed] = useState(false)
@@ -60,8 +72,11 @@ function FeedReader({
   const [posts, setPosts] = useState<FeedPost[]>([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [replyTo, setReplyTo] = useState<FeedPost | null>(null)
-  const [draft, setDraft] = useState('')
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const scope = connection?.scope
+  const rows = useLiveQuery(() => (scope ? listDirectory(scope) : []), [scope])
+  const directory = (rows ?? []).filter((r) => r.scope === scope)
+  const pending = useRef<((events: FeedPost[]) => void) | null>(null)
   const [sending, setSending] = useState(false)
   const action = useRef<AbortController | null>(null)
   const publishing = useRef<AbortController | null>(null)
@@ -89,16 +104,22 @@ function FeedReader({
     }
   }, [selected, view, ready, retrySdk])
 
+  const shouldPull = listening && ((!!outlet && view === 'feed') || sending)
   useEffect(() => {
-    if (!selected || view !== 'feed' || !connection || !listening) return
+    if (!shouldPull || !connection) return
     const { config, grant } = connection,
       controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const read = async () => {
       try {
-        await pullBatch(config, grant, controller.signal, (batch) => {
-          setPosts(
-            recordPosts(sessionStorage, historyKey(config, grant.email), batch)
+        await pullBatch(config, grant, controller.signal, async (batch) => {
+          await ingest(connection.scope, batch, null)
+          controller.signal.throwIfAborted()
+          pending.current?.(batch)
+          setPosts((old) =>
+            [
+              ...new Map([...batch, ...old].map((p) => [p.id, p])).values(),
+            ].slice(0, 100)
           )
         })
         if (!controller.signal.aborted)
@@ -115,12 +136,26 @@ function FeedReader({
       controller.abort()
       clearTimeout(timer)
     }
-  }, [connection, selected, view, listening])
+  }, [connection, shouldPull])
 
   useLayoutEffect(() =>
     bindFeedReader({
       settings,
       selected,
+      active: !!outlet,
+      uri,
+      scope,
+      prepare: (to, text) => {
+        if (!connection || !outlet || publishing.current)
+          throw new Error('Open a connected, idle feed first.')
+        const target = resolveAddress(to, directory)
+        if (drafts[uri]?.text && drafts[uri].text !== text)
+          throw new Error('This tab already has a draft.')
+        setDrafts((old) => ({
+          ...old,
+          [uri]: { to, text, open: true, targetUri: target.uri },
+        }))
+      },
       view,
       connected: connection?.config ?? null,
       listening,
@@ -136,7 +171,7 @@ function FeedReader({
       },
       connect: () => connect(true),
       disconnect: () => {
-        if (publishing.current || action.current || draft.trim())
+        if (publishing.current || action.current)
           throw new Error(
             'Finish the pending feed action or reply before disconnecting.'
           )
@@ -166,8 +201,10 @@ function FeedReader({
         controller.signal
       )
       controller.signal.throwIfAborted()
-      setPosts(recordPosts(sessionStorage, historyKey(config, grant.email), []))
-      setConnection({ config, grant })
+      const scope = await sourceScope(config, grant.email)
+      await migrateHistory(config, grant.email, scope)
+      controller.signal.throwIfAborted()
+      setConnection({ config, grant, scope })
       setListening(true)
       showView('feed')
       return config
@@ -185,47 +222,170 @@ function FeedReader({
     setConnection(null)
     setListening(false)
     setPosts([])
-    setReplyTo(null)
-    setDraft('')
+    setDrafts({})
     setSending(false)
     setConfirmed(false)
     setError('')
     setNotice('')
   }
 
-  async function send() {
-    if (!replyTo || !connection || publishing.current) return
+  /** Install the response listener BEFORE publish, including when both sides are fast.
+   * The existing pull loop is the only subscriber; unrelated replies cannot satisfy it. */
+  async function requestTurn(
+    conn: Connection,
+    executor: string,
+    thread: string,
+    text: string,
+    signal: AbortSignal
+  ) {
+    const rpc = 'runme-' + crypto.randomUUID(),
+      peer = clientFor(conn.config.topic, executor)
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(45000)])
+    let finish: (e: ConversationEvent) => void = () => {}
+    let fail: (e: Error) => void = () => {}
+    const answer = new Promise<ConversationEvent>((resolve, reject) => {
+      finish = resolve
+      fail = reject
+    })
+    const aborted = () =>
+      fail(
+        new Error(
+          'No confirmation from the executor. Check the feed before retrying.'
+        )
+      )
+    deadline.addEventListener('abort', aborted, { once: true })
+    pending.current = (batch) => {
+      const e = batch
+        .map((p) => p.event)
+        .find(
+          (e) =>
+            e?.rpc === rpc &&
+            e?.peer === peer &&
+            e?.executor === executor &&
+            e.response
+        )
+      if (e) {
+        if (e.response === 'error') fail(new Error(e.text))
+        else finish(e)
+      }
+    }
+    try {
+      const [, response] = await Promise.all([
+        publishPrompt(
+          conn.config,
+          conn.grant,
+          executor,
+          thread,
+          text,
+          rpc,
+          deadline
+        ),
+        answer,
+      ])
+      if (!thread && (response.response !== 'started' || !response.thread))
+        throw new Error('Executor did not confirm a new thread.')
+      return response
+    } finally {
+      deadline.removeEventListener('abort', aborted)
+      pending.current = null
+    }
+  }
+  async function send(to: string, text: string) {
+    if (!connection || publishing.current || !listening) return
     const controller = new AbortController()
     publishing.current = controller
+    setSending(true)
     setError('')
     setNotice('')
-    setSending(true)
     try {
-      const { config, grant } = connection
-      const post = await publishReply(
-        config,
-        grant,
-        replyTo,
-        draft,
-        controller.signal
-      )
+      const row = resolveAddress(to, directory),
+        conn = connection
+      const stable = drafts[uri]?.targetUri
+      if (stable && row.uri !== stable)
+        throw new Error('Address changed; choose the intended recipient again.')
+      let thread = row.thread
+      if (!thread) {
+        const started = await requestTurn(
+          conn,
+          row.executor,
+          '',
+          text,
+          controller.signal
+        )
+        thread = started.thread
+        // If the turn fails after thread creation, retry the draft on THAT thread.
+        setDrafts((old) => ({
+          ...old,
+          [uri]: {
+            open: true,
+            text,
+            targetUri: threadUri(conn.scope, row.executor, thread),
+            to: '@' + row.executor + '/' + thread,
+          },
+        }))
+      }
+      await requestTurn(conn, row.executor, thread, text, controller.signal)
       controller.signal.throwIfAborted()
-      setDraft('')
-      setReplyTo(null)
-      setNotice('Published reply · ' + post.id)
-      setPosts(
-        recordPosts(sessionStorage, historyKey(config, grant.email), [post])
+      setDrafts((old) => {
+        const next = { ...old }
+        delete next[uri]
+        return next
+      })
+      setNotice('Message accepted by the executor.')
+      const updated = await listDirectory(conn.scope)
+      const target = updated.find(
+        (r) => r.uri === threadUri(conn.scope, row.executor, thread)
       )
+      if (target && !controller.signal.aborted)
+        openConversation(target, updated)
     } catch (e) {
       if (!controller.signal.aborted)
-        setError(String(e) + ' Check the feed before retrying.')
+        setError(
+          String(e) +
+            ' Nothing was retried. Check the conversation before sending again.'
+        )
     } finally {
       publishing.current = null
       if (!controller.signal.aborted) setSending(false)
     }
   }
 
-  return (
+  if (!outlet) return null
+  if (connection && view === 'feed')
+    return createPortal(
+      <ConversationPanel
+        key={uri}
+        uri={uri}
+        scope={connection.scope}
+        directory={directory}
+        topic={connection.config.topic}
+        listening={listening}
+        busy={sending}
+        error={error}
+        notice={notice}
+        pause={() => {
+          setError('')
+          setListening(!listening)
+        }}
+        draft={drafts[uri]}
+        change={(d) => {
+          if (!drafts[uri] || d.to !== drafts[uri].to) {
+            try {
+              d = {
+                ...d,
+                targetUri: resolveAddress(d.to.trim(), directory).uri,
+              }
+            } catch {
+              d = { ...d, targetUri: undefined }
+            }
+          }
+          setDrafts((old) => ({ ...old, [uri]: d }))
+        }}
+        send={send}
+      />,
+      outlet.node
+    )
+  return createPortal(
     <section
       id="agent-feed"
       className="h-full overflow-auto bg-slate-50 text-slate-900"
@@ -242,7 +402,7 @@ function FeedReader({
           <p className="mt-1 text-sm text-slate-600">
             {view === 'settings'
               ? 'Manage the Google Pub/Sub connection for your agent feed.'
-              : 'Follow messages from your agents and reply on the same topic.'}
+              : 'Browse conversations grouped by executor.'}
           </p>
         </header>
         {view === 'settings' && (
@@ -360,6 +520,12 @@ function FeedReader({
               Settings to connect. With a keyboard, focus the button and press
               Shift+F10.
             </p>
+            <button
+              className={button + ' mt-3'}
+              onClick={() => void showFeed('settings')}
+            >
+              Open settings
+            </button>
           </section>
         ) : (
           <>
@@ -381,110 +547,15 @@ function FeedReader({
                 {connection.config.subscription}
               </p>
               <div id="feed-connection-actions" className="mt-3 flex gap-2">
-                {view === 'feed' ? (
-                  <button
-                    className={button}
-                    onClick={() => {
-                      setError('')
-                      setListening(!listening)
-                    }}
-                  >
-                    {listening ? 'Pause' : 'Resume'}
-                  </button>
-                ) : (
-                  <button
-                    className={button}
-                    disabled={sending}
-                    onClick={disconnect}
-                  >
-                    Disconnect to change settings
-                  </button>
-                )}
+                <button
+                  className={button}
+                  disabled={sending}
+                  onClick={disconnect}
+                >
+                  Disconnect to change settings
+                </button>
               </div>
             </section>
-            {view === 'feed' && !posts.length && (
-              <p className="p-5 text-sm text-slate-600">
-                Waiting for the first agent message. New deliveries will appear
-                here.
-              </p>
-            )}
-            {view === 'feed' && (
-              <ol aria-label="Messages, newest first" className="space-y-3">
-                {posts.map((post) => (
-                  <li key={post.id}>
-                    <article className="rounded-lg border border-slate-200 bg-white p-4">
-                      <header className="flex flex-wrap items-baseline gap-x-3">
-                        <strong className="break-all">{post.author}</strong>
-                        <time
-                          className="text-xs text-slate-500"
-                          dateTime={post.time}
-                        >
-                          {new Date(post.time).toLocaleString()}
-                        </time>
-                      </header>
-                      {post.parent && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          Reply to {post.parent}
-                        </p>
-                      )}
-                      <p className="my-3 whitespace-pre-wrap break-words text-sm">
-                        {post.text}
-                      </p>
-                      {replyTo?.id === post.id ? (
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault()
-                            void send()
-                          }}
-                          className="space-y-2"
-                        >
-                          <label className="block text-sm">
-                            Reply to {post.author}
-                            <textarea
-                              className={input}
-                              autoFocus
-                              value={draft}
-                              maxLength={4000}
-                              disabled={sending}
-                              onChange={(e) => setDraft(e.target.value)}
-                            />
-                          </label>
-                          <button
-                            className={primary}
-                            disabled={sending || !draft.trim()}
-                          >
-                            {sending ? 'Publishing…' : 'Publish reply'}
-                          </button>{' '}
-                          <button
-                            type="button"
-                            className={button}
-                            disabled={sending}
-                            onClick={() => {
-                              setReplyTo(null)
-                              setDraft('')
-                            }}
-                          >
-                            Cancel
-                          </button>
-                        </form>
-                      ) : (
-                        <button
-                          className={button}
-                          disabled={!!replyTo}
-                          onClick={() => {
-                            setReplyTo(post)
-                            setDraft('')
-                            setNotice('')
-                          }}
-                        >
-                          Reply
-                        </button>
-                      )}
-                    </article>
-                  </li>
-                ))}
-              </ol>
-            )}
           </>
         )}
         {error && (
@@ -499,6 +570,7 @@ function FeedReader({
           {notice}
         </p>
       </div>
-    </section>
+    </section>,
+    outlet.node
   )
 }
