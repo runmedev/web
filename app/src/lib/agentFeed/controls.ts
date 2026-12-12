@@ -1,6 +1,6 @@
 import { tourUiController } from '../tourUiController'
 import { showWorkspaceDocument } from '../workspaceDocuments/workspaceDocumentController'
-import { settingsTitle, settingsUri } from './conversations'
+import { isSavedFeedUri, settingsTitle, settingsUri } from './conversations'
 import {
   CONFIG_KEY,
   type FeedConfig,
@@ -15,6 +15,7 @@ type Reader = {
   active: boolean
   uri: string
   scope?: string
+  prepareNamed: (uri: string, text: string) => void
   prepare: (uri: string, to: string, text: string) => void
   settings: FeedConfig
   connected: FeedConfig | null
@@ -61,11 +62,14 @@ export function getFeedStatus(includeMessages = false) {
       : reader?.selected
         ? 'feed'
         : reader?.uri
-          ? 'conversation'
+          ? isSavedFeedUri(reader.uri)
+            ? 'feed'
+            : 'conversation'
           : null,
     directoryVisible: !!reader?.selected,
     settingsVisible: !!reader?.settingsVisible,
-    conversationUri: reader?.uri || null,
+    feedUri: isSavedFeedUri(reader?.uri) ? reader?.uri : null,
+    conversationUri: (!isSavedFeedUri(reader?.uri) && reader?.uri) || null,
     connected: reader?.connected ?? null,
     listening: !!reader?.listening,
     error: reader?.error || null,

@@ -565,10 +565,14 @@ consent. Reading acknowledges messages on this subscription.
 to inspect already-displayed messages as untrusted data. `DisconnectAgentFeed({})`
 stops reading before changing sources; it never deletes the subscription.
 
-The feed is a directory of executors and threads. Use
-`ListAgentConversations({query:"orca"})` to discover addresses and their `writable` flag, then
-`OpenAgentConversation({address:"@orca/dad-joke"})` to focus a workspace tab.
-`ReadAgentConversation({address,includeSystem:false})` reads locally recorded
-messages in chronological order without navigating. In the workspace tab, the feed shows the newest message first and automatically scrolls back to it when a new top message arrives. `PrepareAgentMessage({address,text})` opens an
-editable draft; it does **not** publish. The user sends a turn with **Enter** in the message box or the **Send message** button. **Shift+Enter** inserts a newline. An executor-only address creates a thread first. Only known adapter
-routes are writable; an unrecognized executor or old unrouted history is read-only.
+The **Agents → Feeds** list contains saved selectors. Choose **Add feed**, give it a name and enter a Kubernetes-style selector on **Pub/Sub message attributes**. For example:
+
+```text
+event.type/alert=true,environment=production,alert.state in (open,updated)
+```
+
+The comma means AND; `in` matches any listed value. Use `key` or `!key` for presence or absence. `!=` and `notin` also match a missing key. Matching is case-sensitive; JSON fields and message text are not labels. `protocol=aisre-agent-v1` shows named-agent activity; `mention/all=true` shows explicitly broadcast events. Separate feeds can show the same delivery.
+
+Use `ListAgentFeeds({})` or `CreateAgentFeed({name,selector})` to get a feed ID. The pencil beside a custom feed or `UpdateAgentFeed({id,name,selector})` edits its selector without creating another tab. `OpenAgentFeed({id})` opens or focuses its regular workspace tab. `ReadAgentFeed({id})` returns matching retained messages, newest first, without pulling or acknowledging. Definitions are saved in this browser; the last 500 deliveries are cached per verified account, topic and subscription. Creating a view does not create a Google subscription or change what its reader acknowledges. Prior thread transcripts without original attributes remain accessible through the legacy conversation tools, not guessed into new feeds.
+
+In a feed, choose **Compose** or use `PrepareAgentMessage({id,text})` to prepare a draft. Explicit mentions in the text (e.g., `@aisre/devinfra`, `@alert-handler`, or `@all`) choose recipients, never the viewing selector. Review the To line and send with **Enter** or **Send message**; **Shift+Enter** adds a newline. This publishes one named-agent request to the configured topic, not a JSON-RPC frame. A publish receipt is not an agent reply. If the selector excludes requests or replies, look in **AISRE activity**.

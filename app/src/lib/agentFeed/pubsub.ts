@@ -15,6 +15,9 @@ export interface FeedPost {
   author: string
   time: string
   text: string
+  attributes?: Record<string, string>
+  requestId?: string
+  replyAgent?: string
   event?: ConversationEvent
   parent?: string
   session?: string
@@ -248,6 +251,9 @@ export function decodePost(m: WireMessage): FeedPost {
   const projected = projectEvent(a, event)
   return {
     ...(projected ? { event: projected } : {}),
+    attributes: a,
+    requestId: field(event.request_id),
+    replyAgent: field(event.agent) ?? field(a.agent),
     id: m.messageId,
     time: m.publishTime,
     author:
@@ -421,4 +427,69 @@ export async function publishPrompt(
   if (messageIds?.length !== 1 || !messageIds[0])
     throw new Error('Publish not confirmed.')
   return messageIds[0]
+}
+
+/** A feed selector is never a destination. Only explicit, standalone @mentions
+ * in the composed message become wake-up attributes. Do not match email addresses. */
+export function mentionAttributes(text: string) {
+  const attrs: Record<string, string> = {}
+  for (const match of text.matchAll(/(?:^|[\s([{])@([^\s,;:!?()[\]{}]+)/g)) {
+    const mention = match[1]!.replace(/[.]+$/, '')
+    if (
+      !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)?$/.test(
+        mention
+      )
+    )
+      throw new Error('Invalid agent mention: @' + mention)
+    attrs[mention.includes('/') ? 'mention.' + mention : 'mention/' + mention] =
+      'true'
+  }
+  return attrs
+}
+/** Publish one named-agent event, not an app-server RPC. Google acceptance is
+ * not evidence that any agent has received or answered the request. */
+export async function publishAgentRequest(
+  config: FeedConfig,
+  grant: FeedGrant,
+  text: string,
+  kind: 'message' | 'status',
+  signal: AbortSignal
+) {
+  const mentions = mentionAttributes(text)
+  if (!text.trim() || text.length > MAX_TEXT || !Object.keys(mentions).length)
+    throw new Error(
+      'Include an explicit @agent and enter at most 4000 characters.'
+    )
+  const body = {
+    request_id: crypto.randomUUID(),
+    reply_to: 'olympus-aisre-ui',
+    text,
+  }
+  const data = btoa(
+    Array.from(new TextEncoder().encode(JSON.stringify(body)), (c) =>
+      String.fromCharCode(c)
+    ).join('')
+  )
+  const { messageIds } = await request<{ messageIds?: string[] }>(
+    resourcePath(config.topic, 'topics') + ':publish',
+    config.subscription,
+    grant,
+    signal,
+    {
+      messages: [
+        {
+          data,
+          attributes: {
+            protocol: 'aisre-agent-v1',
+            direction: 'request',
+            ['event.type/' + kind]: 'true',
+            ...mentions,
+          },
+        },
+      ],
+    }
+  )
+  if (messageIds?.length !== 1 || !messageIds[0])
+    throw new Error('Publish not confirmed. Check the feed before retrying.')
+  return body.request_id
 }

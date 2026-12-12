@@ -16,12 +16,17 @@ export interface Entry {
 class ConversationDB extends Dexie {
   directory!: Table<Conversation, string>
   entries!: Table<Entry, string>
+  deliveries!: Table<
+    FeedPost & { scope: string; sortTime: string },
+    [string, string]
+  >
   constructor() {
     super('runme-agent-conversations-v1')
     this.version(1).stores({
       directory: 'uri,scope',
       entries: 'key,bucket,[group+time]',
     })
+    this.version(2).stores({ deliveries: '[scope+id],[scope+sortTime+id]' })
   }
 }
 const db = new ConversationDB()
@@ -50,6 +55,19 @@ export async function sourceScope(config: FeedConfig, email: string) {
     v.toString(16).padStart(2, '0')
   ).join('')
 }
+const WINDOW = 500
+const recent = (scope: string) =>
+  db.deliveries
+    .where('[scope+sortTime+id]')
+    .between(
+      [scope, Dexie.minKey, Dexie.minKey],
+      [scope, Dexie.maxKey, Dexie.maxKey]
+    )
+    .reverse()
+/** One bounded, newest-first delivery window per verified account/topic/subscription.
+ * Overlapping selectors read the same events, including events received before a view was created. */
+export const readDeliveries = (scope: string) =>
+  recent(scope).limit(WINDOW).toArray()
 /** Commit directory, transcript and bounded diagnostics atomically BEFORE the pull is acked.
  * Stable native item IDs fold start/completion and redeliveries into a single chat row. */
 export async function ingest(
@@ -57,66 +75,81 @@ export async function ingest(
   posts: FeedPost[],
   active: string | null
 ) {
-  await db.transaction('rw', db.directory, db.entries, async () => {
-    const groups = new Set<string>()
-    for (const post of posts) {
-      const e = post.event
-      const bucket = e?.thread
-        ? threadUri(scope, e.executor, e.thread)
-        : diagnosticsUri(scope)
-      const system = e?.kind !== 'chat',
-        id = e?.item && !system ? 'item:' + e.item : post.id
-      const group = JSON.stringify([bucket, system]),
-        key = JSON.stringify([group, id])
-      const existing = await db.entries.get(key)
-      if (e) {
-        for (const thread of e.thread ? ['', e.thread] : ['']) {
-          const uri = threadUri(scope, e.executor, thread),
-            row = await db.directory.get(uri)
-          const changed = thread && !system && !existing
-          const label = thread
-            ? e.name ||
-              (!row?.named &&
-                ((row?.alias !== thread && row?.alias) || e.suggestion)) ||
-              row?.alias ||
-              thread
-            : ''
-          await db.directory.put({
-            uri,
+  await db.transaction(
+    'rw',
+    db.directory,
+    db.entries,
+    db.deliveries,
+    async () => {
+      const groups = new Set<string>()
+      for (const post of posts) {
+        // Historical projections have no wire attributes. Do not guess labels on migration.
+        if (post.attributes)
+          await db.deliveries.put({
+            ...post,
             scope,
-            executor: e.executor,
-            thread,
-            alias: label,
-            localAlias: row?.localAlias,
-            named: !!(row?.named || e.name),
-            updated: row && row.updated > post.time ? row.updated : post.time,
-            unread: (row?.unread ?? 0) + (changed && uri !== active ? 1 : 0),
+            sortTime: timeKey(post.time),
           })
+        const e = post.event
+        const bucket = e?.thread
+          ? threadUri(scope, e.executor, e.thread)
+          : diagnosticsUri(scope)
+        const system = e?.kind !== 'chat',
+          id = e?.item && !system ? 'item:' + e.item : post.id
+        const group = JSON.stringify([bucket, system]),
+          key = JSON.stringify([group, id])
+        const existing = await db.entries.get(key)
+        if (e) {
+          for (const thread of e.thread ? ['', e.thread] : ['']) {
+            const uri = threadUri(scope, e.executor, thread),
+              row = await db.directory.get(uri)
+            const changed = thread && !system && !existing
+            const label = thread
+              ? e.name ||
+                (!row?.named &&
+                  ((row?.alias !== thread && row?.alias) || e.suggestion)) ||
+                row?.alias ||
+                thread
+              : ''
+            await db.directory.put({
+              uri,
+              scope,
+              executor: e.executor,
+              thread,
+              alias: label,
+              localAlias: row?.localAlias,
+              named: !!(row?.named || e.name),
+              updated: row && row.updated > post.time ? row.updated : post.time,
+              unread: (row?.unread ?? 0) + (changed && uri !== active ? 1 : 0),
+            })
+          }
         }
+        if (e?.kind === 'presence') continue // executor discovery, not one row per heartbeat
+        groups.add(group)
+        await db.entries.put({
+          key,
+          bucket,
+          group,
+          id,
+          time: existing?.time ?? post.time,
+          author: e?.author ?? post.author,
+          text: e?.text ?? post.text,
+          system,
+        })
       }
-      if (e?.kind === 'presence') continue // executor discovery, not one row per heartbeat
-      groups.add(group)
-      await db.entries.put({
-        key,
-        bucket,
-        group,
-        id,
-        time: existing?.time ?? post.time,
-        author: e?.author ?? post.author,
-        text: e?.text ?? post.text,
-        system,
-      })
+      const expired = await recent(scope).offset(WINDOW).primaryKeys()
+      if (expired.length) await db.deliveries.bulkDelete(expired)
+      for (const group of groups) {
+        const old = await db.entries
+          .where('[group+time]')
+          .between([group, Dexie.minKey], [group, Dexie.maxKey])
+          .reverse()
+          .offset(100)
+          .primaryKeys()
+        if (old.length) await db.entries.bulkDelete(old)
+      }
     }
-    for (const group of groups) {
-      const old = await db.entries
-        .where('[group+time]')
-        .between([group, Dexie.minKey], [group, Dexie.maxKey])
-        .reverse()
-        .offset(100)
-        .primaryKeys()
-      if (old.length) await db.entries.bulkDelete(old)
-    }
-  })
+  )
 }
 /** Older clients retained message text but not envelope routing. Preserve known thread IDs
  * under a read-only Unknown executor, never infer an outbound route from neighboring posts. */

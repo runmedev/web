@@ -19,6 +19,7 @@ import {
   settingsUri,
   settingsTitle,
   isThreadUri,
+  isSavedFeedUri,
   resolveAddress,
   threadUri,
   type ConversationEvent,
@@ -29,7 +30,12 @@ import {
   showFeed,
 } from '../../lib/agentFeed/controls'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { FeedSettingsButton } from './FeedSettingsButton'
+import {
+  FeedDirectory,
+  SelectorTimeline,
+  type FeedDraft,
+} from './SelectorFeeds'
+import { feedUri, useSavedFeeds } from '../../lib/agentFeed/savedFeeds'
 import { RssIcon } from '@heroicons/react/24/outline'
 import { useSidePanel } from '../../contexts/SidePanelContext'
 import { useGoogleAuth } from '../../contexts/GoogleAuthContext'
@@ -41,6 +47,7 @@ import {
 import {
   CONFIG_KEY,
   publishPrompt,
+  publishAgentRequest,
   pullBatch,
   validateConfig,
   ensureFeedSubscription,
@@ -63,7 +70,18 @@ type Connection = { config: FeedConfig; grant: FeedGrant; scope: string }
 function FeedReader({ loginHint }: { loginHint: string | null }) {
   const outlet = useFeedOutlet(),
     settingsVisible = outlet?.uri === settingsUri,
-    uri = outlet && isThreadUri(outlet.uri) ? outlet.uri : ''
+    uri =
+      outlet && (isSavedFeedUri(outlet.uri) || isThreadUri(outlet.uri))
+        ? outlet.uri
+        : ''
+  const feeds = useSavedFeeds(),
+    feed = feeds.find((f) => feedUri(f.id) === uri)
+  const [feedDrafts, setFeedDrafts] = useState<Record<string, FeedDraft>>({})
+  const feedDraft: FeedDraft = feedDrafts[uri] ?? {
+    open: false,
+    text: '',
+    kind: 'message',
+  }
   const { activePanel, setPanel } = useSidePanel()
   const selected = activePanel === 'agent-feed'
   const [settings, setSettings] = useState(readFeedSettings)
@@ -148,6 +166,16 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
       active: selected || !!outlet,
       uri,
       scope,
+      prepareNamed: (target, text) => {
+        if (!connection || target !== uri || !feed || publishing.current)
+          throw new Error('Open a connected, idle feed first.')
+        if (feedDraft.text && feedDraft.text !== text)
+          throw new Error('This feed already has a draft.')
+        setFeedDrafts((old) => ({
+          ...old,
+          [uri]: { text, open: true, kind: 'message' },
+        }))
+      },
       prepare: (uri, to, text) => {
         if (
           !connection ||
@@ -227,6 +255,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     setListening(false)
     setPosts([])
     setDrafts({})
+    setFeedDrafts({})
     setSending(false)
     setError('')
     setNotice('')
@@ -353,6 +382,46 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     }
   }
 
+  async function sendNamed() {
+    if (!connection || !listening || !feed || publishing.current) return
+    const controller = new AbortController()
+    publishing.current = controller
+    setSending(true)
+    try {
+      const id = await publishAgentRequest(
+        connection.config,
+        connection.grant,
+        feedDraft.text,
+        feedDraft.kind,
+        controller.signal
+      )
+      if (!controller.signal.aborted)
+        setFeedDrafts((old) => ({
+          ...old,
+          [uri]: {
+            text: '',
+            open: false,
+            kind: 'message',
+            notice:
+              'Published request ' +
+              id +
+              '. Replies appear in feeds whose selectors match.',
+          },
+        }))
+    } catch (err) {
+      if (!controller.signal.aborted)
+        setFeedDrafts((old) => ({
+          ...old,
+          [uri]: {
+            ...feedDraft,
+            notice: String(err) + ' Nothing was retried.',
+          },
+        }))
+    } finally {
+      publishing.current = null
+      if (!controller.signal.aborted) setSending(false)
+    }
+  }
   // Both surfaces share this reader and its single pull loop. Keep drafts keyed
   // by the initiating surface, even when the other surface is also visible.
   const panel = (uri: string) =>
@@ -406,7 +475,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
           <h1 className="text-2xl font-semibold">{settingsTitle}</h1>
           <p className="mt-1 text-sm text-nb-text-muted">
             Manage the Google Pub/Sub connection for your Agents sidebar and
-            conversations.
+            saved feeds.
           </p>
         </header>
         {!connection ? (
@@ -537,33 +606,40 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
         hidden={!selected}
         className="h-full min-h-0 w-full"
       >
-        {connection ? (
-          panel(rootUri)
-        ) : (
-          <section id="agent-directory-empty" className="p-2 text-nb-text">
-            <header className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Agents</h2>
-              <FeedSettingsButton />
-            </header>
-            <h3 className="mt-4 font-semibold">No feed connected</h3>
-            <p className="mt-1 text-sm text-nb-text-muted">
-              Open Settings &amp; Configuration to connect a dedicated Pub/Sub
-              subscription.
-            </p>
-            <button
-              type="button"
-              className={button + ' mt-3'}
-              onClick={() => void showFeed('settings')}
-            >
-              Open settings
-            </button>
-          </section>
-        )}
+        <FeedDirectory
+          feeds={feeds}
+          uri={uri}
+          connected={!!connection}
+          listening={listening}
+          busy={sending}
+          error={error}
+          toggle={() => {
+            setError('')
+            setListening(!listening)
+          }}
+        />
       </aside>
       {outlet &&
         createPortal(
           settingsVisible ? (
             settingsPage
+          ) : isSavedFeedUri(uri) ? (
+            feed ? (
+              <SelectorTimeline
+                key={(scope ?? '') + uri}
+                feed={feed}
+                scope={scope}
+                draft={feedDraft}
+                listening={listening}
+                change={(d) => setFeedDrafts((old) => ({ ...old, [uri]: d }))}
+                send={() => void sendNamed()}
+                busy={sending}
+              />
+            ) : (
+              <p className="p-5">
+                This saved feed is no longer available in this browser.
+              </p>
+            )
           ) : connection ? (
             panel(outlet.uri)
           ) : (

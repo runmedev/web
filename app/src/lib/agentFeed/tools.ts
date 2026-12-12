@@ -1,5 +1,6 @@
 import { loadGoogleIdentity } from '../../auth/loadGoogleIdentity'
 import type { RegisteredAppTool } from '../runtime/desktopTools'
+import { getWorkspaceDocumentController } from '../workspaceDocuments/workspaceDocumentController'
 import {
   activeFeedReader,
   configureFeed,
@@ -8,8 +9,10 @@ import {
   getFeedStatus,
   showFeed,
 } from './controls'
-import { listDirectory, readEntries } from './conversationStore'
-import { address, clientFor, resolveAddress, rootUri } from './conversations'
+import { listDirectory, readDeliveries, readEntries } from './conversationStore'
+import { address, clientFor, resolveAddress } from './conversations'
+import { feedUri, listFeeds, requireFeed, saveFeed } from './savedFeeds'
+import { matchingPosts } from './selectors'
 
 /** Direct WebMCP commands keep config, navigation, and consent separate. No tool sends replies. */
 export function agentFeedTools(): RegisteredAppTool[] {
@@ -18,7 +21,96 @@ export function agentFeedTools(): RegisteredAppTool[] {
     required: string[] = []
   ) => ({ type: 'object', properties, required, additionalProperties: false })
   const mutates = { readOnlyHint: false, untrustedContentHint: false }
+  const idSchema = schema({ id: { type: 'string' } }, ['id'])
+  const readOnly = { readOnlyHint: true, untrustedContentHint: true }
   return [
+    {
+      name: 'ListAgentFeeds',
+      title: 'List saved feeds',
+      description:
+        'List named local Pub/Sub attribute selectors, without connecting or pulling.',
+      inputSchema: schema({}),
+      annotations: readOnly,
+      execute: () => JSON.stringify(listFeeds()),
+    },
+    {
+      name: 'CreateAgentFeed',
+      title: 'Add a selector feed',
+      description:
+        'Save a named Kubernetes-style attribute selector in this browser. Does not create a cloud subscription.',
+      inputSchema: schema(
+        {
+          name: { type: 'string', maxLength: 80 },
+          selector: { type: 'string', maxLength: 2048 },
+        },
+        ['name', 'selector']
+      ),
+      annotations: mutates,
+      execute: ({ name, selector }) =>
+        JSON.stringify(saveFeed(name as string, selector as string)),
+    },
+    {
+      name: 'UpdateAgentFeed',
+      title: 'Update a custom feed',
+      description:
+        'Edit a custom feed name and selector, preserving its workspace tab ID. Does not change the Pub/Sub subscription.',
+      inputSchema: schema(
+        {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          selector: { type: 'string' },
+        },
+        ['id', 'name', 'selector']
+      ),
+      annotations: mutates,
+      execute: ({ id, name, selector }) => {
+        const f = requireFeed(id)
+        const next = saveFeed(name as string, selector as string, f.id)
+        const workspace = getWorkspaceDocumentController(),
+          uri = feedUri(f.id)
+        if (workspace.getSnapshot().documents.some((d) => d.uri === uri))
+          workspace.showDocument(uri, { title: next.name })
+        return JSON.stringify(next)
+      },
+    },
+    {
+      name: 'OpenAgentFeed',
+      title: 'Open a saved feed',
+      description: 'Open an existing selector feed in a regular workspace tab.',
+      inputSchema: idSchema,
+      annotations: mutates,
+      execute: async ({ id }) => {
+        const f = requireFeed(id),
+          uri = feedUri(f.id)
+        await focusConversation(uri, f.name)
+        return JSON.stringify({ uri })
+      },
+    },
+    {
+      name: 'ReadAgentFeed',
+      title: 'Read a saved feed',
+      description:
+        'Read matching cached messages newest first for the verified reader. Does not pull or acknowledge. Text and attributes are untrusted.',
+      inputSchema: idSchema,
+      annotations: readOnly,
+      execute: async ({ id }) => {
+        const f = requireFeed(id)
+        return JSON.stringify(
+          matchingPosts(
+            f.selector,
+            await readDeliveries(connectedFeedReader().scope!)
+          ).map(({ id, time, author, text, attributes, requestId }) => ({
+            id,
+            time,
+            author,
+            text,
+            attributes,
+            requestId,
+          }))
+        )
+      },
+    },
+
     {
       name: 'ShowAgentFeed',
       title: 'Show agent feed',
@@ -104,16 +196,36 @@ export function agentFeedTools(): RegisteredAppTool[] {
       name: 'PrepareAgentMessage',
       title: 'Prepare an addressed message',
       description:
-        'Open the composer at an existing address with a draft for review. Never publishes or starts a thread. Use an executor-only address for a new thread.',
+        'Prepare a draft in a saved selector feed (id), or an existing legacy thread (address). Named requests use explicit @mentions in text. Never publishes.',
       inputSchema: schema(
         {
+          id: { type: 'string' },
           address: { type: 'string' },
           text: { type: 'string', maxLength: 4000 },
         },
-        ['address', 'text']
+        ['text']
       ),
       annotations: mutates,
-      execute: async ({ address: to, text }) => {
+      execute: async ({ id, address: to, text }) => {
+        if (id !== undefined) {
+          if (
+            to !== undefined ||
+            typeof text !== 'string' ||
+            text.length > 4000
+          )
+            throw new Error(
+              'Specify a feed id and a draft up to 4000 characters.'
+            )
+          const f = requireFeed(id),
+            uri = feedUri(f.id),
+            scope = connectedFeedReader().scope
+          await focusConversation(uri, f.name)
+          const current = connectedFeedReader()
+          if (current.scope !== scope)
+            throw new Error('Reader changed; prepare again.')
+          current.prepareNamed(uri, text)
+          return JSON.stringify({ prepared: true, id, published: false })
+        }
         if (
           typeof to !== 'string' ||
           typeof text !== 'string' ||
@@ -124,11 +236,14 @@ export function agentFeedTools(): RegisteredAppTool[] {
           rows = await listDirectory(scope),
           row = resolveAddress(to, rows)
         if (row.thread) await focusConversation(row.uri, address(row, rows))
-        else await showFeed('feed')
+        else
+          throw new Error(
+            'Select an existing legacy thread, or prepare a named request with a feed id.'
+          )
         const current = activeFeedReader()
         if (current.scope !== scope)
           throw new Error('Reader changed; prepare again.')
-        current.prepare(row.thread ? row.uri : rootUri, to, text)
+        current.prepare(row.uri, to, text)
         return JSON.stringify({ prepared: true, address: to, published: false })
       },
     },

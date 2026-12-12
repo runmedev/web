@@ -141,11 +141,11 @@ it.each([true, false])(
       expect(requests.some((u) => u.endsWith(':acknowledge'))).toBe(true)
     )
     expect(screen.queryByText('Update 0')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Compose' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add feed' })).toBeTruthy()
     fireEvent.click(
       screen.getByRole('button', { name: 'Open agent feed settings' })
     )
-    expect(screen.getByLabelText('Filter conversations')).toBeTruthy()
+    expect(screen.getByRole('list', { name: 'Saved feeds' })).toBeTruthy()
     expect(screen.getByText(/Connected · actual@example.org/)).toBeTruthy()
     expect(init).toHaveBeenCalledTimes(1)
     expect(init.mock.calls[0][0]).toMatchObject({

@@ -154,9 +154,11 @@ export const threadUri = (scope: string, executor: string, thread: string) =>
   rootUri + '/' + [scope, executor, thread].map(encodeURIComponent).join('/')
 export const isThreadUri = (uri: string | null | undefined) =>
   !!uri && /^app:\/\/agent-feed\/[^/]+\/[^/]+\/[^/]+$/.test(uri)
-/** Settings and threads are workspace documents; the directory is only a sidebar. */
+export const isSavedFeedUri = (uri: string | null | undefined) =>
+  !!uri && /^app:\/\/agent-feed\/views\/[a-z0-9-]+$/.test(uri)
+/** Settings, saved feeds and legacy threads are workspace documents. */
 export const isAgentDocumentUri = (uri: string | null | undefined) =>
-  uri === settingsUri || isThreadUri(uri)
+  uri === settingsUri || isSavedFeedUri(uri) || isThreadUri(uri)
 export function address(row: Conversation, directory: Conversation[]) {
   const alias = row.localAlias || row.alias || row.thread
   const unique = !directory.some(
