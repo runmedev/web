@@ -10,3 +10,5 @@
 Component coverage: `AgentFeedTab.test.tsx` and `SidePanel.test.tsx`. Transport and redelivery coverage: `pubsub.test.ts`. Use an isolated topic and reader subscription for live tests; never use an agent's work queue as the reader.
 
 WebMCP: configure the same cross-project reader, show both views, connect with explicit dedicated confirmation, and check GetAgentFeed without pulling a second time.
+
+For user OAuth, attribute *all* Pub/Sub requests (including replies to a different project) to the dedicated subscription project using `X-Goog-User-Project`. The user needs `serviceusage.services.use` and the Pub/Sub API enabled there, not on the Google sign-in client project. A forbidden request reports its operation, verified identity, quota project and structured Google reason without dumping a token or response body.

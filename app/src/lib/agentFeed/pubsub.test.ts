@@ -295,3 +295,56 @@ it.each([true, false])(
     ).toThrow('specified subscription project')
   }
 )
+
+it('uses the reader project for all Pub/Sub requests, including cross-project replies', async () => {
+  const reader = {
+    ...config,
+    subscription: 'projects/personal-project/subscriptions/runme-reader',
+  }
+  http
+    .mockResolvedValueOnce(json({}, 404))
+    .mockResolvedValueOnce(json({ topic: config.topic }))
+  await ensureFeedSubscription(reader, grant, signal)
+  http
+    .mockResolvedValueOnce(
+      json({ receivedMessages: [{ ackId: 'one', message: wire }] })
+    )
+    .mockResolvedValueOnce(json({}))
+  await pullBatch(reader, grant, signal, () => {})
+  http.mockResolvedValueOnce(json({ messageIds: ['test'] }))
+  await publishReply(reader, grant, decodePost(wire), 'test', signal)
+  expect(
+    http.mock.calls.map(([, o]) => o.headers['X-Goog-User-Project'])
+  ).toEqual(Array(5).fill('personal-project'))
+})
+
+it.each([
+  'SERVICE_DISABLED',
+  'USER_PROJECT_DENIED',
+  'ACCESS_TOKEN_SCOPE_INSUFFICIENT',
+])(
+  'distinguishes %s from resource IAM denial without exposing raw Google errors',
+  async (reason) => {
+    http.mockResolvedValueOnce(
+      json(
+        {
+          error: {
+            message: 'should-not-appear',
+            details: [
+              { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason },
+            ],
+          },
+        },
+        403
+      )
+    )
+    const error = await ensureFeedSubscription(config, grant, signal).catch(
+      (e) => e
+    )
+    expect(error.message).toContain(reason)
+    expect(error.message).toContain('GET ' + config.subscription)
+    expect(error.message).toContain('quota project demo-project')
+    expect(error.message).not.toContain('should-not-appear')
+    expect(error.message).not.toContain(grant.accessToken)
+  }
+)

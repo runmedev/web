@@ -63,7 +63,8 @@ export function validateConfig(config: FeedConfig): FeedConfig {
 class PubSubError extends Error {
   constructor(
     readonly status: number,
-    hint: string
+    hint: string,
+    readonly reason?: string
   ) {
     super('Pub/Sub returned ' + status + '. ' + hint)
   }
@@ -72,6 +73,7 @@ class PubSubError extends Error {
 /** Only send bearer credentials to the fixed Google endpoint, never to a user-configured URL. */
 async function request<T>(
   path: string,
+  subscription: string,
   grant: FeedGrant,
   signal: AbortSignal,
   body?: unknown,
@@ -79,10 +81,14 @@ async function request<T>(
 ): Promise<T> {
   if (Date.now() >= grant.expiresAt - 5000)
     throw new Error('Google authorization expired. Connect again.')
+  // User OAuth otherwise attributes Pub/Sub calls to the sign-in client project, which
+  // need not enable Pub/Sub. Keep quota on the reader project, even for cross-project replies.
+  const quotaProject = resourcePath(subscription, 'subscriptions').split('/')[1]
   const response = await fetch('https://pubsub.googleapis.com/v1/' + path, {
     method,
     headers: {
       Authorization: 'Bearer ' + grant.accessToken,
+      'X-Goog-User-Project': quotaProject,
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -90,15 +96,40 @@ async function request<T>(
     redirect: 'error',
   })
   if (!response.ok) {
-    const hint =
-      response.status === 403
-        ? 'Check Pub/Sub consent and resource IAM permissions.'
-        : response.status === 404
-          ? 'Check the topic and subscription names.'
-          : response.status === 401
-            ? 'Connect again to sign in.'
-            : 'Check your connection and try again.'
-    throw new PubSubError(response.status, hint)
+    if (response.status === 403) {
+      // Google ErrorInfo has a structured reason. Never display the raw body, which may echo inputs.
+      const payload = await response.json().catch(() => null)
+      const details: unknown = payload?.error?.details
+      const reason = Array.isArray(details)
+        ? (details.find(
+            (d) =>
+              d?.['@type'] === 'type.googleapis.com/google.rpc.ErrorInfo' &&
+              typeof d.reason === 'string' &&
+              /^[A-Z][A-Z_0-9]{0,79}$/.test(d.reason)
+          )?.reason as string | undefined)
+        : undefined
+      const hint =
+        reason === 'SERVICE_DISABLED'
+          ? 'Check that pubsub.googleapis.com is enabled in the quota project.'
+          : reason === 'USER_PROJECT_DENIED'
+            ? 'Check serviceusage.services.use on the quota project.'
+            : reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT'
+              ? 'Reconnect and grant the Pub/Sub OAuth scope.'
+              : 'Check this account’s permission on the requested resource.'
+      throw new PubSubError(
+        403,
+        `${method} ${decodeURIComponent(path)} as ${grant.email}; quota project ${quotaProject}. ${reason ? reason + ': ' : ''}${hint}`,
+        reason
+      )
+    }
+    throw new PubSubError(
+      response.status,
+      response.status === 404
+        ? 'Check the topic and subscription names.'
+        : response.status === 401
+          ? 'Connect again to sign in.'
+          : 'Check your connection and try again.'
+    )
   }
   return response.json()
 }
@@ -123,7 +154,8 @@ export async function ensureFeedSubscription(
   const personal = 'projects/' + project + '/subscriptions/runme-' + user
   const config = { topic, subscription: subscription || personal }
   const path = resourcePath(config.subscription, 'subscriptions')
-  const get = () => request<SubscriptionMetadata>(path, grant, signal)
+  const get = () =>
+    request<SubscriptionMetadata>(path, config.subscription, grant, signal)
   let sub: SubscriptionMetadata
   try {
     sub = await get()
@@ -137,6 +169,7 @@ export async function ensureFeedSubscription(
     try {
       sub = await request<SubscriptionMetadata>(
         path,
+        config.subscription,
         grant,
         signal,
         {
@@ -147,7 +180,11 @@ export async function ensureFeedSubscription(
         'PUT'
       )
     } catch (createError) {
-      if (createError instanceof PubSubError && createError.status === 403) {
+      if (
+        createError instanceof PubSubError &&
+        createError.status === 403 &&
+        (!createError.reason || createError.reason === 'IAM_PERMISSION_DENIED')
+      ) {
         throw new Error(
           'Cannot create ' +
             config.subscription +
@@ -259,13 +296,13 @@ export async function pullBatch(
   const path = resourcePath(config.subscription, 'subscriptions')
   const { receivedMessages = [] } = await request<{
     receivedMessages?: { ackId: string; message: WireMessage }[]
-  }>(path + ':pull', grant, signal, { maxMessages: 20 })
+  }>(path + ':pull', config.subscription, grant, signal, { maxMessages: 20 })
   signal.throwIfAborted()
   if (!receivedMessages.length) return
   if (receivedMessages.some((r) => !r.ackId || !r.message?.messageId))
     throw new Error('Incomplete delivery; no messages acknowledged.')
   record(receivedMessages.map((r) => decodePost(r.message)))
-  await request(path + ':acknowledge', grant, signal, {
+  await request(path + ':acknowledge', config.subscription, grant, signal, {
     ackIds: receivedMessages.map((r) => r.ackId),
   })
 }
@@ -297,6 +334,7 @@ export async function publishReply(
   )
   const { messageIds } = await request<{ messageIds?: string[] }>(
     resourcePath(config.topic, 'topics') + ':publish',
+    config.subscription,
     grant,
     signal,
     {
