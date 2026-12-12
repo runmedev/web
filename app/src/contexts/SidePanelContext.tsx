@@ -3,6 +3,7 @@ import {
   ReactNode,
   useContext,
   useMemo,
+  useState,
   useSyncExternalStore,
 } from "react";
 
@@ -10,7 +11,11 @@ import { type PanelKey, tourUiController } from "../lib/tourUiController";
 
 export type { PanelKey } from "../lib/tourUiController";
 
+export type AgentFeedView = "feed" | "settings";
+
 interface SidePanelContextValue {
+  agentFeedView: AgentFeedView;
+  setAgentFeedView: (view: AgentFeedView) => void;
   activePanel: PanelKey;
   togglePanel: (panel: Exclude<PanelKey, null>) => void;
   setPanel: (panel: PanelKey) => void;
@@ -21,6 +26,8 @@ const SidePanelContext = createContext<SidePanelContextValue | undefined>(
 );
 
 export function SidePanelProvider({ children }: { children: ReactNode }) {
+  // The rail chooses the view even before the workspace tab mounts. Keep its reader mounted across view changes.
+  const [agentFeedView, setAgentFeedView] = useState<AgentFeedView>("feed");
   const activePanel = useSyncExternalStore(
     tourUiController.subscribe,
     () => tourUiController.getSnapshot().activePanel,
@@ -30,10 +37,12 @@ export function SidePanelProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       activePanel,
+      agentFeedView,
+      setAgentFeedView,
       togglePanel: tourUiController.toggleActivePanel,
       setPanel: tourUiController.setActivePanel,
     }),
-    [activePanel],
+    [activePanel, agentFeedView],
   );
 
   return (

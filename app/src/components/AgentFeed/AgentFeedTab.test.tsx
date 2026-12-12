@@ -8,6 +8,10 @@ import {
 } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import AgentFeedTab from './AgentFeedTab'
+import {
+  SidePanelProvider,
+  useSidePanel,
+} from '../../contexts/SidePanelContext'
 import { googleClientManager } from '../../lib/googleClientManager'
 import { PUBSUB_SCOPE } from '../../lib/agentFeed/authorization'
 vi.mock('../../contexts/GoogleAuthContext', () => ({
@@ -21,6 +25,14 @@ afterEach(() => {
   sessionStorage.clear()
   localStorage.clear()
 })
+
+// Simulate the two rail navigation actions against the same mounted reader.
+function ViewControls() {
+  const { setAgentFeedView } = useSidePanel()
+  return (
+    <button onClick={() => setAgentFeedView('settings')}>Rail Settings</button>
+  )
+}
 
 it.each([true, false])(
   'explicitly connects, reads and replies (automatic personal subscription: %s)',
@@ -77,7 +89,20 @@ it.each([true, false])(
         return new Response(JSON.stringify(res))
       })
     )
-    render(<AgentFeedTab selected />)
+    render(
+      <SidePanelProvider>
+        <ViewControls />
+        <AgentFeedTab selected />
+      </SidePanelProvider>
+    )
+    expect(
+      screen.getByRole('heading', { name: 'No feed connected' })
+    ).toBeTruthy()
+    expect(screen.queryByLabelText('Topic')).toBeNull()
+    fireEvent.click(screen.getByText('Rail Settings'))
+    expect(
+      screen.getByRole('heading', { name: 'Settings & Configuration' })
+    ).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Topic'), {
       target: { value: topic },
     })
@@ -94,6 +119,15 @@ it.each([true, false])(
     fireEvent.click(connect)
     await screen.findByText('robot A')
     expect(screen.getByText('robot B')).toBeTruthy()
+    expect(screen.queryByLabelText('Topic')).toBeNull()
+    fireEvent.click(screen.getByText('Rail Settings'))
+    expect(screen.queryByText('robot B')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Disconnect to change settings' })
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to feed' }))
+    expect(screen.getByText('robot B')).toBeTruthy()
+    expect(init).toHaveBeenCalledTimes(1)
     expect(init.mock.calls[0][0]).toMatchObject({
       client_id: 'shared-client',
       login_hint: 'hint@example.org',

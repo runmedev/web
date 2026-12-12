@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { RssIcon } from '@heroicons/react/24/outline'
+import { useSidePanel } from '../../contexts/SidePanelContext'
 import { useGoogleAuth } from '../../contexts/GoogleAuthContext'
 import { loadGoogleIdentity } from '../../auth/loadGoogleIdentity'
 import {
@@ -58,6 +59,7 @@ function FeedReader({
   selected: boolean
   loginHint: string | null
 }) {
+  const { agentFeedView: view, setAgentFeedView: showView } = useSidePanel()
   const [settings, setSettings] = useState(readSettings)
   const [connection, setConnection] = useState<Connection | null>(null)
   const [confirmed, setConfirmed] = useState(false)
@@ -82,7 +84,7 @@ function FeedReader({
     []
   )
   useEffect(() => {
-    if (!selected || ready) return
+    if (!selected || view !== 'settings' || ready) return
     let current = true
     loadGoogleIdentity().then(
       () => {
@@ -95,10 +97,10 @@ function FeedReader({
     return () => {
       current = false
     }
-  }, [selected, ready, retrySdk])
+  }, [selected, view, ready, retrySdk])
 
   useEffect(() => {
-    if (!selected || !connection || !listening) return
+    if (!selected || view !== 'feed' || !connection || !listening) return
     const { config, grant } = connection,
       controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -123,7 +125,7 @@ function FeedReader({
       controller.abort()
       clearTimeout(timer)
     }
-  }, [connection, selected, listening])
+  }, [connection, selected, view, listening])
 
   async function connect() {
     if (action.current) return
@@ -148,6 +150,7 @@ function FeedReader({
       setPosts(recordPosts(sessionStorage, historyKey(config, grant.email), []))
       setConnection({ config, grant })
       setListening(true)
+      showView('feed')
     } catch (e) {
       if (!controller.signal.aborted) setError(String(e))
     } finally {
@@ -212,12 +215,25 @@ function FeedReader({
           <p className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-600">
             <RssIcon className="h-4 w-4" /> Google Cloud Pub/Sub
           </p>
-          <h1 className="text-2xl font-semibold">Agent feed</h1>
+          <h1 className="text-2xl font-semibold">
+            {view === 'settings' ? 'Settings & Configuration' : 'Agent feed'}
+          </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Follow messages from your agents and reply on the same topic.
+            {view === 'settings'
+              ? 'Manage the Google Pub/Sub connection for your agent feed.'
+              : 'Follow messages from your agents and reply on the same topic.'}
           </p>
         </header>
-        {!connection ? (
+        {view === 'settings' && (
+          <button
+            type="button"
+            className={button + ' mb-4'}
+            onClick={() => showView('feed')}
+          >
+            Back to feed
+          </button>
+        )}
+        {view === 'settings' && !connection ? (
           <form
             className="space-y-4 rounded-lg border border-slate-200 bg-white p-5"
             onSubmit={(e) => {
@@ -294,6 +310,18 @@ function FeedReader({
               change.
             </p>
           </form>
+        ) : !connection ? (
+          <section
+            aria-label="Feed timeline"
+            className="rounded-lg border border-slate-200 bg-white p-5"
+          >
+            <h2 className="font-semibold">No feed connected</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Right-click the Agent feed button in the left rail and choose
+              Settings to connect. With a keyboard, focus the button and press
+              Shift+F10.
+            </p>
+          </section>
         ) : (
           <>
             <section
@@ -301,7 +329,12 @@ function FeedReader({
               className="mb-4 rounded-lg border border-slate-200 bg-white p-4 text-sm"
             >
               <p className="font-semibold">
-                {listening ? 'Listening' : 'Paused'} · {connection.grant.email}
+                {view === 'settings'
+                  ? 'Connected'
+                  : listening
+                    ? 'Listening'
+                    : 'Paused'}{' '}
+                · {connection.grant.email}
               </p>
               <p className="mt-1 break-all text-slate-600">
                 {connection.config.topic}
@@ -309,105 +342,110 @@ function FeedReader({
                 {connection.config.subscription}
               </p>
               <div id="feed-connection-actions" className="mt-3 flex gap-2">
-                <button
-                  className={button}
-                  onClick={() => {
-                    setError('')
-                    setListening(!listening)
-                  }}
-                >
-                  {listening ? 'Pause' : 'Resume'}
-                </button>
-                <button
-                  className={button}
-                  disabled={sending}
-                  onClick={disconnect}
-                >
-                  Disconnect &amp; configure
-                </button>
+                {view === 'feed' ? (
+                  <button
+                    className={button}
+                    onClick={() => {
+                      setError('')
+                      setListening(!listening)
+                    }}
+                  >
+                    {listening ? 'Pause' : 'Resume'}
+                  </button>
+                ) : (
+                  <button
+                    className={button}
+                    disabled={sending}
+                    onClick={disconnect}
+                  >
+                    Disconnect to change settings
+                  </button>
+                )}
               </div>
             </section>
-            {!posts.length && (
+            {view === 'feed' && !posts.length && (
               <p className="p-5 text-sm text-slate-600">
                 Waiting for the first agent message. New deliveries will appear
                 here.
               </p>
             )}
-            <ol aria-label="Messages, newest first" className="space-y-3">
-              {posts.map((post) => (
-                <li key={post.id}>
-                  <article className="rounded-lg border border-slate-200 bg-white p-4">
-                    <header className="flex flex-wrap items-baseline gap-x-3">
-                      <strong className="break-all">{post.author}</strong>
-                      <time
-                        className="text-xs text-slate-500"
-                        dateTime={post.time}
-                      >
-                        {new Date(post.time).toLocaleString()}
-                      </time>
-                    </header>
-                    {post.parent && (
-                      <p className="mt-1 text-xs text-slate-500">
-                        Reply to {post.parent}
-                      </p>
-                    )}
-                    <p className="my-3 whitespace-pre-wrap break-words text-sm">
-                      {post.text}
-                    </p>
-                    {replyTo?.id === post.id ? (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault()
-                          void send()
-                        }}
-                        className="space-y-2"
-                      >
-                        <label className="block text-sm">
-                          Reply to {post.author}
-                          <textarea
-                            className={input}
-                            autoFocus
-                            value={draft}
-                            maxLength={4000}
-                            disabled={sending}
-                            onChange={(e) => setDraft(e.target.value)}
-                          />
-                        </label>
-                        <button
-                          className={primary}
-                          disabled={sending || !draft.trim()}
+            {view === 'feed' && (
+              <ol aria-label="Messages, newest first" className="space-y-3">
+                {posts.map((post) => (
+                  <li key={post.id}>
+                    <article className="rounded-lg border border-slate-200 bg-white p-4">
+                      <header className="flex flex-wrap items-baseline gap-x-3">
+                        <strong className="break-all">{post.author}</strong>
+                        <time
+                          className="text-xs text-slate-500"
+                          dateTime={post.time}
                         >
-                          {sending ? 'Publishing…' : 'Publish reply'}
-                        </button>{' '}
+                          {new Date(post.time).toLocaleString()}
+                        </time>
+                      </header>
+                      {post.parent && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          Reply to {post.parent}
+                        </p>
+                      )}
+                      <p className="my-3 whitespace-pre-wrap break-words text-sm">
+                        {post.text}
+                      </p>
+                      {replyTo?.id === post.id ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault()
+                            void send()
+                          }}
+                          className="space-y-2"
+                        >
+                          <label className="block text-sm">
+                            Reply to {post.author}
+                            <textarea
+                              className={input}
+                              autoFocus
+                              value={draft}
+                              maxLength={4000}
+                              disabled={sending}
+                              onChange={(e) => setDraft(e.target.value)}
+                            />
+                          </label>
+                          <button
+                            className={primary}
+                            disabled={sending || !draft.trim()}
+                          >
+                            {sending ? 'Publishing…' : 'Publish reply'}
+                          </button>{' '}
+                          <button
+                            type="button"
+                            className={button}
+                            disabled={sending}
+                            onClick={() => {
+                              setReplyTo(null)
+                              setDraft('')
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </form>
+                      ) : (
                         <button
-                          type="button"
                           className={button}
-                          disabled={sending}
+                          disabled={!!replyTo}
                           onClick={() => {
-                            setReplyTo(null)
+                            setReplyTo(post)
                             setDraft('')
+                            setNotice('')
                           }}
                         >
-                          Cancel
+                          Reply
                         </button>
-                      </form>
-                    ) : (
-                      <button
-                        className={button}
-                        disabled={!!replyTo}
-                        onClick={() => {
-                          setReplyTo(post)
-                          setDraft('')
-                          setNotice('')
-                        }}
-                      >
-                        Reply
-                      </button>
-                    )}
-                  </article>
-                </li>
-              ))}
-            </ol>
+                      )}
+                    </article>
+                  </li>
+                ))}
+              </ol>
+            )}
           </>
         )}
         {error && (

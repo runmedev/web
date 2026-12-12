@@ -66,6 +66,7 @@ const getServiceAccountCredentialsMock = vi.fn(
 const loginWithRedirectMock = vi.fn(async () => {})
 const logoutMock = vi.fn()
 const togglePanelMock = vi.fn()
+const setAgentFeedViewMock = vi.fn()
 const toggleCommentsPanelMock = vi.fn()
 const setCurrentDocMock = vi.fn()
 const showDocumentMock = vi.fn()
@@ -83,6 +84,7 @@ vi.mock('../../contexts/SidePanelContext', () => ({
   useSidePanel: () => ({
     activePanel: activePanelState,
     togglePanel: togglePanelMock,
+    setAgentFeedView: setAgentFeedViewMock,
   }),
 }))
 
@@ -583,6 +585,20 @@ describe('SidePanelToolbar drive status button', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open agent feed' }))
     expect(showDocumentMock).toHaveBeenCalledWith('app://agent-feed', { title: 'Agent feed' })
     expect(setCurrentDocMock).toHaveBeenCalledWith('app://agent-feed')
+  })
+
+  it.each(['mouse', 'keyboard'])('opens feed settings from the %s context menu, left click returns to Feed', (input) => {
+    render(<SidePanelToolbar />)
+    const feed = screen.getByRole('button', {name: 'Open agent feed'})
+    if (input === 'mouse') fireEvent.contextMenu(feed, {clientX: 14, clientY: 80})
+    else fireEvent.keyDown(feed, {key: 'F10', shiftKey: true})
+    expect(showDocumentMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Settings'}))
+    expect(setAgentFeedViewMock).toHaveBeenLastCalledWith('settings')
+    expect(setCurrentDocMock).toHaveBeenCalledWith('app://agent-feed')
+    expect(screen.queryByRole('menuitem', {name: 'Settings'})).toBeNull()
+    fireEvent.click(feed)
+    expect(setAgentFeedViewMock).toHaveBeenLastCalledWith('feed')
   })
 
   it('opens the runner status document from the toolbar', () => {

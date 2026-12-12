@@ -36,7 +36,7 @@ import {
 import { useGoogleAuth } from '../../contexts/GoogleAuthContext'
 import { useCurrentDoc } from '../../contexts/CurrentDocContext'
 import { useRunners } from '../../contexts/RunnersContext'
-import { useSidePanel, type PanelKey } from '../../contexts/SidePanelContext'
+import { useSidePanel, type AgentFeedView, type PanelKey } from '../../contexts/SidePanelContext'
 import { useCommentsPanel } from '../../contexts/CommentsPanelContext'
 import { useWorkspaceDocumentContext } from '../../contexts/WorkspaceDocumentContext'
 import {
@@ -252,7 +252,7 @@ export function SidePanelToolbar() {
   const vaultSnapshot = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot)
   const vaultUnlocked = vaultSnapshot.status === 'unlocked'
   const vaultStatus = vaultUnlocked ? 'Unlocked' : 'Locked'
-  const { activePanel, togglePanel } = useSidePanel()
+  const { activePanel, togglePanel, setAgentFeedView } = useSidePanel()
   // Remember the selected view while the shared context marks the panel closed.
   const lastActivePanel = useRef<Exclude<PanelKey, null>>('explorer')
   useEffect(() => {
@@ -273,11 +273,12 @@ export function SidePanelToolbar() {
     startGoogleDriveOAuth,
   } = useGoogleAuth()
   const { listRunners } = useRunners()
-  const [driveContextMenu, setDriveContextMenu] = useState<{
+  const [railContextMenu, setRailContextMenu] = useState<{
+    target: 'drive' | 'feed'
     x: number
     y: number
   } | null>(null)
-  const driveContextMenuItemRef = useRef<HTMLButtonElement | null>(null)
+  const railContextMenuItemRef = useRef<HTMLButtonElement | null>(null)
 
   const driveStatus = isDriveSyncing ? 'Syncing' : 'Not syncing'
   const versionInfoSelected = getCurrentDoc() === VERSION_INFO_DOCUMENT_URI
@@ -291,14 +292,14 @@ export function SidePanelToolbar() {
   )
   const runnerStatus = hasAvailableRunner ? 'Available' : 'Unavailable'
   useEffect(() => {
-    if (!driveContextMenu) {
+    if (!railContextMenu) {
       return
     }
-    driveContextMenuItemRef.current?.focus()
-    const handlePointerDown = () => setDriveContextMenu(null)
+    railContextMenuItemRef.current?.focus()
+    const handlePointerDown = () => setRailContextMenu(null)
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setDriveContextMenu(null)
+        setRailContextMenu(null)
       }
     }
     document.addEventListener('pointerdown', handlePointerDown)
@@ -307,7 +308,7 @@ export function SidePanelToolbar() {
       document.removeEventListener('pointerdown', handlePointerDown)
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [driveContextMenu])
+  }, [railContextMenu])
 
   const handleOpenDriveSyncStatus = useCallback(() => {
     showDocument(DRIVE_SYNC_STATUS_DOCUMENT_URI, {
@@ -317,7 +318,7 @@ export function SidePanelToolbar() {
   }, [setCurrentDoc, showDocument])
 
   const handleDriveStatusClick = useCallback(async () => {
-    setDriveContextMenu(null)
+    setRailContextMenu(null)
     try {
       const configuration = readAppLoginConfiguration()
       const usesSharedIdentity = configuration.identitySharing === 'shared'
@@ -353,33 +354,41 @@ export function SidePanelToolbar() {
   }, [getServiceAccountCredentials, startGoogleDriveOAuth])
 
   const handleDriveLogout = useCallback(async () => {
-    setDriveContextMenu(null)
+    setRailContextMenu(null)
     await logoutGoogleDrive()
   }, [logoutGoogleDrive])
 
-  const openDriveContextMenu = useCallback((x: number, y: number) => {
+  const openAgentFeed = (view: AgentFeedView) => {
+    setRailContextMenu(null)
+    setAgentFeedView(view)
+    showDocument(AGENT_FEED_DOCUMENT_URI, { title: 'Agent feed' })
+    setCurrentDoc(AGENT_FEED_DOCUMENT_URI)
+  }
+
+  const openRailContextMenu = useCallback((target: 'drive' | 'feed', x: number, y: number) => {
     const menuWidth = 140
     const menuHeight = 80
     const maxX =
       typeof window === 'undefined' ? x : window.innerWidth - menuWidth
     const maxY =
       typeof window === 'undefined' ? y : window.innerHeight - menuHeight
-    setDriveContextMenu({
+    setRailContextMenu({
+      target,
       x: Math.max(0, Math.min(x, maxX)),
       y: Math.max(0, Math.min(y, maxY)),
     })
   }, [])
 
-  const handleDriveStatusContextMenu = useCallback(
-    (event: MouseEvent<HTMLButtonElement>) => {
+  const handleRailContextMenu = useCallback(
+    (event: MouseEvent<HTMLButtonElement>, target: 'drive' | 'feed') => {
       event.preventDefault()
-      openDriveContextMenu(event.clientX, event.clientY)
+      openRailContextMenu(target, event.clientX, event.clientY)
     },
-    [openDriveContextMenu]
+    [openRailContextMenu]
   )
 
-  const handleDriveStatusKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+  const handleRailMenuKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLButtonElement>, target: 'drive' | 'feed') => {
       if (
         !(
           event.key === 'ContextMenu' ||
@@ -390,9 +399,9 @@ export function SidePanelToolbar() {
       }
       event.preventDefault()
       const rect = event.currentTarget.getBoundingClientRect()
-      openDriveContextMenu(rect.left + rect.width / 2, rect.bottom + 4)
+      openRailContextMenu(target, rect.left + rect.width / 2, rect.bottom + 4)
     },
-    [openDriveContextMenu]
+    [openRailContextMenu]
   )
 
   const handleAccountClick = useCallback(() => {
@@ -528,10 +537,12 @@ export function SidePanelToolbar() {
           className={`${sideButtonBase} ${getCurrentDoc() === AGENT_FEED_DOCUMENT_URI ? sideButtonActive : sideButtonInactive}`}
           aria-pressed={getCurrentDoc() === AGENT_FEED_DOCUMENT_URI}
           aria-label="Open agent feed"
-          onClick={() => {
-            showDocument(AGENT_FEED_DOCUMENT_URI, { title: 'Agent feed' })
-            setCurrentDoc(AGENT_FEED_DOCUMENT_URI)
-          }}
+          title="Open feed. Right-click for Settings."
+          aria-haspopup="menu"
+          aria-expanded={railContextMenu?.target === 'feed'}
+          onContextMenu={(event) => handleRailContextMenu(event, 'feed')}
+          onKeyDown={(event) => handleRailMenuKeyDown(event, 'feed')}
+          onClick={() => openAgentFeed('feed')}
         >
           <RssIcon className="h-5 w-5" aria-hidden="true" />
           <span className={tooltipBase}>Agent feed</span>
@@ -609,12 +620,12 @@ export function SidePanelToolbar() {
           }`}
           aria-label={`Google Drive status: ${driveStatus}`}
           aria-haspopup="menu"
-          aria-expanded={Boolean(driveContextMenu)}
+          aria-expanded={railContextMenu?.target === 'drive'}
           onClick={() => {
             void handleDriveStatusClick()
           }}
-          onContextMenu={handleDriveStatusContextMenu}
-          onKeyDown={handleDriveStatusKeyDown}
+          onContextMenu={(event) => handleRailContextMenu(event, 'drive')}
+          onKeyDown={(event) => handleRailMenuKeyDown(event, 'drive')}
         >
           <span className="relative inline-flex h-5 w-5 items-center justify-center">
             <CloudSolidIcon
@@ -628,31 +639,35 @@ export function SidePanelToolbar() {
           </span>
           <span className={tooltipBase}>{`Google Drive: ${driveStatus}`}</span>
         </button>
-        {driveContextMenu ? (
+        {railContextMenu ? (
           <div
             role="menu"
-            aria-label="Google Drive status actions"
+            id="rail-context-menu"
+            aria-label={railContextMenu.target === 'feed' ? 'Agent feed actions' : 'Google Drive status actions'}
             className="fixed z-50 min-w-32 rounded-nb-sm border border-nb-border bg-white py-1 text-sm shadow-nb-md"
             style={{
-              top: driveContextMenu.y,
-              left: driveContextMenu.x,
+              top: railContextMenu.y,
+              left: railContextMenu.x,
             }}
             onPointerDown={(event) => event.stopPropagation()}
             onContextMenu={(event) => event.preventDefault()}
           >
             <button
-              ref={driveContextMenuItemRef}
+              ref={railContextMenuItemRef}
               type="button"
               role="menuitem"
               className="block w-full px-3 py-1.5 text-left text-nb-text hover:bg-nb-surface-2"
               onClick={() => {
-                setDriveContextMenu(null)
-                handleOpenDriveSyncStatus()
+                if (railContextMenu.target === 'feed') openAgentFeed('settings')
+                else {
+                  setRailContextMenu(null)
+                  handleOpenDriveSyncStatus()
+                }
               }}
             >
-              Status
+              {railContextMenu.target === 'feed' ? 'Settings' : 'Status'}
             </button>
-            <button
+            {railContextMenu.target === 'drive' && <button
               type="button"
               role="menuitem"
               className="block w-full px-3 py-1.5 text-left text-nb-text hover:bg-nb-surface-2"
@@ -661,7 +676,7 @@ export function SidePanelToolbar() {
               }}
             >
               Logout
-            </button>
+            </button>}
           </div>
         ) : null}
         <button
