@@ -22,7 +22,11 @@ function event(body: unknown, attributes = route) {
     ackId: 'ack-' + id,
     message: {
       messageId: id,
-      publishTime: new Date().toISOString(),
+      publishTime: new Date(
+        Date.UTC(2026, 0, 1) + Math.floor(seq / 2) * 1000 + (seq % 2)
+      )
+        .toISOString()
+        .replace('.000Z', 'Z'),
       attributes,
       data: Buffer.from(JSON.stringify(body)).toString('base64'),
     },
@@ -33,7 +37,7 @@ const item = (threadId: string, text: string) =>
     method: 'item/completed',
     params: {
       threadId,
-      item: { id: 'item-' + threadId, type: 'agentMessage', text },
+      item: { id: 'item-' + (seq + 1), type: 'agentMessage', text },
     },
   })
 const joke = item('thread-j', 'Why did the fixture cross the road?')
@@ -352,18 +356,86 @@ try {
     'Draft for jokes'
   )
   assert.equal(published.length, 0)
+  // Follow only this transcript's newest visible item. No live Google traffic.
+  const scroller = feed.locator('#agent-conversation-scroll')
+  const rows = feed
+    .getByRole('list', { name: 'Conversation messages' })
+    .getByRole('listitem')
+  const draftBox = feed.getByRole('textbox', { name: 'Message', exact: true })
+  await draftBox.focus()
+  const history = Array.from({ length: 14 }, (_, i) =>
+    item('thread-j', 'History ' + i)
+  )
+  deliveries.push(...history.reverse()) // delivery order is not publication order
+  await rows.first().getByText('History 13', { exact: true }).waitFor()
+  assert.deepEqual(
+    (await rows.locator('p').allTextContents()).slice(0, 14),
+    Array.from({ length: 14 }, (_, i) => 'History ' + (13 - i))
+  )
+  const olderPosition = await scroller.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+    return el.scrollTop
+  })
+  assert.ok(olderPosition > 100, 'fixture must overflow the transcript')
+  const backfill = item('thread-j', 'Late delivery, earlier publication')
+  backfill.message.publishTime = '2025-12-31T23:59:59.000Z'
+  deliveries.push(history[0]!, item('thread-o', 'Unrelated traffic'), backfill)
+  await rows
+    .last()
+    .getByText('Late delivery, earlier publication', { exact: true })
+    .waitFor()
+  assert.equal(await scroller.evaluate((el) => el.scrollTop), olderPosition)
+  deliveries.push(item('thread-j', 'Fresh live message'))
+  await rows.first().getByText('Fresh live message', { exact: true }).waitFor()
+  assert.ok((await scroller.evaluate((el) => el.scrollTop)) < olderPosition)
+  const newest = await rows.first().locator('p').boundingBox()
+  const pane = await scroller.boundingBox()
+  assert.ok(
+    newest &&
+      pane &&
+      newest.y >= pane.y &&
+      newest.y + newest.height <= pane.y + pane.height,
+    'the newest message should be visible inside its own scroll pane'
+  )
+  assert.ok(await draftBox.evaluate((el) => el === document.activeElement))
+  assert.equal(await draftBox.inputValue(), 'Draft for jokes')
+  await page.screenshot({ path: output + '/latest-message.png' })
+
   await call('OpenAgentConversation', { address: '@orca/operations' })
-  await feed.getByRole('button', { name: 'Send message' }).click()
+  const message = feed.getByRole('textbox', { name: 'Message', exact: true })
+  const original = await message.inputValue()
+  await message.fill('   ')
+  await message.press('Enter')
+  assert.equal(published.length, 0)
+  await message.fill(original)
+  await message.press('Shift+Enter')
+  await message.press('x')
+  assert.equal(await message.inputValue(), 'Fixture existing thread ✅\nx')
+  for (const extra of [
+    { isComposing: true },
+    { keyCode: 229 },
+    { repeat: true },
+  ]) {
+    await message.dispatchEvent('keydown', { key: 'Enter', ...extra })
+  }
+  await feed.getByRole('button', { name: 'Pause', exact: true }).click()
+  await message.press('Enter')
+  assert.equal(published.length, 0)
+  assert.equal(await message.inputValue(), 'Fixture existing thread ✅\nx')
+  await feed.getByRole('button', { name: 'Resume', exact: true }).click()
+  await message.press('Enter')
   await feed.getByText('Message accepted by the executor.').waitFor()
   assert.deepEqual(published[0]?.params, {
     threadId: 'thread-o',
-    input: [{ type: 'text', text: 'Fixture existing thread ✅' }],
+    input: [{ type: 'text', text: 'Fixture existing thread ✅\nx' }],
   })
   await call('PrepareAgentMessage', {
     address: '@orca',
     text: 'New fixture conversation',
   })
-  await sidebar.getByRole('button', { name: 'Send message' }).click()
+  await sidebar
+    .getByRole('textbox', { name: 'Message', exact: true })
+    .press('Enter')
   await feed.getByRole('heading', { name: '@orca/new-thread' }).waitFor()
   assert.deepEqual(
     published.map((x) => x.method),
@@ -425,7 +497,7 @@ try {
   await page.screenshot({ path: output + '/directory.png' })
   assert.equal(published.length, 4)
   console.log(
-    'PASS: tree filtering, workspace tabs, chat/system separation, redelivery, independent drafts, RPC sends, failure retention, WebMCP and durable reload. No real Pub/Sub requests.'
+    'PASS: newest-first feed follows live arrivals without losing draft focus or jumping on backfill; Enter sends, Shift+Enter adds a newline; directory, settings, WebMCP and reload verified. No real Pub/Sub requests.'
   )
 } finally {
   await browser.close()

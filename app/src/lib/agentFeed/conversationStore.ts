@@ -27,10 +27,17 @@ class ConversationDB extends Dexie {
 const db = new ConversationDB()
 export const listDirectory = (scope: string) =>
   db.directory.where({ scope }).toArray()
+// Pub/Sub uses UTC RFC 3339 with variable fractional precision. Removing the
+// terminal Z puts a whole second before its fractions, without losing nanoseconds.
+const timeKey = (time: string) => time.replace(/Z$/, '')
 export const readEntries = async (bucket: string, system = false) =>
   (await db.entries.where({ bucket }).toArray())
     .filter((e) => system || !e.system)
-    .sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) =>
+        timeKey(a.time).localeCompare(timeKey(b.time)) ||
+        a.id.localeCompare(b.id)
+    )
 export const markRead = (uri: string) => db.directory.update(uri, { unread: 0 })
 export const diagnosticsUri = (scope: string) => threadUri(scope, '', '')
 /** Scope keys are opaque in restored workspace tab URIs; never store an OAuth grant. */

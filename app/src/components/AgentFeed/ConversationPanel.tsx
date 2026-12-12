@@ -1,6 +1,12 @@
 import { FeedSettingsButton } from './FeedSettingsButton'
 import { AgentDirectory } from './AgentDirectory'
-import { useEffect, useState } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   address,
@@ -37,11 +43,33 @@ export function openConversation(row: Conversation, directory: Conversation[]) {
   showWorkspaceDocument(row.uri, { title: address(row, directory) })
 }
 /** Read one transcript only. Busy executors cannot evict another thread's recent history. */
-function Transcript({ bucket, system }: { bucket: string; system: boolean }) {
+function Transcript({
+  bucket,
+  system,
+  viewport,
+}: {
+  bucket: string
+  system: boolean
+  viewport: RefObject<HTMLDivElement | null>
+}) {
+  const list = useRef<HTMLOListElement>(null)
   const entries = useLiveQuery(
-    () => readEntries(bucket, system),
+    // The UI is newest-first; WebMCP transcript reads stay chronological.
+    async () => (await readEntries(bucket, system)).reverse(),
     [bucket, system]
   )
+  const latestKey = entries?.[0]?.key
+  useLayoutEffect(() => {
+    const pane = viewport.current
+    if (!latestKey || !pane || !list.current) return
+    // Follow a new head, not every Dexie refresh. Never move the page,
+    // neighboring panes, or keyboard focus in the composer.
+    const listTop =
+      pane.scrollTop +
+      list.current.getBoundingClientRect().top -
+      pane.getBoundingClientRect().top
+    pane.scrollTop = listTop < pane.clientHeight / 2 ? 0 : listTop
+  }, [bucket, latestKey, viewport])
   if (!entries?.length)
     return (
       <p className="py-4 text-sm text-slate-500">
@@ -49,7 +77,7 @@ function Transcript({ bucket, system }: { bucket: string; system: boolean }) {
       </p>
     )
   return (
-    <ol aria-label="Conversation messages" className="space-y-3">
+    <ol ref={list} aria-label="Conversation messages" className="space-y-3">
       {entries.map((e: Entry) => (
         <li
           key={e.key}
@@ -108,6 +136,8 @@ export function ConversationPanel({
     [nameError, setNameError] = useState(''),
     [system, setSystem] = useState(false),
     [diagnostics, setDiagnostics] = useState(false)
+  const conversationViewport = useRef<HTMLDivElement>(null)
+  const diagnosticsViewport = useRef<HTMLDivElement>(null)
   const tree = uri === rootUri,
     current = directory.find((r) => r.uri === uri)
   const executors = directory
@@ -140,6 +170,10 @@ export function ConversationPanel({
   const readOnly = current && !clientFor(topic, current.executor)
   const moved = d.targetUri && d.targetUri !== recipient?.uri
   const canSend = recipient && !moved && !!clientFor(topic, recipient.executor)
+  const canSubmit = !!canSend && !busy && listening && !!d.text.trim()
+  const shortcutHintId = tree
+    ? 'directory-compose-keys'
+    : 'conversation-compose-keys'
   useEffect(() => {
     if (current?.unread) void markRead(current.uri)
   }, [current?.uri, current?.unread])
@@ -153,8 +187,9 @@ export function ConversationPanel({
       }
     >
       <div
+        ref={conversationViewport}
         id={tree ? 'agent-directory-scroll' : 'agent-conversation-scroll'}
-        className="min-h-0 flex-1 overflow-auto"
+        className="min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
       >
         <div
           className={
@@ -273,8 +308,16 @@ export function ConversationPanel({
                 Unassigned events
               </button>
               {diagnostics && (
-                <div className="max-h-[40%] shrink-0 overflow-auto">
-                  <Transcript bucket={diagnosticsUri(scope)} system />
+                <div
+                  id="agent-unassigned-scroll"
+                  ref={diagnosticsViewport}
+                  className="max-h-[40%] shrink-0 overflow-auto [overflow-anchor:none]"
+                >
+                  <Transcript
+                    bucket={diagnosticsUri(scope)}
+                    system
+                    viewport={diagnosticsViewport}
+                  />
                 </div>
               )}
             </>
@@ -288,7 +331,11 @@ export function ConversationPanel({
                 />{' '}
                 Show system events
               </label>
-              <Transcript bucket={current.uri} system={system} />
+              <Transcript
+                bucket={current.uri}
+                system={system}
+                viewport={conversationViewport}
+              />
             </>
           ) : null}
         </div>
@@ -320,7 +367,7 @@ export function ConversationPanel({
               className="space-y-2"
               onSubmit={(e) => {
                 e.preventDefault()
-                if (canSend && !busy) void send(d.to, d.text)
+                if (canSubmit) void send(d.to, d.text)
               }}
             >
               <label className="block text-xs font-medium">
@@ -347,6 +394,23 @@ export function ConversationPanel({
                 Message
                 <textarea
                   aria-label="Message"
+                  aria-describedby={shortcutHintId}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key !== 'Enter' ||
+                      e.shiftKey ||
+                      e.altKey ||
+                      e.ctrlKey ||
+                      e.metaKey ||
+                      e.nativeEvent.isComposing ||
+                      e.nativeEvent.keyCode === 229
+                    )
+                      return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    if (!e.repeat && canSubmit)
+                      e.currentTarget.form?.requestSubmit()
+                  }}
                   className={field}
                   rows={2}
                   autoFocus
@@ -367,10 +431,10 @@ export function ConversationPanel({
                         ? 'Send a turn to this thread.'
                         : 'Start a new thread on this executor.'}
               </p>
-              <button
-                className={primary}
-                disabled={!canSend || busy || !listening || !d.text.trim()}
-              >
+              <p id={shortcutHintId} className="text-xs text-nb-text-muted">
+                Enter to send · Shift+Enter for a new line
+              </p>
+              <button type="submit" className={primary} disabled={!canSubmit}>
                 {busy ? 'Sending…' : 'Send message'}
               </button>{' '}
               <button

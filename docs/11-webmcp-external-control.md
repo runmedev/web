@@ -569,7 +569,6 @@ The feed is a directory of executors and threads. Use
 `ListAgentConversations({query:"orca"})` to discover addresses and their `writable` flag, then
 `OpenAgentConversation({address:"@orca/dad-joke"})` to focus a workspace tab.
 `ReadAgentConversation({address,includeSystem:false})` reads locally recorded
-messages without navigating. `PrepareAgentMessage({address,text})` opens an
-editable draft; it does **not** publish. Only the user's **Send message** starts
-a turn. An executor-only address creates a thread first. Only known adapter
+messages in chronological order without navigating. In the workspace tab, the feed shows the newest message first and automatically scrolls back to it when a new top message arrives. `PrepareAgentMessage({address,text})` opens an
+editable draft; it does **not** publish. The user sends a turn with **Enter** in the message box or the **Send message** button. **Shift+Enter** inserts a newline. An executor-only address creates a thread first. Only known adapter
 routes are writable; an unrecognized executor or old unrouted history is read-only.
