@@ -13,6 +13,7 @@ afterEach(() => {
 })
 
 type PanelKey =
+  | 'agent-feed'
   | 'explorer'
   | 'documentation'
   | 'authentication'
@@ -66,6 +67,7 @@ const getServiceAccountCredentialsMock = vi.fn(
 const loginWithRedirectMock = vi.fn(async () => {})
 const logoutMock = vi.fn()
 const togglePanelMock = vi.fn()
+const setPanelMock=vi.fn()
 const setAgentFeedViewMock = vi.fn()
 const toggleCommentsPanelMock = vi.fn()
 const setCurrentDocMock = vi.fn()
@@ -84,6 +86,8 @@ vi.mock('../../contexts/SidePanelContext', () => ({
   useSidePanel: () => ({
     activePanel: activePanelState,
     togglePanel: togglePanelMock,
+    setPanel:setPanelMock,
+    agentFeedView:"feed",
     setAgentFeedView: setAgentFeedViewMock,
   }),
 }))
@@ -580,11 +584,12 @@ describe('SidePanelToolbar drive status button', () => {
     expect(get).not.toHaveBeenCalled()
   })
 
-  it('opens the agent feed in the document area from the left rail', () => {
+  it('opens the agents panel without selecting a document', () => {
     render(<SidePanelToolbar />)
     fireEvent.click(screen.getByRole('button', { name: 'Open agent feed' }))
-    expect(showDocumentMock).toHaveBeenCalledWith('app://agent-feed', { title: 'Agent feed' })
-    expect(setCurrentDocMock).toHaveBeenCalledWith('app://agent-feed')
+    expect(showDocumentMock).not.toHaveBeenCalled()
+    expect(setPanelMock).toHaveBeenCalledWith('agent-feed')
+    expect(setCurrentDocMock).not.toHaveBeenCalled()
   })
 
   it.each(['mouse', 'keyboard'])('opens feed settings from the %s context menu, left click returns to Feed', (input) => {
@@ -595,7 +600,8 @@ describe('SidePanelToolbar drive status button', () => {
     expect(showDocumentMock).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('menuitem', {name: 'Settings'}))
     expect(setAgentFeedViewMock).toHaveBeenLastCalledWith('settings')
-    expect(setCurrentDocMock).toHaveBeenCalledWith('app://agent-feed')
+    expect(setPanelMock).toHaveBeenCalledWith('agent-feed')
+    expect(setCurrentDocMock).not.toHaveBeenCalled()
     expect(screen.queryByRole('menuitem', {name: 'Settings'})).toBeNull()
     fireEvent.click(feed)
     expect(setAgentFeedViewMock).toHaveBeenLastCalledWith('feed')

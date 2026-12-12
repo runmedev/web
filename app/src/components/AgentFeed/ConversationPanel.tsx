@@ -1,3 +1,4 @@
+import { AgentDirectory } from './AgentDirectory'
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
@@ -72,6 +73,7 @@ function Transcript({ bucket, system }: { bucket: string; system: boolean }) {
 }
 interface Props {
   uri: string
+  activeUri: string
   directory: Conversation[]
   scope: string
   topic: string
@@ -88,6 +90,7 @@ interface Props {
  * always visible and editable; clicking a thread only navigates and never publishes. */
 export function ConversationPanel({
   uri,
+  activeUri,
   directory,
   scope,
   topic,
@@ -100,8 +103,7 @@ export function ConversationPanel({
   error,
   notice,
 }: Props) {
-  const [query, setQuery] = useState(''),
-    [nickname, setNickname] = useState<string | null>(null),
+  const [nickname, setNickname] = useState<string | null>(null),
     [nameError, setNameError] = useState(''),
     [system, setSystem] = useState(false),
     [diagnostics, setDiagnostics] = useState(false)
@@ -111,8 +113,9 @@ export function ConversationPanel({
     .filter((r) => !r.thread)
     .sort((a, b) => exeName(a.executor).localeCompare(exeName(b.executor)))
   const writable = executors.filter((r) => clientFor(topic, r.executor))
-  const target = current
-    ? address(current, directory)
+  const defaultThread = current ?? directory.find((r) => r.uri === activeUri)
+  const target = defaultThread
+    ? address(defaultThread, directory)
     : writable.length === 1
       ? address(writable[0]!, directory)
       : ''
@@ -128,58 +131,47 @@ export function ConversationPanel({
   useEffect(() => {
     if (current?.unread) void markRead(current.uri)
   }, [current?.uri, current?.unread])
-  const search = query.trim().toLowerCase()
-  const groups = executors
-    .map((r) => {
-      const threads = directory.filter(
-        (t) => t.thread && t.executor === r.executor
-      )
-      const match = ('@' + exeName(r.executor) + ' ' + r.executor)
-        .toLowerCase()
-        .includes(search)
-      return {
-        r,
-        match,
-        threads: threads
-          .filter(
-            (t) =>
-              match ||
-              (address(t, directory) + ' ' + t.thread)
-                .toLowerCase()
-                .includes(search)
-          )
-          .sort((a, b) => b.updated.localeCompare(a.updated)),
-      }
-    })
-    .filter((g) => g.match || g.threads.length)
   return (
     <section
       aria-label={tree ? 'Agent feed' : 'Agent conversation'}
-      id="agent-feed"
-      className="flex h-full min-h-0 flex-col bg-slate-50 text-slate-900"
+      id={tree ? 'agent-directory' : 'agent-conversation'}
+      className={
+        'flex h-full min-h-0 flex-col ' +
+        (tree ? 'bg-nb-surface text-nb-text' : 'bg-slate-50 text-slate-900')
+      }
     >
-      <div id="agent-feed-scroll" className="min-h-0 flex-1 overflow-auto">
-        <main className="mx-auto max-w-3xl space-y-4 p-5 sm:p-7">
-          <header>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
-              {tree ? 'Agent feed' : 'Conversation'}
-            </p>
-            <h1 className="break-words text-2xl font-semibold">
-              {tree
-                ? 'Conversations'
-                : current
+      <div
+        id={tree ? 'agent-directory-scroll' : 'agent-conversation-scroll'}
+        className="min-h-0 flex-1 overflow-auto"
+      >
+        <div
+          className={
+            tree
+              ? 'flex h-full min-h-0 flex-col gap-2 px-2 py-1'
+              : 'mx-auto max-w-3xl space-y-4 p-5 sm:p-7'
+          }
+        >
+          {!tree && (
+            <header>
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Conversation
+              </p>
+              <h1 className="break-words text-2xl font-semibold">
+                {current
                   ? address(current, directory)
                   : 'Conversation unavailable'}
-            </h1>
-            <p className="mt-1 text-sm text-slate-600">
-              {tree
-                ? 'Choose a thread to open it beside your notebooks.'
-                : current
+              </h1>
+              <p className="mt-1 text-sm text-slate-600">
+                {current
                   ? 'Only messages for this executor and thread are shown.'
                   : 'Reconnect to the original account and source to view this tab.'}
-            </p>
-          </header>
-          <div id="feed-listening" className="flex items-center gap-3 text-xs">
+              </p>
+            </header>
+          )}
+          <div data-feed-listening className="flex items-center gap-3 text-xs">
+            {tree && (
+              <h2 className="mr-auto py-1.5 text-base font-semibold">Agents</h2>
+            )}
             <span className="rounded-full bg-slate-200 px-2 py-1">
               {listening ? 'Listening' : 'Paused'}
             </span>
@@ -250,89 +242,27 @@ export function ConversationPanel({
           )}
           {tree ? (
             <>
-              <label className="block text-sm font-medium">
-                Filter conversations
-                <input
-                  type="search"
-                  className={field + ' mt-1'}
-                  placeholder="Search executor, thread name or ID"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </label>
-              <ul aria-label="Executors and threads" className="space-y-3">
-                {groups.map(({ r, threads }) => (
-                  <li
-                    key={r.uri}
-                    className="rounded-lg border border-slate-200 bg-white px-4 py-3"
-                  >
-                    <details open>
-                      <summary className="cursor-pointer font-semibold">
-                        {r.executor === UNATTRIBUTED
-                          ? 'Unknown executor'
-                          : '@' + exeName(r.executor)}{' '}
-                        <span className="ml-1 text-xs font-normal text-slate-500">
-                          {threads.length}{' '}
-                          {threads.length === 1 ? 'thread' : 'threads'}
-                        </span>
-                      </summary>
-                      <ul className="ml-2 mt-2 border-l border-slate-200 pl-3">
-                        {threads.map((t) => (
-                          <li key={t.uri}>
-                            <button
-                              className="w-full break-all rounded px-2 py-2 text-left text-sm hover:bg-slate-100"
-                              onClick={() => openConversation(t, directory)}
-                            >
-                              {address(t, directory)}{' '}
-                              {t.unread > 0 && (
-                                <span className="rounded-full bg-blue-50 px-2 text-xs text-blue-800">
-                                  {t.unread} unread
-                                </span>
-                              )}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                      {!threads.length && (
-                        <p className="my-2 text-sm text-slate-500">
-                          No threads observed yet.
-                        </p>
-                      )}
-                      {clientFor(topic, r.executor) && (
-                        <button
-                          className="mt-2 text-sm font-medium text-blue-700"
-                          disabled={busy}
-                          onClick={() =>
-                            change({
-                              ...d,
-                              to: address(r, directory),
-                              open: true,
-                            })
-                          }
-                        >
-                          New thread on @{exeName(r.executor)}
-                        </button>
-                      )}
-                    </details>
-                  </li>
-                ))}
-              </ul>
-              {!groups.length && (
-                <p className="rounded-lg border bg-white p-4 text-sm">
-                  {query
-                    ? 'No conversations match this filter.'
-                    : 'Waiting for an executor. Incoming messages will populate this directory.'}
-                </p>
-              )}
+              <AgentDirectory
+                directory={directory}
+                topic={topic}
+                activeUri={activeUri}
+                busy={busy}
+                open={(row) => openConversation(row, directory)}
+                compose={(row) =>
+                  change({ ...d, to: address(row, directory), open: true })
+                }
+              />
               <button
-                className="text-sm text-slate-600 underline"
+                className="self-start text-sm text-nb-text-muted underline"
                 aria-expanded={diagnostics}
                 onClick={() => setDiagnostics(!diagnostics)}
               >
                 Unassigned events
               </button>
               {diagnostics && (
-                <Transcript bucket={diagnosticsUri(scope)} system />
+                <div className="max-h-[40%] shrink-0 overflow-auto">
+                  <Transcript bucket={diagnosticsUri(scope)} system />
+                </div>
               )}
             </>
           ) : current ? (
@@ -348,15 +278,19 @@ export function ConversationPanel({
               <Transcript bucket={current.uri} system={system} />
             </>
           ) : null}
-        </main>
+        </div>
       </div>
       <footer
         className="shrink-0 overflow-auto border-t border-slate-200 bg-white"
         style={{ maxHeight: '55%' }}
       >
         <div
-          id="feed-compose"
-          className="mx-auto max-w-3xl space-y-2 px-5 py-3"
+          id={tree ? 'directory-compose' : 'conversation-compose'}
+          className={
+            tree
+              ? 'space-y-2 px-2 py-2'
+              : 'mx-auto max-w-3xl space-y-2 px-5 py-3'
+          }
         >
           {error && (
             <p role="alert" className="text-sm text-red-700">
@@ -379,7 +313,7 @@ export function ConversationPanel({
               <label className="block text-xs font-medium">
                 To
                 <input
-                  list="agent-addresses"
+                  list={tree ? 'directory-addresses' : 'conversation-addresses'}
                   className={field}
                   disabled={busy}
                   value={d.to}
@@ -387,7 +321,9 @@ export function ConversationPanel({
                   onChange={(e) => change({ ...d, to: e.target.value })}
                 />
               </label>
-              <datalist id="agent-addresses">
+              <datalist
+                id={tree ? 'directory-addresses' : 'conversation-addresses'}
+              >
                 {directory
                   .filter((r) => r.executor !== UNATTRIBUTED)
                   .map((r) => (

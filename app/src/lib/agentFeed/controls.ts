@@ -1,5 +1,4 @@
 import { showWorkspaceDocument } from '../workspaceDocuments/workspaceDocumentController'
-import { AGENT_FEED_DOCUMENT_URI } from '../workspaceDocuments/workspaceDocumentTypes'
 import {
   CONFIG_KEY,
   type FeedConfig,
@@ -14,7 +13,7 @@ type Reader = {
   active: boolean
   uri: string
   scope?: string
-  prepare: (to: string, text: string) => void
+  prepare: (uri: string, to: string, text: string) => void
   settings: FeedConfig
   connected: FeedConfig | null
   listening: boolean
@@ -64,11 +63,12 @@ export function getFeedStatus(includeMessages = false) {
       : reader?.active
         ? 'conversation'
         : null,
+    conversationUri: reader?.uri || null,
     connected: reader?.connected ?? null,
     listening: !!(
       reader?.connected &&
       reader.active &&
-      reader.view === 'feed' &&
+      (reader.view === 'feed' || !!reader.uri) &&
       reader.listening
     ),
     error: reader?.error || null,
@@ -88,7 +88,6 @@ export function configureFeed(config: FeedConfig) {
 export async function showFeed(view: FeedView) {
   if (!setView) throw new Error('Feed workspace is not ready.')
   setView(view)
-  showWorkspaceDocument(AGENT_FEED_DOCUMENT_URI, { title: 'Agent feed' })
   if (!reader?.selected || reader.view !== view) {
     await new Promise<void>((resolve, reject) => {
       const done = () => {
@@ -103,7 +102,7 @@ export async function showFeed(view: FeedView) {
       }
       const timer = setTimeout(() => {
         done()
-        reject(new Error('Feed workspace did not open.'))
+        reject(new Error('Agents panel did not open.'))
       }, 10000)
       changes.addEventListener('render', onRender)
     })

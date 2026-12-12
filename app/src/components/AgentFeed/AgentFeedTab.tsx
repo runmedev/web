@@ -58,10 +58,13 @@ export function AgentFeedHost() {
 type Connection = { config: FeedConfig; grant: FeedGrant; scope: string }
 function FeedReader({ loginHint }: { loginHint: string | null }) {
   const outlet = useFeedOutlet(),
-    uri = outlet?.uri ?? '',
-    selected = uri === rootUri
-  const { agentFeedView, setAgentFeedView: showView } = useSidePanel()
-  const view = selected ? agentFeedView : 'feed'
+    uri = outlet?.uri ?? ''
+  const {
+    activePanel,
+    agentFeedView: view,
+    setAgentFeedView: showView,
+  } = useSidePanel()
+  const selected = activePanel === 'agent-feed'
   const [settings, setSettings] = useState(readFeedSettings)
   const [connection, setConnection] = useState<Connection | null>(null)
   const [confirmed, setConfirmed] = useState(false)
@@ -104,7 +107,8 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     }
   }, [selected, view, ready, retrySdk])
 
-  const shouldPull = listening && ((!!outlet && view === 'feed') || sending)
+  const shouldPull =
+    listening && ((selected && view === 'feed') || !!outlet || sending)
   useEffect(() => {
     if (!shouldPull || !connection) return
     const { config, grant } = connection,
@@ -142,11 +146,17 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     bindFeedReader({
       settings,
       selected,
-      active: !!outlet,
+      active: selected || !!outlet,
       uri,
       scope,
-      prepare: (to, text) => {
-        if (!connection || !outlet || publishing.current)
+      prepare: (uri, to, text) => {
+        if (
+          !connection ||
+          (uri === rootUri
+            ? !selected || view !== 'feed'
+            : uri !== outlet?.uri) ||
+          publishing.current
+        )
           throw new Error('Open a connected, idle feed first.')
         const target = resolveAddress(to, directory)
         if (drafts[uri]?.text && drafts[uri].text !== text)
@@ -290,7 +300,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
       pending.current = null
     }
   }
-  async function send(to: string, text: string) {
+  async function send(uri: string, to: string, text: string) {
     if (!connection || publishing.current || !listening) return
     const controller = new AbortController()
     publishing.current = controller
@@ -350,11 +360,13 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     }
   }
 
-  if (!outlet) return null
-  if (connection && view === 'feed')
-    return createPortal(
+  // Both surfaces share this reader and its single pull loop. Keep drafts keyed
+  // by the initiating surface, even when the other surface is also visible.
+  const panel = (uri: string) =>
+    connection && (
       <ConversationPanel
         key={uri}
+        activeUri={outlet?.uri ?? ''}
         uri={uri}
         scope={connection.scope}
         directory={directory}
@@ -381,23 +393,22 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
           }
           setDrafts((old) => ({ ...old, [uri]: d }))
         }}
-        send={send}
-      />,
-      outlet.node
+        send={(to, text) => send(uri, to, text)}
+      />
     )
-  return createPortal(
+  const settingsOrEmpty = (
     <section
-      id="agent-feed"
-      className="h-full overflow-auto bg-slate-50 text-slate-900"
+      id="agent-directory-form"
+      className="h-full overflow-auto bg-nb-surface text-nb-text"
       aria-label="Agent feed"
     >
-      <div id="agent-feed-column" className="mx-auto max-w-3xl p-4 sm:p-7">
+      <div id="agent-feed-column" className="p-2">
         <header className="mb-5 border-b border-slate-200 pb-4">
           <p className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-600">
             <RssIcon className="h-4 w-4" /> Google Cloud Pub/Sub
           </p>
-          <h1 className="text-2xl font-semibold">
-            {view === 'settings' ? 'Settings & Configuration' : 'Agent feed'}
+          <h1 className="text-base font-semibold">
+            {view === 'settings' ? 'Settings & Configuration' : 'Agents'}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {view === 'settings'
@@ -416,7 +427,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
         )}
         {view === 'settings' && !connection ? (
           <form
-            className="space-y-4 rounded-lg border border-slate-200 bg-white p-5"
+            className="space-y-3 rounded-nb-sm border border-nb-border p-3"
             onSubmit={(e) => {
               e.preventDefault()
               void connect(confirmed).catch(() => {
@@ -570,7 +581,41 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
           {notice}
         </p>
       </div>
-    </section>,
-    outlet.node
+    </section>
+  )
+  return (
+    <>
+      <aside
+        id="agents-panel"
+        aria-label="Agents"
+        hidden={!selected}
+        className="h-full min-h-0 w-full"
+      >
+        {connection && view === 'feed' ? panel(rootUri) : settingsOrEmpty}
+      </aside>
+      {outlet &&
+        createPortal(
+          connection ? (
+            panel(outlet.uri)
+          ) : (
+            <section aria-label="Agent conversation" className="p-5 text-sm">
+              <h1 className="mb-2 text-lg font-semibold">
+                Reconnect to this conversation
+              </h1>
+              <p>
+                Connect to the original feed account and subscription to read
+                this thread.
+              </p>
+              <button
+                className={button + ' mt-3'}
+                onClick={() => void showFeed('settings')}
+              >
+                Open feed settings
+              </button>
+            </section>
+          ),
+          outlet.node
+        )}
+    </>
   )
 }

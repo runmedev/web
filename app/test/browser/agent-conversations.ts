@@ -196,17 +196,61 @@ try {
     topic,
     subscriptionProject: 'fixture-dev',
   })
+  const selectedTab = () =>
+    page.getByRole('tab', { selected: true }).innerText()
+  const initialTab = await selectedTab()
+  const rail = page.getByRole('button', { name: 'Open agent feed' })
+  await rail.click()
+  const sidebar = page.locator('#sidepanel-column #agents-panel')
+  await sidebar.getByText('No feed connected').waitFor()
+  assert.equal(await selectedTab(), initialTab)
+  await rail.click()
+  await sidebar.waitFor({ state: 'hidden' })
+  await call('ShowAgentFeed', { view: 'settings' })
+  assert.equal(await selectedTab(), initialTab)
   await connect()
+  assert.equal(await selectedTab(), initialTab)
   page.on('pageerror', (e) => console.error('Page error', e.message))
-  const feed = page.locator('#agent-feed')
-  await feed.getByRole('button', { name: /@orca\/dad-joke/ }).waitFor()
-  await feed.getByLabel('Filter conversations').fill('joke')
+  const feed = page.locator('#notebook-pane #agent-conversation')
+  await sidebar.getByRole('button', { name: /@orca\/dad-joke/ }).waitFor()
+  await sidebar.getByLabel('Filter conversations').fill('joke')
   assert.equal(
-    await feed.getByRole('button', { name: /@orca\/operations/ }).count(),
+    await sidebar.getByRole('button', { name: /@orca\/operations/ }).count(),
     0
   )
-  await feed.getByRole('button', { name: /@orca\/dad-joke/ }).click()
+  const group = sidebar.getByRole('button', { name: '@orca', exact: true })
+  await group.click()
+  assert.equal(await group.getAttribute('aria-expanded'), 'false')
+  await sidebar
+    .getByRole('button', { name: '@orca/dad-joke' })
+    .waitFor({ state: 'hidden' })
+  await group.click()
+  await sidebar.getByRole('button', { name: /@orca\/dad-joke/ }).click()
   await feed.getByText('Why did the fixture cross the road?').waitFor()
+  assert.equal(
+    await sidebar
+      .getByRole('button', { name: '@orca/dad-joke', exact: true })
+      .getAttribute('aria-current'),
+    'page'
+  )
+  assert.equal(
+    await sidebar.getByLabel('Filter conversations').inputValue(),
+    'joke'
+  )
+  const explorer = page.getByRole('button', { name: 'Toggle Explorer panel' })
+  await explorer.click()
+  await sidebar.waitFor({ state: 'hidden' })
+  await feed.getByText('Why did the fixture cross the road?').waitFor()
+  await call('ShowAgentFeed', { view: 'feed' })
+  assert.equal(
+    await sidebar.getByLabel('Filter conversations').inputValue(),
+    'joke'
+  )
+  assert.equal(
+    await page.getByRole('tab', { name: 'Agent feed', exact: true }).count(),
+    0
+  )
+
   assert.equal(await feed.getByText('Other thread only.').count(), 0)
   assert.equal(
     (await call('ReadAgentConversation', { address: '@orca/dad-joke' })).length,
@@ -243,7 +287,7 @@ try {
     address: '@orca',
     text: 'New fixture conversation',
   })
-  await feed.getByRole('button', { name: 'Send message' }).click()
+  await sidebar.getByRole('button', { name: 'Send message' }).click()
   await feed.getByRole('heading', { name: '@orca/new-thread' }).waitFor()
   assert.deepEqual(
     published.map((x) => x.method),
@@ -267,6 +311,13 @@ try {
   )
   await page.reload()
   await ready()
+  if (process.env.EXPECTED_RELEASE)
+    assert.equal(
+      await page.evaluate(
+        () => (window as any).runmeRelease.active.manifest.releaseId
+      ),
+      process.env.EXPECTED_RELEASE
+    )
   await connect()
   await call('OpenAgentConversation', { address: '@orca/operations' })
   await feed.getByText('Other thread only.').waitFor()

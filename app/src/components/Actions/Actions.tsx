@@ -124,7 +124,6 @@ import {
   getOperationLogSuggestionDocumentUri,
   parseOperationLogSuggestionDocumentUri,
   isVersionInfoUri,
-  AGENT_FEED_DOCUMENT_URI,
   isRunnerStatusUri,
   parseRunnerKernelsDocumentUri,
   type WorkspaceDocument,
@@ -4718,7 +4717,7 @@ function renderWorkspaceDocument({
     return <VersionInfoTab />
   }
 
-  if (document.uri === AGENT_FEED_DOCUMENT_URI || isThreadUri(document.uri)) return <AgentFeedTab uri={document.uri} selected={isSelected} />
+  if (isThreadUri(document.uri)) return <AgentFeedTab uri={document.uri} selected={isSelected} />
 
   if (isRunnerStatusUri(document.uri)) {
     return <RunnerStatusTab />

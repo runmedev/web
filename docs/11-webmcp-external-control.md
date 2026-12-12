@@ -556,7 +556,7 @@ Use `ConfigureAgentFeed` to save names without signing in or consuming events:
 Use lowercase project IDs in real calls. Leave `subscription` blank to derive
 `runme-USERNAME` from the verified Google account, or supply the full name of
 a **dedicated pull subscription**. `ShowAgentFeed({view:"feed"})` opens the
-timeline; `view:"settings"` opens configuration. Neither connects a disconnected
+Agents sidebar, leaving the selected document alone; `view:"settings"` opens its configuration in the same sidebar. Neither connects a disconnected
 reader. After confirming it is not an agent’s work queue,
 `ConnectAgentFeed({dedicatedSubscriptionConfirmed:true})` starts the normal
 Google authorization flow and live reader. Google may require the user's

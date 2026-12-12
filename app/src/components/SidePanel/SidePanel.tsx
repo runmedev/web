@@ -1,4 +1,4 @@
-import { isThreadUri } from '../../lib/agentFeed/conversations'
+import { AgentFeedHost } from '../AgentFeed/AgentFeedTab'
 import {
   ChatBubbleLeftIcon,
   BookOpenIcon,
@@ -55,7 +55,6 @@ import {
   RUNNER_STATUS_DOCUMENT_URI,
   isAppConsoleUri,
   APP_CONSOLE_DOCUMENT_URI,
-  AGENT_FEED_DOCUMENT_URI,
   isLogsUri,
   LOGS_DOCUMENT_URI,
 } from '../../lib/workspaceDocuments/workspaceDocumentTypes'
@@ -253,7 +252,7 @@ export function SidePanelToolbar() {
   const vaultSnapshot = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot)
   const vaultUnlocked = vaultSnapshot.status === 'unlocked'
   const vaultStatus = vaultUnlocked ? 'Unlocked' : 'Locked'
-  const { activePanel, togglePanel, setAgentFeedView } = useSidePanel()
+  const { activePanel, togglePanel, setPanel, agentFeedView, setAgentFeedView } = useSidePanel()
   // Remember the selected view while the shared context marks the panel closed.
   const lastActivePanel = useRef<Exclude<PanelKey, null>>('explorer')
   useEffect(() => {
@@ -362,8 +361,8 @@ export function SidePanelToolbar() {
   const openAgentFeed = (view: AgentFeedView) => {
     setRailContextMenu(null)
     setAgentFeedView(view)
-    showDocument(AGENT_FEED_DOCUMENT_URI, { title: 'Agent feed' })
-    setCurrentDoc(AGENT_FEED_DOCUMENT_URI)
+    if (view === 'feed' && activePanel === 'agent-feed' && agentFeedView === 'feed') togglePanel('agent-feed')
+    else setPanel('agent-feed')
   }
 
   const openRailContextMenu = useCallback((target: 'drive' | 'feed', x: number, y: number) => {
@@ -535,10 +534,10 @@ export function SidePanelToolbar() {
         </button>
         <button
           type="button"
-          className={`${sideButtonBase} ${(getCurrentDoc() === AGENT_FEED_DOCUMENT_URI || isThreadUri(getCurrentDoc())) ? sideButtonActive : sideButtonInactive}`}
-          aria-pressed={(getCurrentDoc() === AGENT_FEED_DOCUMENT_URI || isThreadUri(getCurrentDoc()))}
+          className={`${sideButtonBase} ${activePanel === 'agent-feed' ? sideButtonActive : sideButtonInactive}`}
+          aria-pressed={activePanel === 'agent-feed'}
           aria-label="Open agent feed"
-          title="Open feed. Right-click for Settings."
+          title="Toggle agents panel. Right-click for Settings."
           aria-haspopup="menu"
           aria-expanded={railContextMenu?.target === 'feed'}
           onContextMenu={(event) => handleRailContextMenu(event, 'feed')}
@@ -797,6 +796,7 @@ export function SidePanelContent({
 
   return (
     <div className="relative h-full min-h-0 w-full">
+      <AgentFeedHost />
       {activePanel === 'keyvault' && <KeyVaultPanel />}
       {activePanel === 'grader' && <SuggestionGraderSettings />}
       <div

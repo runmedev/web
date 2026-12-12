@@ -30,7 +30,10 @@ const SidePanelContext = createContext<SidePanelContextValue | undefined>(
 export function SidePanelProvider({ children }: { children: ReactNode }) {
   // The rail chooses the view even before the workspace tab mounts. Keep its reader mounted across view changes.
   const [agentFeedView, setAgentFeedView] = useState<AgentFeedView>("feed");
-  useLayoutEffect(() => bindFeedNavigation(setAgentFeedView), []);
+  useLayoutEffect(() => bindFeedNavigation(view => {
+    setAgentFeedView(view);
+    tourUiController.setActivePanel('agent-feed');
+  }), []);
   const activePanel = useSyncExternalStore(
     tourUiController.subscribe,
     () => tourUiController.getSnapshot().activePanel,

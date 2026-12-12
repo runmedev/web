@@ -1,4 +1,3 @@
-import { AgentFeedHost } from './components/AgentFeed/AgentFeedTab'
 import { createSharedNotebookStore } from './storage/storageOwnerClient'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { Helmet } from 'react-helmet'
@@ -174,7 +173,6 @@ function RunmeApp({ branding }: AppProps) {
                             <WorkspaceDocumentProvider>
                               <WebMcpToolRegistrationHost />
                               <SidePanelProvider>
-                                <AgentFeedHost />
                                 <GlobalToast />
                                 <AppRouter />
                               </SidePanelProvider>

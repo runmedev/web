@@ -1,3 +1,4 @@
+import { tourUiController } from '../lib/tourUiController'
 import { openLinkedNotebookPage } from '../lib/openLinkedNotebookPage'
 import { useEffect } from 'react'
 import { useCurrentDoc } from '../contexts/CurrentDocContext'
@@ -50,8 +51,13 @@ export function CurrentDocInitializer() {
     if (!docParam) {
       return
     }
+    // Old feed links now reveal the directory without replacing the selected document.
+    if (docParam === AGENT_FEED_DOCUMENT_URI) {
+      tourUiController.setActivePanel('agent-feed')
+      clearDocParam()
+      return
+    }
     if (
-      docParam === AGENT_FEED_DOCUMENT_URI ||
       isRunnerStatusUri(docParam) ||
       isRunnerKernelsUri(docParam) ||
       isDriveSyncStatusUri(docParam) ||

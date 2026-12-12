@@ -1,5 +1,4 @@
 import { useRef, useLayoutEffect, useSyncExternalStore } from 'react'
-import { rootUri } from '../../lib/agentFeed/conversations'
 type Outlet = { node: HTMLElement; uri: string }
 let active: Outlet | null = null
 const events = new EventTarget()
@@ -17,10 +16,10 @@ export const useFeedOutlet = () =>
  * account-scoped reader can render into any tab without duplicating pulls or grants. */
 export function AgentFeedTab({
   selected,
-  uri = rootUri,
+  uri,
 }: {
   selected: boolean
-  uri?: string
+  uri: string
 }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {

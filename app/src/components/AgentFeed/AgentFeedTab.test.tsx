@@ -7,7 +7,8 @@ import {
   cleanup,
 } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import AgentFeedTab, { AgentFeedHost } from './AgentFeedTab'
+import { tourUiController } from '../../lib/tourUiController'
+import { AgentFeedHost } from './AgentFeedTab'
 import {
   SidePanelProvider,
   useSidePanel,
@@ -99,11 +100,11 @@ it.each([true, false])(
         return new Response(JSON.stringify(res))
       })
     )
+    tourUiController.setActivePanel('agent-feed')
     render(
       <SidePanelProvider>
         <ViewControls />
         <AgentFeedHost />
-        <AgentFeedTab selected />
       </SidePanelProvider>
     )
     expect(
@@ -128,7 +129,7 @@ it.each([true, false])(
     )
     expect(requests).toEqual([])
     fireEvent.click(connect)
-    await screen.findByRole('heading', { name: 'Conversations' })
+    await screen.findByRole('heading', { name: 'Agents' })
     await waitFor(() =>
       expect(requests.some((u) => u.endsWith(':acknowledge'))).toBe(true)
     )
@@ -199,7 +200,6 @@ it('configures and opens both views via WebMCP without connecting; Connect uses 
   render(
     <SidePanelProvider>
       <AgentFeedHost />
-      <AgentFeedTab selected />
     </SidePanelProvider>
   )
   await tools.ShowAgentFeed.execute({ view: 'settings' })

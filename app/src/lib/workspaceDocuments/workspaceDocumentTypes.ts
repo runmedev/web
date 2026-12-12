@@ -174,7 +174,6 @@ export function isDocumentationDocumentUri(
 
 export function isRestorableWorkspaceDocument(uri: string): boolean {
   return (
-    uri === rootUri ||
     isThreadUri(uri) ||
     isNotebookDocumentUri(uri) ||
     !!parseNotebookPageUri(uri) ||
