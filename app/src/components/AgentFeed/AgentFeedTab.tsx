@@ -13,7 +13,7 @@ import {
   pullBatch,
   recordPosts,
   validateConfig,
-  verifySubscription,
+  ensureFeedSubscription,
   type FeedConfig,
   type FeedPost,
 } from '../../lib/agentFeed/pubsub'
@@ -133,13 +133,17 @@ function FeedReader({
     setNotice('')
     setConnecting(true)
     try {
-      const config = validateConfig(settings)
+      const requested = validateConfig(settings)
       if (!confirmed)
         throw new Error('Confirm this is a dedicated pull subscription.')
-      localStorage.setItem(CONFIG_KEY, JSON.stringify(config))
+      localStorage.setItem(CONFIG_KEY, JSON.stringify(requested))
       const grant = await authorizeFeed(loginHint)
       controller.signal.throwIfAborted()
-      await verifySubscription(config, grant, controller.signal)
+      const config = await ensureFeedSubscription(
+        requested,
+        grant,
+        controller.signal
+      )
       controller.signal.throwIfAborted()
       setPosts(recordPosts(sessionStorage, historyKey(config, grant.email), []))
       setConnection({ config, grant })
@@ -239,9 +243,8 @@ function FeedReader({
               Pull subscription
               <input
                 className={input}
-                required
                 disabled={connecting}
-                placeholder="projects/PROJECT/subscriptions/SUBSCRIPTION"
+                placeholder="Automatic: runme-USERNAME"
                 value={settings.subscription}
                 onChange={(e) => {
                   setSettings({ ...settings, subscription: e.target.value })
@@ -250,9 +253,13 @@ function FeedReader({
               />
             </label>
             <p className="text-sm text-slate-600">
-              Use a subscription dedicated to this reader. Reading acknowledges
-              events; sharing an agent’s subscription would take messages away
-              from that agent.
+              Leave blank to use <code>runme-USERNAME</code> in the topic’s
+              project. On Connect, Runme uses the username from your signed-in
+              Google email and creates the subscription if it is missing. New
+              subscriptions expire after 24 hours of inactivity. To use an
+              existing dedicated subscription instead, enter its full name.
+              Reading acknowledges messages; never use an agent’s own
+              subscription.
             </p>
             <label className="flex items-start gap-2 text-sm">
               <input

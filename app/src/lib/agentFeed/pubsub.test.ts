@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   decodePost,
+  ensureFeedSubscription,
   historyKey,
   publishReply,
   pullBatch,
   recordPosts,
   validateConfig,
-  verifySubscription,
 } from './pubsub'
 
 const config = {
@@ -58,7 +58,9 @@ describe('Pub/Sub timeline', () => {
       { topic: config.topic, detached: true },
     ]) {
       http.mockResolvedValueOnce(json(metadata))
-      await expect(verifySubscription(config, grant, signal)).rejects.toThrow()
+      await expect(
+        ensureFeedSubscription(config, grant, signal)
+      ).rejects.toThrow()
     }
     expect(
       http.mock.calls.every(
@@ -67,6 +69,90 @@ describe('Pub/Sub timeline', () => {
           opt.method === 'GET'
       )
     ).toBe(true)
+  })
+  const automatic = { topic: config.topic, subscription: '' }
+  const personal = {
+    topic: config.topic,
+    subscription: 'projects/demo-project/subscriptions/runme-reader',
+  }
+  const path = 'https://pubsub.googleapis.com/v1/' + personal.subscription
+
+  it.each(['', personal.subscription])(
+    'creates only the missing personal reader (%s)',
+    async (subscription) => {
+      http
+        .mockResolvedValueOnce(json({}, 404))
+        .mockResolvedValueOnce(json(personal))
+      await expect(
+        ensureFeedSubscription({ ...automatic, subscription }, grant, signal)
+      ).resolves.toEqual(personal)
+      expect(http.mock.calls.map(([url, opts]) => [url, opts.method])).toEqual([
+        [path, 'GET'],
+        [path, 'PUT'],
+      ])
+      expect(JSON.parse(http.mock.calls[1][1].body)).toEqual({
+        topic: config.topic,
+        expirationPolicy: { ttl: '86400s' },
+        messageRetentionDuration: '86400s',
+      })
+    }
+  )
+  it('reuses a personal reader without mutating its configuration', async () => {
+    http.mockResolvedValueOnce(json(personal))
+    await expect(
+      ensureFeedSubscription(automatic, grant, signal)
+    ).resolves.toEqual(personal)
+    expect(http.mock.calls.map(([url, opts]) => [url, opts.method])).toEqual([
+      [path, 'GET'],
+    ])
+  })
+  it.each([config.topic, 'projects/demo-project/topics/other'])(
+    'verifies the winner of concurrent creation: %s',
+    async (topic) => {
+      http
+        .mockResolvedValueOnce(json({}, 404))
+        .mockResolvedValueOnce(json({}, 409))
+        .mockResolvedValueOnce(json({ topic }))
+      const result = ensureFeedSubscription(automatic, grant, signal)
+      if (topic === config.topic)
+        await expect(result).resolves.toEqual(personal)
+      else await expect(result).rejects.toThrow('not attached')
+      expect(http.mock.calls.map(([url, opts]) => [url, opts.method])).toEqual([
+        [path, 'GET'],
+        [path, 'PUT'],
+        [path, 'GET'],
+      ])
+    }
+  )
+  it.each([403, 401, 500])(
+    'does not attempt creation after GET %i',
+    async (status) => {
+      http.mockResolvedValueOnce(json({}, status))
+      await expect(
+        ensureFeedSubscription(automatic, grant, signal)
+      ).rejects.toThrow(String(status))
+      expect(http).toHaveBeenCalledTimes(1)
+    }
+  )
+  it('does not create a missing override or expose another user’s feed automatically', async () => {
+    http.mockResolvedValueOnce(json({}, 404))
+    await expect(
+      ensureFeedSubscription(
+        personal,
+        { ...grant, email: 'other@example.org' },
+        signal
+      )
+    ).rejects.toThrow('404')
+    expect(http).toHaveBeenCalledTimes(1)
+  })
+  it('reports the IAM permissions needed to create a personal subscription', async () => {
+    http
+      .mockResolvedValueOnce(json({}, 404))
+      .mockResolvedValueOnce(json({}, 403))
+    await expect(
+      ensureFeedSubscription(automatic, grant, signal)
+    ).rejects.toThrow('pubsub.topics.attachSubscription')
+    expect(http).toHaveBeenCalledTimes(2)
   })
   it('records before acknowledging, deduplicates deliveries, separates readers', async () => {
     const key = historyKey(config, grant.email)

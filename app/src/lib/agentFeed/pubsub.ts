@@ -35,12 +35,22 @@ function resourcePath(value: string, kind: 'topics' | 'subscriptions') {
   return value.split('/').map(encodeURIComponent).join('/')
 }
 
+/** A blank subscription is an intent to use the verified Google user's personal reader. */
 export function validateConfig(config: FeedConfig): FeedConfig {
   const topic = config.topic.trim(),
     subscription = config.subscription.trim()
   resourcePath(topic, 'topics')
-  resourcePath(subscription, 'subscriptions')
+  if (subscription) resourcePath(subscription, 'subscriptions')
   return { topic, subscription }
+}
+
+class PubSubError extends Error {
+  constructor(
+    readonly status: number,
+    hint: string
+  ) {
+    super('Pub/Sub returned ' + status + '. ' + hint)
+  }
 }
 
 /** Only send bearer credentials to the fixed Google endpoint, never to a user-configured URL. */
@@ -48,12 +58,13 @@ async function request<T>(
   path: string,
   grant: FeedGrant,
   signal: AbortSignal,
-  body?: unknown
+  body?: unknown,
+  method = body === undefined ? 'GET' : 'POST'
 ): Promise<T> {
   if (Date.now() >= grant.expiresAt - 5000)
     throw new Error('Google authorization expired. Connect again.')
   const response = await fetch('https://pubsub.googleapis.com/v1/' + path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: {
       Authorization: 'Bearer ' + grant.accessToken,
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -71,24 +82,68 @@ async function request<T>(
           : response.status === 401
             ? 'Connect again to sign in.'
             : 'Check your connection and try again.'
-    throw new Error('Pub/Sub returned ' + response.status + '. ' + hint)
+    throw new PubSubError(response.status, hint)
   }
   return response.json()
 }
 
-/** A mismatched or push/export subscription must not be consumed by the reader. */
-export async function verifySubscription(
-  config: FeedConfig,
+interface SubscriptionMetadata {
+  topic: string
+  pushConfig?: { pushEndpoint?: string }
+  bigqueryConfig?: unknown
+  cloudStorageConfig?: unknown
+  detached?: boolean
+}
+
+/** Only the personal name may be provisioned. Explicit custom subscriptions are never created or changed. */
+export async function ensureFeedSubscription(
+  settings: FeedConfig,
   grant: FeedGrant,
   signal: AbortSignal
-) {
-  const sub = await request<{
-    topic: string
-    pushConfig?: { pushEndpoint?: string }
-    bigqueryConfig?: unknown
-    cloudStorageConfig?: unknown
-    detached?: boolean
-  }>(resourcePath(config.subscription, 'subscriptions'), grant, signal)
+): Promise<FeedConfig> {
+  const { topic, subscription } = validateConfig(settings)
+  const project = topic.split('/')[1]
+  const user = grant.email.split('@')[0].toLowerCase()
+  const personal = 'projects/' + project + '/subscriptions/runme-' + user
+  const config = { topic, subscription: subscription || personal }
+  const path = resourcePath(config.subscription, 'subscriptions')
+  const get = () => request<SubscriptionMetadata>(path, grant, signal)
+  let sub: SubscriptionMetadata
+  try {
+    sub = await get()
+  } catch (e) {
+    if (
+      !(e instanceof PubSubError && e.status === 404) ||
+      config.subscription !== personal
+    )
+      throw e
+    signal.throwIfAborted()
+    try {
+      sub = await request<SubscriptionMetadata>(
+        path,
+        grant,
+        signal,
+        {
+          topic,
+          messageRetentionDuration: '86400s',
+          expirationPolicy: { ttl: '86400s' },
+        },
+        'PUT'
+      )
+    } catch (createError) {
+      if (createError instanceof PubSubError && createError.status === 403) {
+        throw new Error(
+          'Cannot create ' +
+            config.subscription +
+            '. Creating a reader requires pubsub.subscriptions.create on the project and pubsub.topics.attachSubscription on the topic.'
+        )
+      }
+      // Another tab can create this name after our GET. Read and validate the winner.
+      if (!(createError instanceof PubSubError && createError.status === 409))
+        throw createError
+      sub = await get()
+    }
+  }
   if (sub.topic !== config.topic)
     throw new Error(
       'This subscription is not attached to the configured topic.'
@@ -100,6 +155,7 @@ export async function verifySubscription(
     sub.cloudStorageConfig
   )
     throw new Error('Use an attached pull subscription dedicated to this feed.')
+  return config
 }
 
 function field(value: unknown, limit = 300): string | undefined {
