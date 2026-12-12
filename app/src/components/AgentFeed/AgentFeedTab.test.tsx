@@ -6,13 +6,14 @@ import {
   waitFor,
   cleanup,
 } from '@testing-library/react'
+import { useState, useEffect } from 'react'
+import { settingsUri } from '../../lib/agentFeed/conversations'
+import { WORKSPACE_DOCUMENT_FOCUS_EVENT } from '../../lib/workspaceDocuments/workspaceDocumentController'
+import { AgentFeedTab } from './feedOutlet'
 import { afterEach, expect, it, vi } from 'vitest'
 import { tourUiController } from '../../lib/tourUiController'
 import { AgentFeedHost } from './AgentFeedTab'
-import {
-  SidePanelProvider,
-  useSidePanel,
-} from '../../contexts/SidePanelContext'
+import { SidePanelProvider } from '../../contexts/SidePanelContext'
 import { googleClientManager } from '../../lib/googleClientManager'
 import { PUBSUB_SCOPE } from '../../lib/agentFeed/authorization'
 vi.mock('../../contexts/GoogleAuthContext', () => ({
@@ -37,12 +38,16 @@ afterEach(() => {
   localStorage.clear()
 })
 
-// Simulate the two rail navigation actions against the same mounted reader.
-function ViewControls() {
-  const { setAgentFeedView } = useSidePanel()
-  return (
-    <button onClick={() => setAgentFeedView('settings')}>Rail Settings</button>
-  )
+// The real workspace registers only the selected document outlet.
+function WorkspaceSlot() {
+  const [uri, setUri] = useState('')
+  useEffect(() => {
+    const focus = (e: Event) => setUri((e as CustomEvent).detail.uri)
+    window.addEventListener(WORKSPACE_DOCUMENT_FOCUS_EVENT, focus)
+    return () =>
+      window.removeEventListener(WORKSPACE_DOCUMENT_FOCUS_EVENT, focus)
+  }, [])
+  return <AgentFeedTab uri={uri} selected={uri === settingsUri} />
 }
 
 it.each([true, false])(
@@ -103,7 +108,7 @@ it.each([true, false])(
     tourUiController.setActivePanel('agent-feed')
     render(
       <SidePanelProvider>
-        <ViewControls />
+        <WorkspaceSlot />
         <AgentFeedHost />
       </SidePanelProvider>
     )
@@ -111,7 +116,9 @@ it.each([true, false])(
       screen.getByRole('heading', { name: 'No feed connected' })
     ).toBeTruthy()
     expect(screen.queryByLabelText('Topic')).toBeNull()
-    fireEvent.click(screen.getByText('Rail Settings'))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open agent feed settings' })
+    )
     expect(
       screen.getByRole('heading', { name: 'Settings & Configuration' })
     ).toBeTruthy()
@@ -135,10 +142,11 @@ it.each([true, false])(
     )
     expect(screen.queryByText('Update 0')).toBeNull()
     expect(screen.getByRole('button', { name: 'Compose' })).toBeTruthy()
-    fireEvent.click(screen.getByText('Rail Settings'))
-    expect(screen.queryByLabelText('Filter conversations')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Back to feed' }))
-    await screen.findByLabelText('Filter conversations')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open agent feed settings' })
+    )
+    expect(screen.getByLabelText('Filter conversations')).toBeTruthy()
+    expect(screen.getByText(/Connected · actual@example.org/)).toBeTruthy()
     expect(init).toHaveBeenCalledTimes(1)
     expect(init.mock.calls[0][0]).toMatchObject({
       client_id: 'shared-client',
@@ -199,6 +207,7 @@ it('configures and opens both views via WebMCP without connecting; Connect uses 
   await tools.ConfigureAgentFeed.execute(config)
   render(
     <SidePanelProvider>
+      <WorkspaceSlot />
       <AgentFeedHost />
     </SidePanelProvider>
   )
@@ -223,7 +232,9 @@ it('configures and opens both views via WebMCP without connecting; Connect uses 
     await tools.GetAgentFeed.execute({ includeMessages: true })
   )
   expect(status).toMatchObject({
-    view: 'feed',
+    view: 'settings',
+    directoryVisible: true,
+    settingsVisible: true,
     connected: { subscription: 'projects/dev-project/subscriptions/runme-me' },
     messages: [],
   })

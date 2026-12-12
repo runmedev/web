@@ -1,4 +1,4 @@
-import { isThreadUri } from '../../lib/agentFeed/conversations'
+import { isAgentDocumentUri } from '../../lib/agentFeed/conversations'
 import { CellPageMove, CellPageMoveContext } from './CellPageMove'
 import { openLinkedNotebookPage } from '../../lib/openLinkedNotebookPage'
 import { NotebookPageTabMenu } from './NotebookPageTabMenu'
@@ -4717,7 +4717,7 @@ function renderWorkspaceDocument({
     return <VersionInfoTab />
   }
 
-  if (isThreadUri(document.uri)) return <AgentFeedTab uri={document.uri} selected={isSelected} />
+  if (isAgentDocumentUri(document.uri)) return <AgentFeedTab uri={document.uri} selected={isSelected} />
 
   if (isRunnerStatusUri(document.uri)) {
     return <RunnerStatusTab />

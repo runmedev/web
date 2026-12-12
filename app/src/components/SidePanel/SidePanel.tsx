@@ -1,3 +1,4 @@
+import { openFeedSettings, type FeedView } from '../../lib/agentFeed/controls'
 import { AgentFeedHost } from '../AgentFeed/AgentFeedTab'
 import {
   ChatBubbleLeftIcon,
@@ -37,7 +38,7 @@ import {
 import { useGoogleAuth } from '../../contexts/GoogleAuthContext'
 import { useCurrentDoc } from '../../contexts/CurrentDocContext'
 import { useRunners } from '../../contexts/RunnersContext'
-import { useSidePanel, type AgentFeedView, type PanelKey } from '../../contexts/SidePanelContext'
+import { useSidePanel, type PanelKey } from '../../contexts/SidePanelContext'
 import { useCommentsPanel } from '../../contexts/CommentsPanelContext'
 import { useWorkspaceDocumentContext } from '../../contexts/WorkspaceDocumentContext'
 import {
@@ -252,7 +253,7 @@ export function SidePanelToolbar() {
   const vaultSnapshot = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot)
   const vaultUnlocked = vaultSnapshot.status === 'unlocked'
   const vaultStatus = vaultUnlocked ? 'Unlocked' : 'Locked'
-  const { activePanel, togglePanel, setPanel, agentFeedView, setAgentFeedView } = useSidePanel()
+  const { activePanel, togglePanel, setPanel } = useSidePanel()
   // Remember the selected view while the shared context marks the panel closed.
   const lastActivePanel = useRef<Exclude<PanelKey, null>>('explorer')
   useEffect(() => {
@@ -358,10 +359,10 @@ export function SidePanelToolbar() {
     await logoutGoogleDrive()
   }, [logoutGoogleDrive])
 
-  const openAgentFeed = (view: AgentFeedView) => {
+  const openAgentFeed = (view: FeedView) => {
     setRailContextMenu(null)
-    setAgentFeedView(view)
-    if (view === 'feed' && activePanel === 'agent-feed' && agentFeedView === 'feed') togglePanel('agent-feed')
+    if (view === 'settings') openFeedSettings()
+    else if (activePanel === 'agent-feed') togglePanel('agent-feed')
     else setPanel('agent-feed')
   }
 

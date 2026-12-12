@@ -68,7 +68,11 @@ const loginWithRedirectMock = vi.fn(async () => {})
 const logoutMock = vi.fn()
 const togglePanelMock = vi.fn()
 const setPanelMock=vi.fn()
-const setAgentFeedViewMock = vi.fn()
+vi.mock('../../lib/agentFeed/controls', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/agentFeed/controls')>()),
+  openFeedSettings: vi.fn(),
+}))
+import { openFeedSettings } from '../../lib/agentFeed/controls'
 const toggleCommentsPanelMock = vi.fn()
 const setCurrentDocMock = vi.fn()
 const showDocumentMock = vi.fn()
@@ -87,8 +91,6 @@ vi.mock('../../contexts/SidePanelContext', () => ({
     activePanel: activePanelState,
     togglePanel: togglePanelMock,
     setPanel:setPanelMock,
-    agentFeedView:"feed",
-    setAgentFeedView: setAgentFeedViewMock,
   }),
 }))
 
@@ -184,6 +186,8 @@ describe('SidePanelToolbar drive status button', () => {
     loginWithRedirectMock.mockClear()
     logoutMock.mockClear()
     togglePanelMock.mockClear()
+    setPanelMock.mockClear()
+    vi.mocked(openFeedSettings).mockClear()
     toggleCommentsPanelMock.mockClear()
     setCurrentDocMock.mockClear()
     showDocumentMock.mockClear()
@@ -599,12 +603,12 @@ describe('SidePanelToolbar drive status button', () => {
     else fireEvent.keyDown(feed, {key: 'F10', shiftKey: true})
     expect(showDocumentMock).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('menuitem', {name: 'Settings'}))
-    expect(setAgentFeedViewMock).toHaveBeenLastCalledWith('settings')
-    expect(setPanelMock).toHaveBeenCalledWith('agent-feed')
+    expect(openFeedSettings).toHaveBeenCalledOnce()
+    expect(setPanelMock).not.toHaveBeenCalled()
     expect(setCurrentDocMock).not.toHaveBeenCalled()
     expect(screen.queryByRole('menuitem', {name: 'Settings'})).toBeNull()
     fireEvent.click(feed)
-    expect(setAgentFeedViewMock).toHaveBeenLastCalledWith('feed')
+    expect(setPanelMock).toHaveBeenCalledWith('agent-feed')
   })
 
   it('opens the runner status document from the toolbar', () => {

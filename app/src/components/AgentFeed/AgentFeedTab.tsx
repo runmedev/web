@@ -16,6 +16,9 @@ import {
 import {
   clientFor,
   rootUri,
+  settingsUri,
+  settingsTitle,
+  isThreadUri,
   resolveAddress,
   threadUri,
   type ConversationEvent,
@@ -26,6 +29,7 @@ import {
   showFeed,
 } from '../../lib/agentFeed/controls'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { FeedSettingsButton } from './FeedSettingsButton'
 import { RssIcon } from '@heroicons/react/24/outline'
 import { useSidePanel } from '../../contexts/SidePanelContext'
 import { useGoogleAuth } from '../../contexts/GoogleAuthContext'
@@ -58,12 +62,9 @@ export function AgentFeedHost() {
 type Connection = { config: FeedConfig; grant: FeedGrant; scope: string }
 function FeedReader({ loginHint }: { loginHint: string | null }) {
   const outlet = useFeedOutlet(),
-    uri = outlet?.uri ?? ''
-  const {
-    activePanel,
-    agentFeedView: view,
-    setAgentFeedView: showView,
-  } = useSidePanel()
+    settingsVisible = outlet?.uri === settingsUri,
+    uri = outlet && isThreadUri(outlet.uri) ? outlet.uri : ''
+  const { activePanel, setPanel } = useSidePanel()
   const selected = activePanel === 'agent-feed'
   const [settings, setSettings] = useState(readFeedSettings)
   const [connection, setConnection] = useState<Connection | null>(null)
@@ -92,7 +93,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     []
   )
   useEffect(() => {
-    if (!selected || view !== 'settings' || ready) return
+    if (!settingsVisible || ready) return
     let current = true
     loadGoogleIdentity().then(
       () => {
@@ -105,10 +106,9 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     return () => {
       current = false
     }
-  }, [selected, view, ready, retrySdk])
+  }, [settingsVisible, ready, retrySdk])
 
-  const shouldPull =
-    listening && ((selected && view === 'feed') || !!outlet || sending)
+  const shouldPull = listening && (selected || !!uri || sending)
   useEffect(() => {
     if (!shouldPull || !connection) return
     const { config, grant } = connection,
@@ -152,9 +152,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
       prepare: (uri, to, text) => {
         if (
           !connection ||
-          (uri === rootUri
-            ? !selected || view !== 'feed'
-            : uri !== outlet?.uri) ||
+          (uri === rootUri ? !selected : uri !== outlet?.uri) ||
           publishing.current
         )
           throw new Error('Open a connected, idle feed first.')
@@ -166,9 +164,9 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
           [uri]: { to, text, open: true, targetUri: target.uri },
         }))
       },
-      view,
+      settingsVisible,
       connected: connection?.config ?? null,
-      listening,
+      listening: !!connection && shouldPull,
       posts,
       error,
       configure: (next) => {
@@ -216,7 +214,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
       controller.signal.throwIfAborted()
       setConnection({ config, grant, scope })
       setListening(true)
-      showView('feed')
+      setPanel('agent-feed')
       return config
     } catch (e) {
       if (!controller.signal.aborted) setError(String(e))
@@ -396,36 +394,27 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
         send={(to, text) => send(uri, to, text)}
       />
     )
-  const settingsOrEmpty = (
+  const settingsPage = (
     <section
-      id="agent-directory-form"
-      className="h-full overflow-auto bg-nb-surface text-nb-text"
-      aria-label="Agent feed"
+      id="agent-settings-page"
+      aria-label="Agent feed settings"
+      className="h-full overflow-auto bg-nb-bg text-nb-text"
     >
-      <div id="agent-feed-column" className="p-2">
-        <header className="mb-5 border-b border-slate-200 pb-4">
-          <p className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-600">
-            <RssIcon className="h-4 w-4" /> Google Cloud Pub/Sub
+      <div
+        id="agent-feed-column"
+        className="mx-auto max-w-3xl space-y-4 p-5 sm:p-7"
+      >
+        <header>
+          <p className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-nb-text-muted">
+            <RssIcon className="h-4 w-4" /> Agent feed
           </p>
-          <h1 className="text-base font-semibold">
-            {view === 'settings' ? 'Settings & Configuration' : 'Agents'}
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            {view === 'settings'
-              ? 'Manage the Google Pub/Sub connection for your agent feed.'
-              : 'Browse conversations grouped by executor.'}
+          <h1 className="text-2xl font-semibold">{settingsTitle}</h1>
+          <p className="mt-1 text-sm text-nb-text-muted">
+            Manage the Google Pub/Sub connection for your Agents sidebar and
+            conversations.
           </p>
         </header>
-        {view === 'settings' && (
-          <button
-            type="button"
-            className={button + ' mb-4'}
-            onClick={() => showView('feed')}
-          >
-            Back to feed
-          </button>
-        )}
-        {view === 'settings' && !connection ? (
+        {!connection ? (
           <form
             className="space-y-3 rounded-nb-sm border border-nb-border p-3"
             onSubmit={(e) => {
@@ -520,24 +509,6 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
               change.
             </p>
           </form>
-        ) : !connection ? (
-          <section
-            aria-label="Feed timeline"
-            className="rounded-lg border border-slate-200 bg-white p-5"
-          >
-            <h2 className="font-semibold">No feed connected</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Right-click the Agent feed button in the left rail and choose
-              Settings to connect. With a keyboard, focus the button and press
-              Shift+F10.
-            </p>
-            <button
-              className={button + ' mt-3'}
-              onClick={() => void showFeed('settings')}
-            >
-              Open settings
-            </button>
-          </section>
         ) : (
           <>
             <section
@@ -545,12 +516,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
               className="mb-4 rounded-lg border border-slate-200 bg-white p-4 text-sm"
             >
               <p className="font-semibold">
-                {view === 'settings'
-                  ? 'Connected'
-                  : listening
-                    ? 'Listening'
-                    : 'Paused'}{' '}
-                · {connection.grant.email}
+                Connected · {connection.grant.email}
               </p>
               <p className="mt-1 break-all text-slate-600">
                 {connection.config.topic}
@@ -591,11 +557,34 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
         hidden={!selected}
         className="h-full min-h-0 w-full"
       >
-        {connection && view === 'feed' ? panel(rootUri) : settingsOrEmpty}
+        {connection ? (
+          panel(rootUri)
+        ) : (
+          <section id="agent-directory-empty" className="p-2 text-nb-text">
+            <header className="flex items-center justify-between">
+              <h2 className="text-base font-semibold">Agents</h2>
+              <FeedSettingsButton />
+            </header>
+            <h3 className="mt-4 font-semibold">No feed connected</h3>
+            <p className="mt-1 text-sm text-nb-text-muted">
+              Open Settings &amp; Configuration to connect a dedicated Pub/Sub
+              subscription.
+            </p>
+            <button
+              type="button"
+              className={button + ' mt-3'}
+              onClick={() => void showFeed('settings')}
+            >
+              Open settings
+            </button>
+          </section>
+        )}
       </aside>
       {outlet &&
         createPortal(
-          connection ? (
+          settingsVisible ? (
+            settingsPage
+          ) : connection ? (
             panel(outlet.uri)
           ) : (
             <section aria-label="Agent conversation" className="p-5 text-sm">

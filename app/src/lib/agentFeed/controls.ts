@@ -1,4 +1,6 @@
+import { tourUiController } from '../tourUiController'
 import { showWorkspaceDocument } from '../workspaceDocuments/workspaceDocumentController'
+import { settingsTitle, settingsUri } from './conversations'
 import {
   CONFIG_KEY,
   type FeedConfig,
@@ -8,7 +10,7 @@ import {
 
 export type FeedView = 'settings' | 'feed'
 type Reader = {
-  view: FeedView
+  settingsVisible: boolean
   selected: boolean
   active: boolean
   uri: string
@@ -24,7 +26,6 @@ type Reader = {
   disconnect: () => void
 }
 let reader: Reader | undefined
-let setView: ((view: FeedView) => void) | undefined
 const changes = new EventTarget()
 
 /** Only resource names survive reload. The grant, pending reply and OAuth identity never cross this bridge. */
@@ -38,12 +39,9 @@ export function readFeedSettings(): FeedConfig {
   }
 }
 
-/** The workspace provider owns navigation even when no reader tab is mounted. */
-export function bindFeedNavigation(set: (view: FeedView) => void) {
-  setView = set
-  return () => {
-    if (setView === set) setView = undefined
-  }
+// All settings entry points focus the same regular workspace document.
+export function openFeedSettings() {
+  showWorkspaceDocument(settingsUri, { title: settingsTitle })
 }
 
 /** React publishes the committed view and the same actions as the controls after each render. */
@@ -58,19 +56,18 @@ export function bindFeedReader(next: Reader) {
 export function getFeedStatus(includeMessages = false) {
   return {
     config: reader?.settings ?? readFeedSettings(),
-    view: reader?.selected
-      ? reader.view
-      : reader?.active
-        ? 'conversation'
-        : null,
+    view: reader?.settingsVisible
+      ? 'settings'
+      : reader?.selected
+        ? 'feed'
+        : reader?.uri
+          ? 'conversation'
+          : null,
+    directoryVisible: !!reader?.selected,
+    settingsVisible: !!reader?.settingsVisible,
     conversationUri: reader?.uri || null,
     connected: reader?.connected ?? null,
-    listening: !!(
-      reader?.connected &&
-      reader.active &&
-      (reader.view === 'feed' || !!reader.uri) &&
-      reader.listening
-    ),
+    listening: !!reader?.listening,
     error: reader?.error || null,
     ...(includeMessages ? { messages: reader?.posts ?? [] } : {}),
   }
@@ -86,28 +83,31 @@ export function configureFeed(config: FeedConfig) {
 
 /** Resolve only after React displays the requested workspace view, not just after dispatch. */
 export async function showFeed(view: FeedView) {
-  if (!setView) throw new Error('Feed workspace is not ready.')
-  setView(view)
-  if (!reader?.selected || reader.view !== view) {
+  if (view === 'settings') openFeedSettings()
+  else tourUiController.setActivePanel('agent-feed')
+  const visible = () =>
+    view === 'settings' ? reader?.settingsVisible : reader?.selected
+  if (!visible()) {
     await new Promise<void>((resolve, reject) => {
       const done = () => {
         changes.removeEventListener('render', onRender)
         clearTimeout(timer)
       }
       const onRender = () => {
-        if (reader?.selected && reader.view === view) {
+        if (visible()) {
           done()
           resolve()
         }
       }
       const timer = setTimeout(() => {
         done()
-        reject(new Error('Agents panel did not open.'))
+        reject(new Error('Requested feed view did not open.'))
       }, 10000)
       changes.addEventListener('render', onRender)
+      onRender()
     })
   }
-  return getFeedStatus()
+  return { ...getFeedStatus(), view }
 }
 
 /** Reuse the mounted reader; never start a separate pull loop from a tool. */

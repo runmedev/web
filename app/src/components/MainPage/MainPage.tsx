@@ -3,7 +3,7 @@ import {
   DriveReportLinkStatus,
   GoogleReportPreview,
 } from '../DriveCollections/DriveCollections'
-import { isThreadUri } from '../../lib/agentFeed/conversations'
+import { isAgentDocumentUri } from '../../lib/agentFeed/conversations'
 import {
   WORKSPACE_DOCUMENT_FOCUS_EVENT,
   type WorkspaceDocumentFocusEventDetail,
@@ -38,7 +38,7 @@ export default function MainPage() {
     if (!nativeReport && !showCollectionScreen) return
     const onFocus = (event: Event) => {
       if (
-        isThreadUri(
+        isAgentDocumentUri(
           (event as CustomEvent<WorkspaceDocumentFocusEventDetail>).detail?.uri
         )
       )

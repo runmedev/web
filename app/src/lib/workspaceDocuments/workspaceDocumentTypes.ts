@@ -1,4 +1,4 @@
-import { isThreadUri, rootUri } from '../agentFeed/conversations'
+import { isAgentDocumentUri, rootUri, settingsUri, settingsTitle } from '../agentFeed/conversations'
 import { isExcalidrawDocumentMetadata } from '../../storage/excalidraw'
 import { isRemoteMarkdownUri } from '../documentation'
 import type { NotebookTabState } from '../notebookDataController'
@@ -174,7 +174,7 @@ export function isDocumentationDocumentUri(
 
 export function isRestorableWorkspaceDocument(uri: string): boolean {
   return (
-    isThreadUri(uri) ||
+    isAgentDocumentUri(uri) ||
     isNotebookDocumentUri(uri) ||
     !!parseNotebookPageUri(uri) ||
     isOperationLogSuggestionDocumentUri(uri) ||
@@ -196,6 +196,7 @@ export function deriveWorkspaceDocumentTitle(uri: string): string {
   if (isVersionInfoUri(documentUri)) {
     return 'Version Information'
   }
+  if (documentUri === settingsUri) return settingsTitle
   if (documentUri === AGENT_FEED_DOCUMENT_URI) return 'Agent feed'
   if (isRunnerStatusUri(documentUri)) {
     return 'Notebook Runner Status'

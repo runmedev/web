@@ -9,7 +9,7 @@ import {
   showFeed,
 } from './controls'
 import { listDirectory, readEntries } from './conversationStore'
-import { address, resolveAddress, rootUri } from './conversations'
+import { address, clientFor, resolveAddress, rootUri } from './conversations'
 
 /** Direct WebMCP commands keep config, navigation, and consent separate. No tool sends replies. */
 export function agentFeedTools(): RegisteredAppTool[] {
@@ -23,7 +23,7 @@ export function agentFeedTools(): RegisteredAppTool[] {
       name: 'ShowAgentFeed',
       title: 'Show agent feed',
       description:
-        'Reveal the agent directory or its settings in the left sidebar without changing the selected document. Does not authorize or connect a disconnected feed.',
+        'Reveal the Agents sidebar without changing the selected document, or open/focus the Settings & Configuration workspace tab. Does not authorize or connect a disconnected feed.',
       inputSchema: schema({
         view: { type: 'string', enum: ['feed', 'settings'] },
       }),
@@ -44,7 +44,8 @@ export function agentFeedTools(): RegisteredAppTool[] {
       execute: async ({ query = '' }) => {
         if (typeof query !== 'string')
           throw new Error('Expected a search string.')
-        const rows = await listDirectory(connectedFeedReader().scope!)
+        const reader = connectedFeedReader()
+        const rows = await listDirectory(reader.scope!)
         return JSON.stringify(
           rows
             .map((r) => ({
@@ -53,6 +54,7 @@ export function agentFeedTools(): RegisteredAppTool[] {
               executor: r.executor,
               thread: r.thread,
               unread: r.unread,
+              writable: !!clientFor(reader.connected!.topic, r.executor),
             }))
             .filter((r) =>
               (r.address + ' ' + r.executor + ' ' + r.thread)

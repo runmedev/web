@@ -199,21 +199,96 @@ try {
   const selectedTab = () =>
     page.getByRole('tab', { selected: true }).innerText()
   const initialTab = await selectedTab()
-  const rail = page.getByRole('button', { name: 'Open agent feed' })
+  const rail = page.getByRole('button', {
+    name: 'Open agent feed',
+    exact: true,
+  })
   await rail.click()
   const sidebar = page.locator('#sidepanel-column #agents-panel')
   await sidebar.getByText('No feed connected').waitFor()
   assert.equal(await selectedTab(), initialTab)
   await rail.click()
   await sidebar.waitFor({ state: 'hidden' })
+  await rail.click()
+  const gear = sidebar.getByRole('button', { name: 'Open agent feed settings' })
+  await gear.click()
+  const settingsTab = page.getByRole('tab', {
+    name: 'Settings & Configuration',
+    exact: true,
+  })
+  const settingsPage = page.locator('#notebook-pane #agent-settings-page')
+  await settingsPage.getByLabel('Topic', { exact: true }).waitFor()
+  assert.equal(await settingsTab.getAttribute('aria-selected'), 'true')
   await call('ShowAgentFeed', { view: 'settings' })
-  assert.equal(await selectedTab(), initialTab)
+  assert.equal(await settingsTab.count(), 1)
+  assert.equal(await sidebar.getByLabel('Topic', { exact: true }).count(), 0)
+  await page.evaluate(
+    (key) =>
+      sessionStorage.setItem(
+        key,
+        JSON.stringify([
+          {
+            id: 'archived-item',
+            time: '2026-12-10T00:00:00Z',
+            text: JSON.stringify({
+              method: 'thread/status/changed',
+              params: { threadId: 'old-thread' },
+            }),
+          },
+        ])
+      ),
+    'runme.agentFeed.history.v1:' +
+      JSON.stringify([
+        'fixture@example.org',
+        topic,
+        'projects/fixture-dev/subscriptions/runme-fixture',
+      ])
+  )
   await connect()
-  assert.equal(await selectedTab(), initialTab)
+  await sidebar.getByLabel('Filter conversations').waitFor()
+  assert.equal(await settingsTab.getAttribute('aria-selected'), 'true')
   page.on('pageerror', (e) => console.error('Page error', e.message))
   const feed = page.locator('#notebook-pane #agent-conversation')
   await sidebar.getByRole('button', { name: /@orca\/dad-joke/ }).waitFor()
+  const archived = sidebar.getByRole('button', {
+    name: '@Unknown executor/old-thread',
+    exact: true,
+  })
+  await archived.click()
+  await feed.getByText(/history has no executor ID/).waitFor()
+  assert.equal(
+    await feed.getByRole('button', { name: 'Send message' }).count(),
+    0
+  )
+  await sidebar.getByRole('button', { name: 'Compose', exact: true }).click()
+  assert.equal(
+    await sidebar.getByLabel('To', { exact: true }).inputValue(),
+    '@orca'
+  )
+  await sidebar.getByRole('button', { name: 'Minimize' }).click()
+  await feed.getByRole('button', { name: 'New thread on @orca' }).click()
+  assert.equal(
+    await feed.getByLabel('To', { exact: true }).inputValue(),
+    '@orca'
+  )
+  assert.equal(published.length, 0)
   await sidebar.getByLabel('Filter conversations').fill('joke')
+  await gear.click()
+  await settingsPage
+    .getByRole('heading', { name: 'Settings & Configuration' })
+    .waitFor()
+  assert.equal(
+    await sidebar.getByLabel('Filter conversations').inputValue(),
+    'joke'
+  )
+  assert.equal(await settingsTab.count(), 1)
+  const output = 'test/browser/test-output/agent-conversations'
+  await mkdir(output, { recursive: true })
+  await page.screenshot({ path: output + '/settings.png' })
+  await page
+    .getByRole('button', { name: 'Close Settings & Configuration' })
+    .click()
+  assert.equal(await settingsTab.count(), 0)
   assert.equal(
     await sidebar.getByRole('button', { name: /@orca\/operations/ }).count(),
     0
@@ -309,8 +384,14 @@ try {
       .inputValue(),
     'Reject this fixture'
   )
+  await gear.click()
+  await settingsPage
+    .getByRole('heading', { name: 'Settings & Configuration' })
+    .waitFor()
   await page.reload()
   await ready()
+  await settingsTab.waitFor()
+  assert.equal(await settingsTab.count(), 1)
   if (process.env.EXPECTED_RELEASE)
     assert.equal(
       await page.evaluate(
@@ -340,8 +421,6 @@ try {
     1
   )
   await call('ShowAgentFeed', { view: 'feed' })
-  const output = 'test/browser/test-output/agent-conversations'
-  await mkdir(output, { recursive: true })
   await page.screenshot({ path: output + '/directory.png' })
   assert.equal(published.length, 4)
   console.log(

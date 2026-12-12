@@ -1,3 +1,4 @@
+import { isAgentDocumentUri } from '../lib/agentFeed/conversations'
 import { tourUiController } from '../lib/tourUiController'
 import { openLinkedNotebookPage } from '../lib/openLinkedNotebookPage'
 import { useEffect } from 'react'
@@ -58,6 +59,7 @@ export function CurrentDocInitializer() {
       return
     }
     if (
+      isAgentDocumentUri(docParam) ||
       isRunnerStatusUri(docParam) ||
       isRunnerKernelsUri(docParam) ||
       isDriveSyncStatusUri(docParam) ||

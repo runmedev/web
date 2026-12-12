@@ -148,10 +148,15 @@ export interface Conversation {
   unread: number
 }
 export const rootUri = 'app://agent-feed'
+export const settingsUri = rootUri + '/settings'
+export const settingsTitle = 'Settings & Configuration'
 export const threadUri = (scope: string, executor: string, thread: string) =>
   rootUri + '/' + [scope, executor, thread].map(encodeURIComponent).join('/')
 export const isThreadUri = (uri: string | null | undefined) =>
   !!uri && /^app:\/\/agent-feed\/[^/]+\/[^/]+\/[^/]+$/.test(uri)
+/** Settings and threads are workspace documents; the directory is only a sidebar. */
+export const isAgentDocumentUri = (uri: string | null | undefined) =>
+  uri === settingsUri || isThreadUri(uri)
 export function address(row: Conversation, directory: Conversation[]) {
   const alias = row.localAlias || row.alias || row.thread
   const unique = !directory.some(

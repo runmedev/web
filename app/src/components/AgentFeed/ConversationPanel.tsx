@@ -1,3 +1,4 @@
+import { FeedSettingsButton } from './FeedSettingsButton'
 import { AgentDirectory } from './AgentDirectory'
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -113,7 +114,11 @@ export function ConversationPanel({
     .filter((r) => !r.thread)
     .sort((a, b) => exeName(a.executor).localeCompare(exeName(b.executor)))
   const writable = executors.filter((r) => clientFor(topic, r.executor))
-  const defaultThread = current ?? directory.find((r) => r.uri === activeUri)
+  // The directory starts a fresh draft, so only inherit a writable selection.
+  // Inside a read-only thread never silently redirect the user's reply.
+  const defaultThread =
+    current ??
+    directory.find((r) => r.uri === activeUri && clientFor(topic, r.executor))
   const target = defaultThread
     ? address(defaultThread, directory)
     : writable.length === 1
@@ -126,6 +131,13 @@ export function ConversationPanel({
   } catch {
     /* Display a local validation hint below. */
   }
+  const readOnlyReason = (row: Conversation) =>
+    row.executor === UNATTRIBUTED
+      ? 'Read only: this history has no executor ID, so Runme cannot route a reply to this thread.'
+      : 'Read only: ' +
+        address(row, directory).split('/')[0] +
+        ' has no sending route on this topic.'
+  const readOnly = current && !clientFor(topic, current.executor)
   const moved = d.targetUri && d.targetUri !== recipient?.uri
   const canSend = recipient && !moved && !!clientFor(topic, recipient.executor)
   useEffect(() => {
@@ -178,6 +190,7 @@ export function ConversationPanel({
             <button className="underline" disabled={busy} onClick={pause}>
               {listening ? 'Pause' : 'Resume'}
             </button>
+            {tree && <FeedSettingsButton />}
             {!tree && (
               <button
                 className="underline"
@@ -349,7 +362,7 @@ export function ConversationPanel({
                   : !recipient
                     ? 'Choose a discovered address.'
                     : !canSend
-                      ? 'Read only: no sending route is configured for this executor.'
+                      ? readOnlyReason(recipient)
                       : recipient.thread
                         ? 'Send a turn to this thread.'
                         : 'Start a new thread on this executor.'}
@@ -369,6 +382,25 @@ export function ConversationPanel({
                 Minimize
               </button>
             </form>
+          ) : readOnly && (!draft || !canSend) ? (
+            <div id="read-only-thread-actions" className="space-y-2">
+              <p className="text-sm text-nb-text-muted">
+                {readOnlyReason(current)}
+              </p>
+              {writable.map((row) => (
+                <button
+                  key={row.uri}
+                  type="button"
+                  className={secondary}
+                  disabled={busy}
+                  onClick={() =>
+                    change({ ...d, to: address(row, directory), open: true })
+                  }
+                >
+                  New thread on {address(row, directory)}
+                </button>
+              ))}
+            </div>
           ) : (
             <button
               className={primary}
