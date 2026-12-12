@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { bindFeedReader, readFeedSettings } from '../../lib/agentFeed/controls'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { RssIcon } from '@heroicons/react/24/outline'
 import { useSidePanel } from '../../contexts/SidePanelContext'
 import { useGoogleAuth } from '../../contexts/GoogleAuthContext'
@@ -26,17 +27,6 @@ const primary =
 const input =
   'mt-1 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm'
 
-/** No cloud resource or feed is selected by default. Only resource names survive closing the tab. */
-function readSettings(): FeedConfig {
-  try {
-    return validateConfig(
-      JSON.parse(localStorage.getItem(CONFIG_KEY) ?? 'null')
-    )
-  } catch {
-    return { topic: '', subscription: '' }
-  }
-}
-
 export default function AgentFeedTab({ selected }: { selected: boolean }) {
   const { driveAccount } = useGoogleAuth()
   // Drop any in-memory feed identity when the surrounding Drive account changes.
@@ -60,7 +50,7 @@ function FeedReader({
   loginHint: string | null
 }) {
   const { agentFeedView: view, setAgentFeedView: showView } = useSidePanel()
-  const [settings, setSettings] = useState(readSettings)
+  const [settings, setSettings] = useState(readFeedSettings)
   const [connection, setConnection] = useState<Connection | null>(null)
   const [confirmed, setConfirmed] = useState(false)
   const [ready, setReady] = useState(false)
@@ -127,8 +117,37 @@ function FeedReader({
     }
   }, [connection, selected, view, listening])
 
-  async function connect() {
-    if (action.current) return
+  useLayoutEffect(() =>
+    bindFeedReader({
+      settings,
+      selected,
+      view,
+      connected: connection?.config ?? null,
+      listening,
+      posts,
+      error,
+      configure: (next) => {
+        if (connection || action.current)
+          throw new Error('Disconnect the feed before changing settings.')
+        localStorage.setItem(CONFIG_KEY, JSON.stringify(next))
+        setSettings(next)
+        setConfirmed(false)
+        setError('')
+      },
+      connect: () => connect(true),
+      disconnect: () => {
+        if (publishing.current || action.current || draft.trim())
+          throw new Error(
+            'Finish the pending feed action or reply before disconnecting.'
+          )
+        disconnect()
+      },
+    })
+  )
+
+  async function connect(dedicated: boolean): Promise<FeedConfig> {
+    if (connection) return connection.config
+    if (action.current) throw new Error('Feed connection is in progress.')
     const controller = new AbortController()
     action.current = controller
     setError('')
@@ -136,7 +155,7 @@ function FeedReader({
     setConnecting(true)
     try {
       const requested = validateConfig(settings)
-      if (!confirmed)
+      if (!dedicated)
         throw new Error('Confirm this is a dedicated pull subscription.')
       localStorage.setItem(CONFIG_KEY, JSON.stringify(requested))
       const grant = await authorizeFeed(loginHint)
@@ -151,8 +170,10 @@ function FeedReader({
       setConnection({ config, grant })
       setListening(true)
       showView('feed')
+      return config
     } catch (e) {
       if (!controller.signal.aborted) setError(String(e))
+      throw e
     } finally {
       if (!controller.signal.aborted) setConnecting(false)
       action.current = null
@@ -238,7 +259,9 @@ function FeedReader({
             className="space-y-4 rounded-lg border border-slate-200 bg-white p-5"
             onSubmit={(e) => {
               e.preventDefault()
-              void connect()
+              void connect(confirmed).catch(() => {
+                /* shown in the form */
+              })
             }}
           >
             <h2 className="font-semibold">Connect a feed</h2>
@@ -256,6 +279,22 @@ function FeedReader({
               />
             </label>
             <label className="block text-sm">
+              Subscription project
+              <input
+                className={input}
+                disabled={connecting}
+                placeholder="Defaults to topic project"
+                value={settings.subscriptionProject ?? ''}
+                onChange={(e) => {
+                  setSettings({
+                    ...settings,
+                    subscriptionProject: e.target.value,
+                  })
+                  setConfirmed(false)
+                }}
+              />
+            </label>
+            <label className="block text-sm">
               Pull subscription
               <input
                 className={input}
@@ -269,13 +308,13 @@ function FeedReader({
               />
             </label>
             <p className="text-sm text-slate-600">
-              Leave blank to use <code>runme-USERNAME</code> in the topic’s
-              project. On Connect, Runme uses the username from your signed-in
-              Google email and creates the subscription if it is missing. New
-              subscriptions expire after 24 hours of inactivity. To use an
-              existing dedicated subscription instead, enter its full name.
-              Reading acknowledges messages; never use an agent’s own
-              subscription.
+              Leave blank to use <code>runme-USERNAME</code> in the subscription
+              project (the topic’s project by default). On Connect, Runme uses
+              the username from your signed-in Google email and creates the
+              subscription if it is missing. New subscriptions expire after 24
+              hours of inactivity. To use an existing dedicated subscription
+              instead, enter its full name. Reading acknowledges messages; never
+              use an agent’s own subscription.
             </p>
             <label className="flex items-start gap-2 text-sm">
               <input

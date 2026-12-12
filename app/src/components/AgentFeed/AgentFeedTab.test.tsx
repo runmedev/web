@@ -150,3 +150,81 @@ it.each([true, false])(
     ).not.toContain('only-feed')
   }
 )
+
+it('configures and opens both views via WebMCP without connecting; Connect uses the same reader and requires confirmation', async () => {
+  const { agentFeedTools } = await import('../../lib/agentFeed/tools')
+  const tools = Object.fromEntries(agentFeedTools().map((t) => [t.name, t]))
+  const config = {
+    topic: 'projects/prod/topics/events',
+    subscription: '',
+    subscriptionProject: 'dev-project',
+  }
+  const http = vi.fn(
+    async (url: string) =>
+      new Response(
+        JSON.stringify(
+          url.endsWith('/userinfo')
+            ? { email: 'me@example.org', verified_email: true }
+            : url.endsWith('/subscriptions/runme-me')
+              ? { topic: config.topic }
+              : {}
+        )
+      )
+  )
+  vi.stubGlobal('fetch', http)
+  window.google = {
+    accounts: {
+      oauth2: {
+        initTokenClient: vi.fn((opts) => ({
+          callback: opts.callback,
+          requestAccessToken: () =>
+            opts.callback({
+              access_token: 'fixture',
+              expires_in: 3600,
+              scope: PUBSUB_SCOPE,
+            }),
+        })),
+      },
+    },
+  }
+  vi.spyOn(googleClientManager, 'getOAuthClient').mockReturnValue({
+    clientId: 'test',
+    authFlow: 'implicit',
+    authUxMode: 'popup',
+  })
+  await tools.ConfigureAgentFeed.execute(config)
+  render(
+    <SidePanelProvider>
+      <AgentFeedTab selected />
+    </SidePanelProvider>
+  )
+  await tools.ShowAgentFeed.execute({ view: 'settings' })
+  expect(
+    (screen.getByLabelText('Subscription project') as HTMLInputElement).value
+  ).toBe('dev-project')
+  await tools.ShowAgentFeed.execute({ view: 'feed' })
+  expect(screen.getByText('No feed connected')).toBeTruthy()
+  await expect(
+    tools.ConnectAgentFeed.execute({ dedicatedSubscriptionConfirmed: false })
+  ).rejects.toThrow('Confirm')
+  expect(http).not.toHaveBeenCalled()
+  const requestUserInteraction = vi.fn((fn) => fn())
+  await tools.ConnectAgentFeed.execute(
+    { dedicatedSubscriptionConfirmed: true },
+    { requestUserInteraction }
+  )
+  expect(requestUserInteraction).toHaveBeenCalledOnce()
+  await screen.findByText(/Listening/)
+  const status = JSON.parse(
+    await tools.GetAgentFeed.execute({ includeMessages: true })
+  )
+  expect(status).toMatchObject({
+    view: 'feed',
+    connected: { subscription: 'projects/dev-project/subscriptions/runme-me' },
+    messages: [],
+  })
+  expect(JSON.stringify(status)).not.toContain('fixture')
+  expect(() => tools.ConfigureAgentFeed.execute(config)).toThrow('Disconnect')
+  await tools.DisconnectAgentFeed.execute({})
+  await screen.findByText('Connect a feed')
+})

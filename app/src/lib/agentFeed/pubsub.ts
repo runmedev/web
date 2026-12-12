@@ -3,6 +3,7 @@ import type { FeedGrant } from './authorization'
 export interface FeedConfig {
   topic: string
   subscription: string
+  subscriptionProject?: string
 }
 export interface FeedPost {
   id: string
@@ -41,7 +42,22 @@ export function validateConfig(config: FeedConfig): FeedConfig {
     subscription = config.subscription.trim()
   resourcePath(topic, 'topics')
   if (subscription) resourcePath(subscription, 'subscriptions')
-  return { topic, subscription }
+  const subscriptionProject = config.subscriptionProject?.trim()
+  if (subscriptionProject && !/^[a-z0-9][a-z0-9-]*$/.test(subscriptionProject))
+    throw new Error('Expected a subscription project ID.')
+  if (
+    subscription &&
+    subscriptionProject &&
+    subscription.split('/')[1] !== subscriptionProject
+  )
+    throw new Error(
+      'The pull subscription must be in the specified subscription project.'
+    )
+  return {
+    topic,
+    subscription,
+    ...(subscriptionProject ? { subscriptionProject } : {}),
+  }
 }
 
 class PubSubError extends Error {
@@ -101,8 +117,8 @@ export async function ensureFeedSubscription(
   grant: FeedGrant,
   signal: AbortSignal
 ): Promise<FeedConfig> {
-  const { topic, subscription } = validateConfig(settings)
-  const project = topic.split('/')[1]
+  const { topic, subscription, subscriptionProject } = validateConfig(settings)
+  const project = subscriptionProject || (subscription || topic).split('/')[1]
   const user = grant.email.split('@')[0].toLowerCase()
   const personal = 'projects/' + project + '/subscriptions/runme-' + user
   const config = { topic, subscription: subscription || personal }

@@ -1,3 +1,4 @@
+import { browserModelContext } from '../lib/runtime/browserModelContext'
 import { cachedReleases, tryCachedReleases } from './cachedReleaseRecovery'
 import {
   type Active,
@@ -21,8 +22,8 @@ import {
   validateSelection,
   verifyCache,
 } from './control'
-import { loaderController } from './loaderController'
 import { hideLauncherPanel } from './launcherPanelVisibility'
+import { loaderController } from './loaderController'
 import { type ReleaseAttention, releaseAttention } from './releaseAttention'
 import { holdReleaseCache } from './releaseCacheLease'
 import { resolvePublishedRelease } from './releaseCatalog'
@@ -30,6 +31,7 @@ import { subscribeReleaseChanges } from './releaseChanges'
 import { ReleaseControlError } from './releaseDatabase'
 import { releaseDatabaseDiagnostics } from './releaseDiagnostics'
 import { readOwnerTarget } from './releasePreferences'
+import { releaseTools } from './releaseTools'
 import type { OfflineDownloadStatus, ReleaseRuntime } from './runtime'
 import { startupDiagnostics } from './startupDiagnostics'
 import { downloadRecoveryRelease } from './startupRecovery'
@@ -1064,6 +1066,20 @@ window.runmeVersions = {
   retry: async () => {
     await activateSelectedRelease()
   },
+}
+
+// Register independently of React so an old installed app can be updated without UI clicks.
+const modelContext = browserModelContext()
+if (modelContext) {
+  for (const tool of releaseTools(window.runmeVersions)) {
+    void Promise.resolve()
+      .then(() => modelContext.registerTool(tool))
+      .catch(() =>
+        diagnostics.record('release-webmcp-registration', 'failed', {
+          tool: tool.name,
+        })
+      )
+  }
 }
 
 /** Recover selection from the actual downloaded inventories, newest publication

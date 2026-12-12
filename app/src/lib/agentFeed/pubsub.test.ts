@@ -266,3 +266,32 @@ describe('Pub/Sub timeline', () => {
     expect(http).toHaveBeenCalledTimes(2)
   })
 })
+
+it.each([true, false])(
+  'recreates a verified personal reader in the requested cross-project subscription project (explicit: %s)',
+  async (explicit) => {
+    const sub = 'projects/reader-project/subscriptions/runme-reader'
+    http
+      .mockResolvedValueOnce(json({}, 404))
+      .mockResolvedValueOnce(json({ topic: config.topic }))
+    const settings = {
+      topic: config.topic,
+      subscriptionProject: 'reader-project',
+      subscription: explicit ? sub : '',
+    }
+    expect(await ensureFeedSubscription(settings, grant, signal)).toEqual({
+      topic: config.topic,
+      subscription: sub,
+    })
+    expect(http.mock.calls.map(([url, opts]) => [url, opts.method])).toEqual(
+      ['GET', 'PUT'].map((m) => ['https://pubsub.googleapis.com/v1/' + sub, m])
+    )
+    expect(() =>
+      validateConfig({
+        ...settings,
+        subscription: sub,
+        subscriptionProject: 'wrong-project',
+      })
+    ).toThrow('specified subscription project')
+  }
+)
