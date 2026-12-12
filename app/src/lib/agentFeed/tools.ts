@@ -172,15 +172,10 @@ export function agentFeedTools(): RegisteredAppTool[] {
       name: 'ConnectAgentFeed',
       title: 'Connect agent feed with Google',
       description:
-        'Connect the configured dedicated reader through Google OAuth and show the live directory. May create the personal subscription; reading acknowledges deliveries. Set dedicatedSubscriptionConfirmed only for an authorized dedicated reader. Google may require interactive sign-in or consent.',
-      inputSchema: schema(
-        { dedicatedSubscriptionConfirmed: { type: 'boolean', const: true } },
-        ['dedicatedSubscriptionConfirmed']
-      ),
+        'Connect the configured dedicated reader through Google OAuth and show the live directory. May create the personal subscription; reading acknowledges deliveries. Google may require interactive sign-in or consent.',
+      inputSchema: schema({}),
       annotations: mutates,
-      execute: async ({ dedicatedSubscriptionConfirmed }, options) => {
-        if (dedicatedSubscriptionConfirmed !== true)
-          throw new Error('Confirm a dedicated pull subscription first.')
+      execute: async (_, options) => {
         await showFeed('settings')
         if (activeFeedReader().connected)
           return JSON.stringify(await showFeed('feed'))
@@ -189,7 +184,7 @@ export function agentFeedTools(): RegisteredAppTool[] {
         const start = async () => {
           options?.signal?.throwIfAborted()
           if (validateCurrent() !== expected)
-            throw new Error('Feed settings changed; confirm this reader again.')
+            throw new Error('Feed settings changed; connect again.')
           return activeFeedReader().connect()
         }
         const config = options?.requestUserInteraction

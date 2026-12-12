@@ -129,7 +129,7 @@ it.each([true, false])(
       fireEvent.change(screen.getByLabelText('Pull subscription'), {
         target: { value: sub },
       })
-    fireEvent.click(screen.getByRole('checkbox'))
+    expect(screen.queryByRole('checkbox')).toBeNull()
     const connect = screen.getByRole('button', { name: 'Connect with Google' })
     await waitFor(() =>
       expect((connect as HTMLButtonElement).disabled).toBe(false)
@@ -163,7 +163,7 @@ it.each([true, false])(
   }
 )
 
-it('configures and opens both views via WebMCP without connecting; Connect uses the same reader and requires confirmation', async () => {
+it('configures and opens both views via WebMCP without connecting; Connect uses the same reader without a confirmation argument', async () => {
   const { agentFeedTools } = await import('../../lib/agentFeed/tools')
   const tools = Object.fromEntries(agentFeedTools().map((t) => [t.name, t]))
   const config = {
@@ -217,15 +217,9 @@ it('configures and opens both views via WebMCP without connecting; Connect uses 
   ).toBe('dev-project')
   await tools.ShowAgentFeed.execute({ view: 'feed' })
   expect(screen.getByText('No feed connected')).toBeTruthy()
-  await expect(
-    tools.ConnectAgentFeed.execute({ dedicatedSubscriptionConfirmed: false })
-  ).rejects.toThrow('Confirm')
   expect(http).not.toHaveBeenCalled()
   const requestUserInteraction = vi.fn((fn) => fn())
-  await tools.ConnectAgentFeed.execute(
-    { dedicatedSubscriptionConfirmed: true },
-    { requestUserInteraction }
-  )
+  await tools.ConnectAgentFeed.execute({}, { requestUserInteraction })
   expect(requestUserInteraction).toHaveBeenCalledOnce()
   await screen.findByText(/Listening/)
   const status = JSON.parse(

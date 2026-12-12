@@ -557,8 +557,8 @@ Use lowercase project IDs in real calls. Leave `subscription` blank to derive
 `runme-USERNAME` from the verified Google account, or supply the full name of
 a **dedicated pull subscription**. `ShowAgentFeed({view:"feed"})` opens the
 Agents sidebar, leaving the selected document alone; `view:"settings"` opens or focuses the same **Settings & Configuration** workspace tab as the gear in the Agents header. Neither connects a disconnected
-reader. After confirming it is not an agent’s work queue,
-`ConnectAgentFeed({dedicatedSubscriptionConfirmed:true})` starts the normal
+reader. Use a feed subscription, not an agent’s work queue.
+`ConnectAgentFeed({})` starts the normal
 Google authorization flow and live reader. Google may require the user's
 consent. Reading acknowledges messages on this subscription.
 `GetAgentFeed({})` reports the directory and settings tab independently via `directoryVisible` and `settingsVisible`, without navigating; pass `includeMessages:true`

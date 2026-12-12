@@ -68,7 +68,6 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
   const selected = activePanel === 'agent-feed'
   const [settings, setSettings] = useState(readFeedSettings)
   const [connection, setConnection] = useState<Connection | null>(null)
-  const [confirmed, setConfirmed] = useState(false)
   const [ready, setReady] = useState(false)
   const [retrySdk, setRetrySdk] = useState(0)
   const [connecting, setConnecting] = useState(false)
@@ -174,10 +173,9 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
           throw new Error('Disconnect the feed before changing settings.')
         localStorage.setItem(CONFIG_KEY, JSON.stringify(next))
         setSettings(next)
-        setConfirmed(false)
         setError('')
       },
-      connect: () => connect(true),
+      connect,
       disconnect: () => {
         if (publishing.current || action.current)
           throw new Error(
@@ -188,7 +186,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     })
   )
 
-  async function connect(dedicated: boolean): Promise<FeedConfig> {
+  async function connect(): Promise<FeedConfig> {
     if (connection) return connection.config
     if (action.current) throw new Error('Feed connection is in progress.')
     const controller = new AbortController()
@@ -198,8 +196,6 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     setConnecting(true)
     try {
       const requested = validateConfig(settings)
-      if (!dedicated)
-        throw new Error('Confirm this is a dedicated pull subscription.')
       localStorage.setItem(CONFIG_KEY, JSON.stringify(requested))
       const grant = await authorizeFeed(loginHint)
       controller.signal.throwIfAborted()
@@ -232,7 +228,6 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     setPosts([])
     setDrafts({})
     setSending(false)
-    setConfirmed(false)
     setError('')
     setNotice('')
   }
@@ -419,7 +414,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
             className="space-y-3 rounded-nb-sm border border-nb-border p-3"
             onSubmit={(e) => {
               e.preventDefault()
-              void connect(confirmed).catch(() => {
+              void connect().catch(() => {
                 /* shown in the form */
               })
             }}
@@ -450,7 +445,6 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
                     ...settings,
                     subscriptionProject: e.target.value,
                   })
-                  setConfirmed(false)
                 }}
               />
             </label>
@@ -463,7 +457,6 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
                 value={settings.subscription}
                 onChange={(e) => {
                   setSettings({ ...settings, subscription: e.target.value })
-                  setConfirmed(false)
                 }}
               />
             </label>
@@ -476,20 +469,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
               instead, enter its full name. Reading acknowledges messages; never
               use an agent’s own subscription.
             </p>
-            <label className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={confirmed}
-                disabled={connecting}
-                onChange={(e) => setConfirmed(e.target.checked)}
-              />{' '}
-              This pull subscription is dedicated to my feed.
-            </label>
-            <button
-              className={primary}
-              disabled={!confirmed || !ready || connecting}
-            >
+            <button className={primary} disabled={!ready || connecting}>
               {connecting ? 'Connecting…' : 'Connect with Google'}
             </button>
             {!ready && error && (

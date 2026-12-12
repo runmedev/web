@@ -190,8 +190,6 @@ try {
         JSON.parse(await (window as any).fixtureTools.get(name).execute(input)),
       { name, input }
     )
-  const connect = () =>
-    call('ConnectAgentFeed', { dedicatedSubscriptionConfirmed: true })
   await call('ConfigureAgentFeed', {
     topic,
     subscriptionProject: 'fixture-dev',
@@ -244,7 +242,10 @@ try {
         'projects/fixture-dev/subscriptions/runme-fixture',
       ])
   )
-  await connect()
+  assert.equal(await settingsPage.getByRole('checkbox').count(), 0)
+  await settingsPage
+    .getByRole('button', { name: 'Connect with Google' })
+    .click()
   await sidebar.getByLabel('Filter conversations').waitFor()
   assert.equal(await settingsTab.getAttribute('aria-selected'), 'true')
   page.on('pageerror', (e) => console.error('Page error', e.message))
@@ -399,7 +400,7 @@ try {
       ),
       process.env.EXPECTED_RELEASE
     )
-  await connect()
+  await call('ConnectAgentFeed')
   await call('OpenAgentConversation', { address: '@orca/operations' })
   await feed.getByText('Other thread only.').waitFor()
   assert.equal(
