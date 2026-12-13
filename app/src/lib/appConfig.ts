@@ -508,7 +508,12 @@ export class RuntimeAppConfigSchema {
                 authFlow: 'workload_identity' as const,
                 runnerName: pickString(drive, ['runnerName']),
                 ...(drive.provider !== undefined
-                  ? { provider: drive.provider as 'runner' | 'gke_metadata' }
+                  ? {
+                      provider: drive.provider as
+                        | 'runner'
+                        | 'gke_metadata'
+                        | 'desktop_external_account',
+                    }
                   : {}),
                 expectedServiceAccountEmail: pickString(drive, [
                   'expectedServiceAccountEmail',
