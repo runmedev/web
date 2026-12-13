@@ -13,6 +13,7 @@
     "smoke": "tsx scripts/smoke.ts"
   },
   "dependencies": {
+    "@azure/identity": "4.14.1",
     "@modelcontextprotocol/sdk": "1.32.1",
     "google-auth-library": "11.3.4"
   },

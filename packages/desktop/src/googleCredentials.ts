@@ -1,5 +1,5 @@
-import { PluggableAuthClient } from 'google-auth-library'
-import { readFileSync } from 'node:fs'
+import { WorkloadIdentityCredential } from '@azure/identity'
+import { IdentityPoolClient } from 'google-auth-library'
 
 import type { GoogleTokenRequest, GoogleTokenResult } from './protocol.js'
 
@@ -18,7 +18,12 @@ const driveScopes = new Set([
 export interface GoogleCredentialPolicy {
   serviceAccountEmail: string
   allowedScopes: string[]
-  federation?: { audience: string; executable: string }
+  federation?: {
+    audience: string
+    tenantId: string
+    clientId: string
+    tokenFilePath: string
+  }
 }
 
 /** Deployment policy is native process input, never a notebook-selected endpoint. */
@@ -26,8 +31,10 @@ export function googlePolicyFromEnv(
   env: NodeJS.ProcessEnv
 ): GoogleCredentialPolicy | undefined {
   const audience = env.RUNME_GOOGLE_WORKLOAD_AUDIENCE
-  const executable = env.RUNME_GOOGLE_SUBJECT_TOKEN_EXECUTABLE
-  const federated = audience !== undefined || executable !== undefined
+  const tokenFilePath = env.AZURE_FEDERATED_TOKEN_FILE
+  const federated =
+    audience !== undefined ||
+    (tokenFilePath !== undefined && !!env.RUNME_GOOGLE_SERVICE_ACCOUNT)
   if (!env.RUNME_GOOGLE_SERVICE_ACCOUNT && !federated) return undefined
   if (!env.RUNME_GOOGLE_SERVICE_ACCOUNT)
     throw new Error('Missing workload service account')
@@ -54,41 +61,24 @@ export function googlePolicyFromEnv(
       'Invalid desktop Google service account or Drive scope policy'
     )
   if (federated) {
+    const tenantId = env.AZURE_TENANT_ID
+    const clientId = env.AZURE_CLIENT_ID
+    const guid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
     if (
       !audience ||
       !/^\/\/iam\.googleapis\.com\/projects\/\d+\/locations\/global\/workloadIdentityPools\/[a-z0-9-]+\/providers\/[a-z0-9-]+$/.test(
         audience
       ) ||
-      !executable ||
-      !/^\/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(
-        executable
-      ) ||
-      env.GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES !== '1' ||
+      !tenantId ||
+      !guid.test(tenantId) ||
+      !clientId ||
+      !guid.test(clientId) ||
+      !tokenFilePath?.startsWith('/') ||
+      env.AZURE_KUBERNETES_TOKEN_PROXY !== undefined ||
       !env.RUNME_GOOGLE_SCOPES
     )
       throw new Error('Invalid desktop federation policy')
-    // Pin the executable and audience independently of the mounted file.
-    // Do not pass through arbitrary ADC options, endpoints, or output files.
-    try {
-      const path = env.GOOGLE_APPLICATION_CREDENTIALS
-      if (!path?.startsWith('/')) throw new Error()
-      const config = JSON.parse(readFileSync(path, 'utf8'))
-      const source = config.credential_source?.executable
-      if (
-        config.type !== 'external_account' ||
-        config.audience !== audience ||
-        config.token_url !== stsUrl ||
-        config.subject_token_type !== jwtType ||
-        config.service_account_impersonation_url !==
-          impersonationUrl(policy.serviceAccountEmail) ||
-        source?.command !== executable ||
-        source.output_file !== undefined
-      )
-        throw new Error()
-    } catch {
-      throw new Error('Invalid external account configuration')
-    }
-    policy.federation = { audience, executable }
+    policy.federation = { audience, tenantId, clientId, tokenFilePath }
   }
   return policy
 }
@@ -185,19 +175,30 @@ export class GoogleCredentials {
     const policy = this.policy!
     if (policy.federation) {
       try {
-        const client = new PluggableAuthClient({
+        const { audience, ...azure } = policy.federation
+        const credential = new WorkloadIdentityCredential({
+          ...azure,
+          authorityHost: 'https://login.microsoftonline.com/',
+        })
+        const client = new IdentityPoolClient({
           type: 'external_account',
-          audience: policy.federation.audience,
+          audience,
           subject_token_type: jwtType,
           token_url: stsUrl,
           service_account_impersonation_url: impersonationUrl(
             policy.serviceAccountEmail
           ),
           service_account_impersonation: { token_lifetime_seconds: 900 },
-          credential_source: {
-            executable: {
-              command: policy.federation.executable,
-              timeout_millis: 5000,
+          subject_token_supplier: {
+            async getSubjectToken() {
+              const result = await credential.getToken(
+                'https://management.azure.com/.default',
+                {
+                  abortSignal: AbortSignal.timeout(10000),
+                }
+              )
+              if (!result?.token?.trim()) throw new Error('Missing Entra token')
+              return result.token
             },
           },
           scopes,
@@ -222,7 +223,7 @@ export class GoogleCredentials {
           scopes,
         }
       } catch {
-        // The executable and SDK errors can include credentials.
+        // SDK errors can include credentials.
         throw new Error('Drive workload token exchange failed')
       }
     }

@@ -1,78 +1,38 @@
-import { PluggableAuthClient, gaxios } from 'google-auth-library'
+import { WorkloadIdentityCredential } from '@azure/identity'
+import { IdentityPoolClient, gaxios } from 'google-auth-library'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, test } from 'node:test'
+import { test } from 'node:test'
 
 import { GoogleCredentials, googlePolicyFromEnv } from './googleCredentials.js'
 
-const dir = mkdtempSync(join(tmpdir(), 'runme-federation-'))
-after(() => rmSync(dir, { recursive: true, force: true }))
 const env = {
-  GOOGLE_APPLICATION_CREDENTIALS: join(dir, 'workload.json'),
+  AZURE_TENANT_ID: '11111111-1111-1111-1111-111111111111',
+  AZURE_CLIENT_ID: '22222222-2222-2222-2222-222222222222',
+  AZURE_FEDERATED_TOKEN_FILE:
+    '/var/run/secrets/azure/tokens/azure-identity-token',
   RUNME_GOOGLE_SERVICE_ACCOUNT: 'agent@example.iam.gserviceaccount.com',
-  RUNME_GOOGLE_SCOPES: 'https://www.googleapis.com/auth/drive',
-  GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES: '1',
+  RUNME_GOOGLE_SCOPES: 'https://www.googleapis.com/auth/drive.readonly',
   RUNME_GOOGLE_WORKLOAD_AUDIENCE:
     '//iam.googleapis.com/projects/123456/locations/global/workloadIdentityPools/pool/providers/provider',
-  RUNME_GOOGLE_SUBJECT_TOKEN_EXECUTABLE: '/usr/local/bin/subject-token',
 }
-const external = {
-  type: 'external_account',
-  audience: env.RUNME_GOOGLE_WORKLOAD_AUDIENCE,
-  token_url: 'https://sts.googleapis.com/v1/token',
-  subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
-  service_account_impersonation_url: `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${env.RUNME_GOOGLE_SERVICE_ACCOUNT}:generateAccessToken`,
-  credential_source: {
-    executable: {
-      command: env.RUNME_GOOGLE_SUBJECT_TOKEN_EXECUTABLE,
-      timeout_millis: 5000,
-    },
-  },
-}
-writeFileSync(env.GOOGLE_APPLICATION_CREDENTIALS, JSON.stringify(external))
-
 const input = {
   expectedServiceAccountEmail: env.RUNME_GOOGLE_SERVICE_ACCOUNT,
   scopes: [env.RUNME_GOOGLE_SCOPES],
   externalAccount: true as const,
 }
 
-test('rejects user keys, alternate endpoints, identities and executables before calling Google', () => {
-  const other = join(dir, 'other.json')
-  for (const patch of [
-    { type: 'authorized_user' },
-    { type: 'service_account' },
-    { audience: 'wrong' },
-    { token_url: 'https://example.invalid/token' },
-    { subject_token_type: 'access_token' },
-    { service_account_impersonation_url: 'https://example.invalid' },
-    { credential_source: { executable: { command: '/tmp/untrusted' } } },
-    {
-      credential_source: {
-        executable: {
-          ...external.credential_source.executable,
-          output_file: '/tmp/cached',
-        },
-      },
-    },
-  ]) {
-    writeFileSync(other, JSON.stringify({ ...external, ...patch }))
-    assert.throws(
-      () =>
-        googlePolicyFromEnv({ ...env, GOOGLE_APPLICATION_CREDENTIALS: other }),
-      /Invalid external account/
-    )
-  }
-})
-
 test('the Google SDK exchanges a workload JWT before requesting a scoped service account token', async (t) => {
   const now = Date.now()
   t.mock.method(
-    PluggableAuthClient.prototype,
-    'retrieveSubjectToken',
-    async () => 'fixture-workload-jwt'
+    WorkloadIdentityCredential.prototype,
+    'getToken',
+    async (scope: string | string[]) => {
+      assert.equal(scope, 'https://management.azure.com/.default')
+      return {
+        token: 'fixture-workload-jwt',
+        expiresOnTimestamp: now + 3600000,
+      }
+    }
   )
   const requests: gaxios.GaxiosOptions[] = []
   t.mock.method(
@@ -80,7 +40,7 @@ test('the Google SDK exchanges a workload JWT before requesting a scoped service
     'request',
     async (opts: gaxios.GaxiosOptions) => {
       requests.push(opts)
-      if (opts.url === external.token_url)
+      if (opts.url === 'https://sts.googleapis.com/v1/token')
         return {
           data: {
             access_token: 'fixture-federated',
@@ -88,7 +48,10 @@ test('the Google SDK exchanges a workload JWT before requesting a scoped service
             token_type: 'Bearer',
           },
         }
-      if (opts.url === external.service_account_impersonation_url)
+      if (
+        opts.url ===
+        `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${env.RUNME_GOOGLE_SERVICE_ACCOUNT}:generateAccessToken`
+      )
         return {
           data: {
             accessToken: 'fixture-drive',
@@ -116,42 +79,42 @@ test('the Google SDK exchanges a workload JWT before requesting a scoped service
   assert.equal(token.accessToken, 'fixture-drive')
 })
 
-test('federation requires explicit deployment settings and a single executable', () => {
+test('requires a complete Azure identity and pinned Google settings', () => {
   for (const entry of Object.keys(env)) {
     assert.throws(() => googlePolicyFromEnv({ ...env, [entry]: undefined }))
   }
-  for (const command of [
-    'relative',
-    '../bin/helper',
-    '/tmp/../token',
-    '/bin/helper --flag',
-    '/bin/helper;bad',
-  ]) {
-    assert.throws(() =>
-      googlePolicyFromEnv({
-        ...env,
-        RUNME_GOOGLE_SUBJECT_TOKEN_EXECUTABLE: command,
-      })
-    )
-  }
-  assert.throws(() =>
+  for (const invalid of [
+    { AZURE_FEDERATED_TOKEN_FILE: 'relative' },
+    { AZURE_TENANT_ID: 'common' },
+    { AZURE_CLIENT_ID: '' },
+    { AZURE_KUBERNETES_TOKEN_PROXY: 'https://example.invalid' },
+    { RUNME_GOOGLE_WORKLOAD_AUDIENCE: 'https://example.invalid' },
+  ])
+    assert.throws(() => googlePolicyFromEnv({ ...env, ...invalid }))
+  assert.equal(
+    googlePolicyFromEnv({ AZURE_FEDERATED_TOKEN_FILE: '/token' }),
+    undefined
+  )
+  assert.deepEqual(
     googlePolicyFromEnv({
       ...env,
-      RUNME_GOOGLE_WORKLOAD_AUDIENCE: 'https://example.invalid',
-    })
-  )
-  assert.equal(
-    googlePolicyFromEnv({ GOOGLE_APPLICATION_CREDENTIALS: '/tmp/user.json' }),
-    undefined
+      GOOGLE_APPLICATION_CREDENTIALS: '/ignored.json',
+    })?.federation,
+    {
+      tenantId: env.AZURE_TENANT_ID,
+      clientId: env.AZURE_CLIENT_ID,
+      tokenFilePath: env.AZURE_FEDERATED_TOKEN_FILE,
+      audience: env.RUNME_GOOGLE_WORKLOAD_AUDIENCE,
+    }
   )
 })
 
 test('federation pins the identity and scopes, coalesces requests and never falls back to metadata', async (t) => {
   const now = Date.now()
   const exchange = t.mock.method(
-    PluggableAuthClient.prototype,
+    IdentityPoolClient.prototype,
     'getAccessToken',
-    async function (this: PluggableAuthClient) {
+    async function (this: IdentityPoolClient) {
       assert.equal(
         this.getServiceAccountEmail(),
         input.expectedServiceAccountEmail
@@ -197,9 +160,9 @@ test('federation pins the identity and scopes, coalesces requests and never fall
 test('invalid expiry and credential errors are redacted', async (t) => {
   const now = Date.now()
   const exchange = t.mock.method(
-    PluggableAuthClient.prototype,
+    IdentityPoolClient.prototype,
     'getAccessToken',
-    async function (this: PluggableAuthClient) {
+    async function (this: IdentityPoolClient) {
       this.credentials = { expiry_date: now + 3600000 }
       return { token: 'test-only' }
     }
@@ -213,7 +176,7 @@ test('invalid expiry and credential errors are redacted', async (t) => {
     message: 'Drive workload token exchange failed',
   })
   exchange.mock.mockImplementation(async () => {
-    throw new Error('secret from helper')
+    throw new Error('secret from SDK')
   })
   await assert.rejects(provider.mint(input), {
     message: 'Drive workload token exchange failed',
