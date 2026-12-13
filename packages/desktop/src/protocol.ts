@@ -35,6 +35,7 @@ export interface DesktopBridge {
 }
 
 export interface GoogleTokenRequest {
+  externalAccount?: true
   expectedServiceAccountEmail: string
   scopes: string[]
   forceRefresh?: boolean

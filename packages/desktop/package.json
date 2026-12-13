@@ -13,7 +13,8 @@
     "smoke": "tsx scripts/smoke.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.1"
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "google-auth-library": "11.3.4"
   },
   "devDependencies": {
     "@electron/packager": "20.3.0",

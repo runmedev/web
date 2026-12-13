@@ -1,7 +1,14 @@
+import { PluggableAuthClient } from 'google-auth-library'
+import { readFileSync } from 'node:fs'
+
 import type { GoogleTokenRequest, GoogleTokenResult } from './protocol.js'
 
 const metadataUrl =
   'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token'
+const stsUrl = 'https://sts.googleapis.com/v1/token'
+const jwtType = 'urn:ietf:params:oauth:token-type:jwt'
+const impersonationUrl = (email: string) =>
+  `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${email}:generateAccessToken`
 const driveScopes = new Set([
   'https://www.googleapis.com/auth/drive',
   'https://www.googleapis.com/auth/drive.readonly',
@@ -11,18 +18,24 @@ const driveScopes = new Set([
 export interface GoogleCredentialPolicy {
   serviceAccountEmail: string
   allowedScopes: string[]
+  federation?: { audience: string; executable: string }
 }
 
 /** Deployment policy is native process input, never a notebook-selected endpoint. */
 export function googlePolicyFromEnv(
   env: NodeJS.ProcessEnv
 ): GoogleCredentialPolicy | undefined {
-  if (!env.RUNME_GOOGLE_SERVICE_ACCOUNT) return undefined
+  const audience = env.RUNME_GOOGLE_WORKLOAD_AUDIENCE
+  const executable = env.RUNME_GOOGLE_SUBJECT_TOKEN_EXECUTABLE
+  const federated = audience !== undefined || executable !== undefined
+  if (!env.RUNME_GOOGLE_SERVICE_ACCOUNT && !federated) return undefined
+  if (!env.RUNME_GOOGLE_SERVICE_ACCOUNT)
+    throw new Error('Missing workload service account')
   if (env.RUNME_GOOGLE_TOKEN_MODE !== undefined)
     throw new Error(
       'Remove RUNME_GOOGLE_TOKEN_MODE; GKE metadata authentication is direct-only'
     )
-  const policy = {
+  const policy: GoogleCredentialPolicy = {
     serviceAccountEmail: env.RUNME_GOOGLE_SERVICE_ACCOUNT,
     allowedScopes: (
       env.RUNME_GOOGLE_SCOPES ?? 'https://www.googleapis.com/auth/drive'
@@ -40,6 +53,43 @@ export function googlePolicyFromEnv(
     throw new Error(
       'Invalid desktop Google service account or Drive scope policy'
     )
+  if (federated) {
+    if (
+      !audience ||
+      !/^\/\/iam\.googleapis\.com\/projects\/\d+\/locations\/global\/workloadIdentityPools\/[a-z0-9-]+\/providers\/[a-z0-9-]+$/.test(
+        audience
+      ) ||
+      !executable ||
+      !/^\/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(
+        executable
+      ) ||
+      env.GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES !== '1' ||
+      !env.RUNME_GOOGLE_SCOPES
+    )
+      throw new Error('Invalid desktop federation policy')
+    // Pin the executable and audience independently of the mounted file.
+    // Do not pass through arbitrary ADC options, endpoints, or output files.
+    try {
+      const path = env.GOOGLE_APPLICATION_CREDENTIALS
+      if (!path?.startsWith('/')) throw new Error()
+      const config = JSON.parse(readFileSync(path, 'utf8'))
+      const source = config.credential_source?.executable
+      if (
+        config.type !== 'external_account' ||
+        config.audience !== audience ||
+        config.token_url !== stsUrl ||
+        config.subject_token_type !== jwtType ||
+        config.service_account_impersonation_url !==
+          impersonationUrl(policy.serviceAccountEmail) ||
+        source?.command !== executable ||
+        source.output_file !== undefined
+      )
+        throw new Error()
+    } catch {
+      throw new Error('Invalid external account configuration')
+    }
+    policy.federation = { audience, executable }
+  }
   return policy
 }
 
@@ -62,16 +112,20 @@ export class GoogleCredentials {
   async mint(input: GoogleTokenRequest): Promise<GoogleTokenResult> {
     const policy = this.policy
     if (!policy)
-      throw new Error(
-        'GKE Drive authentication is disabled in the desktop host'
-      )
+      throw new Error('Drive authentication is disabled in the desktop host')
     if (
       !input ||
       typeof input !== 'object' ||
       Object.keys(input).some(
         (k) =>
-          !['expectedServiceAccountEmail', 'scopes', 'forceRefresh'].includes(k)
+          ![
+            'expectedServiceAccountEmail',
+            'scopes',
+            'forceRefresh',
+            'externalAccount',
+          ].includes(k)
       ) ||
+      input.externalAccount !== (policy.federation ? true : undefined) ||
       input.expectedServiceAccountEmail !== policy.serviceAccountEmail ||
       !Array.isArray(input.scopes) ||
       input.scopes.length < 1 ||
@@ -126,8 +180,52 @@ export class GoogleCredentials {
     throw new Error('Metadata unavailable')
   }
 
-  /** Verify the pod identity before acquiring its scoped token. No impersonation or fallback. */
+  /** Use only the configured workload identity. Never discover ambient user credentials. */
   private async acquireToken(scopes: string[]): Promise<GoogleTokenResult> {
+    const policy = this.policy!
+    if (policy.federation) {
+      try {
+        const client = new PluggableAuthClient({
+          type: 'external_account',
+          audience: policy.federation.audience,
+          subject_token_type: jwtType,
+          token_url: stsUrl,
+          service_account_impersonation_url: impersonationUrl(
+            policy.serviceAccountEmail
+          ),
+          service_account_impersonation: { token_lifetime_seconds: 900 },
+          credential_source: {
+            executable: {
+              command: policy.federation.executable,
+              timeout_millis: 5000,
+            },
+          },
+          scopes,
+        })
+        const { token } = await client.getAccessToken()
+        const expiry = client.credentials.expiry_date
+        if (
+          typeof token !== 'string' ||
+          !token.trim() ||
+          !expiry ||
+          !Number.isSafeInteger(expiry) ||
+          expiry <= this.now() + 5000 ||
+          expiry > this.now() + 930000
+        ) {
+          throw new Error('Invalid federated token')
+        }
+        return {
+          accessToken: token,
+          tokenType: 'Bearer',
+          expiresAt: new Date(expiry).toISOString(),
+          serviceAccountEmail: policy.serviceAccountEmail,
+          scopes,
+        }
+      } catch {
+        // The executable and SDK errors can include credentials.
+        throw new Error('Drive workload token exchange failed')
+      }
+    }
     let stage = 'metadata identity'
     try {
       const email = await this.metadata(metadataUrl.replace(/token$/, 'email'))

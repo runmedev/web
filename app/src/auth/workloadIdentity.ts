@@ -7,7 +7,7 @@ import {
 
 export interface WorkloadIdentityDriveConfig {
   authFlow: 'workload_identity'
-  provider?: 'runner' | 'gke_metadata'
+  provider?: 'runner' | 'gke_metadata' | 'desktop_external_account'
   runnerName?: string
   expectedServiceAccountEmail: string
   scopes: string[]
@@ -40,6 +40,10 @@ subscribeRunnerAuth((runnerName) => {
   if (getWorkloadIdentityConfig()?.runnerName === runnerName) invalidate()
 })
 
+function isDesktopProvider(provider: WorkloadIdentityDriveConfig['provider']) {
+  return provider === 'gke_metadata' || provider === 'desktop_external_account'
+}
+
 function normalize(
   input: WorkloadIdentityDriveConfig
 ): WorkloadIdentityDriveConfig {
@@ -47,8 +51,10 @@ function normalize(
     !input ||
     input.authFlow !== 'workload_identity' ||
     (input.provider !== undefined &&
-      !['runner', 'gke_metadata'].includes(input.provider)) ||
-    (input.provider !== 'gke_metadata' &&
+      !['runner', 'gke_metadata', 'desktop_external_account'].includes(
+        input.provider
+      )) ||
+    (!isDesktopProvider(input.provider) &&
       (typeof input.runnerName !== 'string' || !input.runnerName.trim())) ||
     typeof input.expectedServiceAccountEmail !== 'string' ||
     !/^[\w.-]+@[\w.-]+\.iam\.gserviceaccount\.com$/.test(
@@ -69,23 +75,21 @@ function normalize(
     throw new Error(
       'Remove tokenMode; GKE metadata authentication is direct-only'
     )
-  if (input.provider === 'gke_metadata' && input.lifetimeSeconds !== undefined)
-    throw new Error(
-      'lifetimeSeconds is not supported for gke_metadata; metadata controls expiry'
-    )
+  if (isDesktopProvider(input.provider) && input.lifetimeSeconds !== undefined)
+    throw new Error('lifetimeSeconds is not supported for desktop credentials')
   const lifetime = input.lifetimeSeconds ?? 900
   if (!Number.isInteger(lifetime) || lifetime < 60 || lifetime > 3600)
     throw new Error('Invalid token lifetime')
   return {
     authFlow: 'workload_identity',
-    ...(input.provider === 'gke_metadata'
+    ...(isDesktopProvider(input.provider)
       ? {
-          provider: 'gke_metadata' as const,
+          provider: input.provider,
         }
       : { runnerName: input.runnerName }),
     expectedServiceAccountEmail: input.expectedServiceAccountEmail,
     scopes: [...new Set(input.scopes)].sort(),
-    ...(input.provider === 'gke_metadata' ? {} : { lifetimeSeconds: lifetime }),
+    ...(isDesktopProvider(input.provider) ? {} : { lifetimeSeconds: lifetime }),
   }
 }
 
@@ -121,7 +125,7 @@ function desktopGoogle() {
 }
 
 export const desktopRequiredError =
-  'GKE metadata provider requires Runme Desktop'
+  'This credential provider requires Runme Desktop'
 
 /** Obtain requested Google scopes through the selected workload provider. */
 export function getWorkloadIdentityAccessToken(
@@ -132,7 +136,7 @@ export function getWorkloadIdentityAccessToken(
     return Promise.reject(new Error('Workload identity is not configured'))
   if (suspended)
     return Promise.reject(new Error('Workload identity sync is disconnected'))
-  if (cfg.provider === 'gke_metadata' && !desktopGoogle())
+  if (isDesktopProvider(cfg.provider) && !desktopGoogle())
     return Promise.reject(new Error(desktopRequiredError))
   if (forceRefresh) token = undefined
   if (token && token.refreshAt > Date.now())
@@ -141,51 +145,53 @@ export function getWorkloadIdentityAccessToken(
   const currentGeneration = generation
   const work = (async () => {
     const requestGeneration = currentGeneration
-    const result =
-      cfg.provider === 'gke_metadata'
-        ? await (() => {
-            const mint = desktopGoogle()
-            if (!mint) throw new Error(desktopRequiredError)
-            return mint({
-              expectedServiceAccountEmail: cfg.expectedServiceAccountEmail,
-              scopes: cfg.scopes,
-              forceRefresh,
-            })
-          })()
-        : await (async () => {
-            const status = getRunnerAuthStatus({ runnerName: cfg.runnerName! })
-            if (!status.runnerBaseUrl)
-              throw new Error('Runner authentication needs key provisioning')
-            const jwt = await getRunnerIdToken(cfg.runnerName!)
-            if (generation !== currentGeneration)
-              throw new Error('Workload identity configuration changed')
-            const response = await fetch(
-              `${status.runnerBaseUrl}/v1/credentials/google:mint`,
-              {
-                method: 'POST',
-                credentials: 'omit',
-                redirect: 'error',
-                signal: AbortSignal.timeout(20000),
-                headers: {
-                  Authorization: `Bearer ${jwt}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                  scopes: cfg.scopes,
-                  lifetimeSeconds: cfg.lifetimeSeconds,
-                }),
-              }
+    const result = isDesktopProvider(cfg.provider)
+      ? await (() => {
+          const mint = desktopGoogle()
+          if (!mint) throw new Error(desktopRequiredError)
+          return mint({
+            ...(cfg.provider === 'desktop_external_account'
+              ? { externalAccount: true as const }
+              : {}),
+            expectedServiceAccountEmail: cfg.expectedServiceAccountEmail,
+            scopes: cfg.scopes,
+            forceRefresh,
+          })
+        })()
+      : await (async () => {
+          const status = getRunnerAuthStatus({ runnerName: cfg.runnerName! })
+          if (!status.runnerBaseUrl)
+            throw new Error('Runner authentication needs key provisioning')
+          const jwt = await getRunnerIdToken(cfg.runnerName!)
+          if (generation !== currentGeneration)
+            throw new Error('Workload identity configuration changed')
+          const response = await fetch(
+            `${status.runnerBaseUrl}/v1/credentials/google:mint`,
+            {
+              method: 'POST',
+              credentials: 'omit',
+              redirect: 'error',
+              signal: AbortSignal.timeout(20000),
+              headers: {
+                Authorization: `Bearer ${jwt}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                scopes: cfg.scopes,
+                lifetimeSeconds: cfg.lifetimeSeconds,
+              }),
+            }
+          )
+          if (!response.ok)
+            throw new Error(
+              response.status === 401
+                ? 'Runner authentication needs key provisioning'
+                : response.status === 403
+                  ? 'Runner denied Google token creation or requested scopes'
+                  : 'Runner Google token service unavailable'
             )
-            if (!response.ok)
-              throw new Error(
-                response.status === 401
-                  ? 'Runner authentication needs key provisioning'
-                  : response.status === 403
-                    ? 'Runner denied Google token creation or requested scopes'
-                    : 'Runner Google token service unavailable'
-              )
-            return response.json()
-          })()
+          return response.json()
+        })()
     const expiresAt = Date.parse(result.expiresAt)
     if (
       result.tokenType !== 'Bearer' ||
@@ -197,7 +203,7 @@ export function getWorkloadIdentityAccessToken(
         JSON.stringify(cfg.scopes) ||
       !Number.isFinite(expiresAt) ||
       expiresAt <= Date.now() + 5000 ||
-      (cfg.provider !== 'gke_metadata' &&
+      (!isDesktopProvider(cfg.provider) &&
         expiresAt > Date.now() + (cfg.lifetimeSeconds! + 30) * 1000)
     )
       throw new Error(
@@ -245,13 +251,17 @@ export function getWorkloadIdentityStatus() {
         // Otherwise an idle expired token disables the only queue that can renew it.
         canRenew:
           !suspended &&
-          (cfg.provider === 'gke_metadata'
+          (isDesktopProvider(cfg.provider)
             ? Boolean(desktopGoogle())
             : getRunnerAuthStatus({ runnerName: cfg.runnerName! }).configured),
         authFlow: 'workload_identity' as const,
         effectivePrincipal: cfg.expectedServiceAccountEmail,
         authorizingPrincipal:
-          cfg.provider === 'gke_metadata' ? 'GKE workload identity' : 'runme',
+          cfg.provider === 'desktop_external_account'
+            ? 'Federated workload identity'
+            : cfg.provider === 'gke_metadata'
+              ? 'GKE workload identity'
+              : 'runme',
         expiresAt: token ? new Date(token.expiresAt).toISOString() : null,
         renewal: 'workload_identity' as const,
         lastError,

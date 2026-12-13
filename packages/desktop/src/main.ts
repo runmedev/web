@@ -127,7 +127,9 @@ async function start() {
           ? {
               googleDrive: {
                 authFlow: 'workload_identity',
-                provider: 'gke_metadata',
+                provider: googlePolicy.federation
+                  ? 'desktop_external_account'
+                  : 'gke_metadata',
                 expectedServiceAccountEmail: googlePolicy.serviceAccountEmail,
                 scopes: googlePolicy.allowedScopes,
               },
