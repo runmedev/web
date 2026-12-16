@@ -146,6 +146,21 @@ Runme may also create a `.index.md` Drive sidecar for search and indexing. The
 `.ipynb` file is the notebook shared with Jupyter or Colab; the Markdown
 sidecar is not the preservation shadow and does not replace the notebook.
 
+### Markdown indexes on Drive
+
+Opening an existing notebook does not publish an index. After an upload or
+edit, Runme uses the source file’s `runmeMarkdownIndex` Drive property to
+coordinate index creation and record the index file ID. The index carries
+`runmeMarkdownFrom` with the source Drive ID. These properties are independent
+of the Colab copy setting and travel with the Drive files across browsers.
+
+If an older `.index.md` has only a matching name, Runme leaves it untouched
+and pauses creation. Review the file before moving or renaming it to free the
+name. The next edit can then create a linked index. If an existing link points
+to an inaccessible file, restore access before retrying. A create with an
+unknown outcome may require manual investigation. Runme checks for a marked
+index before retrying and avoids repeating an unconfirmed Shared Drive create.
+
 ## Execution compatibility
 
 IPYNB makes notebook content portable, but it does not make every runtime

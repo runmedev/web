@@ -22,6 +22,7 @@ import {
   convertLegacyNotebookFileToRunme,
   encodeIpynbNotebook,
   encodeRunmeNotebook,
+  encodeRunmeOperationLogSnapshot,
 } from '../lib/notebookFormat'
 import {
   type NotebookLogHeader,
@@ -837,6 +838,9 @@ describe('LocalNotebooks operation-log storage', () => {
   it('initializes a Drive mirror with authoritative OPFS bytes', async () => {
     const operationLogStorage = new MemoryOperationLogStorage()
     const store = createTestStore({}, { operationLogStorage })
+    const enqueue = vi
+      .spyOn(store as any, 'enqueueMarkdownSync')
+      .mockImplementation(() => undefined)
     const uri = 'local://file/drive-runme'
     const document = serializeOperationLog(
       {
@@ -866,6 +870,8 @@ describe('LocalNotebooks operation-log storage', () => {
         { checksum: md5(document), revisionId: 'revision-1' }
       )
     ).resolves.toBe(true)
+    expect(enqueue).toHaveBeenCalledTimes(1)
+    expect(enqueue).toHaveBeenCalledWith(uri)
 
     expect(await store.loadContent(uri)).toBe(document)
     expect(await store.getFileRecord(uri)).toMatchObject({
@@ -3206,6 +3212,44 @@ describe('LocalNotebooks operation-log storage', () => {
 })
 
 describe('LocalNotebooks trusted Drive snapshot import', () => {
+  it('opens a shared .runme in separate clients without publishing derived files', async () => {
+    const remoteUri = 'https://drive.google.com/file/d/shared-report/view'
+    const notebook = create(parser_pb.NotebookSchema, {
+      cells: [
+        create(parser_pb.CellSchema, {
+          refId: 'heading',
+          kind: parser_pb.CellKind.MARKUP,
+          languageId: 'markdown',
+          value: '# Shared report',
+        }),
+      ],
+    })
+    const content = await encodeRunmeOperationLogSnapshot(notebook)
+    const version = { md5Checksum: md5(content), headRevisionId: 'v1' }
+    const drive = {
+      getVersionMetadata: vi.fn(async () => version),
+      loadContent: vi.fn(async () => content),
+    }
+
+    // Readers have independent local databases and do not know the
+    // publisher's sidecar URI or its original creation operation ID.
+    for (const reader of [createTestStore(drive), createTestStore(drive)]) {
+      const enqueue = vi
+        .spyOn(reader as any, 'enqueueMarkdownSync')
+        .mockImplementation(() => undefined)
+      const uri = await reader.importTrustedDriveSnapshot(
+        remoteUri,
+        'report.runme'
+      )
+      expect(await reader.loadContent(uri)).toBe(content)
+      expect(await reader.listDriveBackedFilesNeedingSync()).toEqual([])
+      expect(
+        await reader.importTrustedDriveSnapshot(remoteUri, 'report.runme')
+      ).toBe(uri)
+      expect(enqueue).not.toHaveBeenCalled()
+    }
+  })
+
   it('initializes a new mirror only after the downloaded version stays stable', async () => {
     const remoteUri = 'https://drive.google.com/file/d/trusted123/view'
     const version = {
@@ -3321,6 +3365,9 @@ describe('LocalNotebooks trusted Drive snapshot import', () => {
       ),
     }
     const store = createTestStore(driveStore)
+    const enqueue = vi
+      .spyOn(store as any, 'enqueueMarkdownSync')
+      .mockImplementation(() => undefined)
 
     const localUri = await store.importTrustedDriveSnapshot(
       remoteUri,
@@ -3335,6 +3382,7 @@ describe('LocalNotebooks trusted Drive snapshot import', () => {
     )
 
     expect(parseOperationLog(remoteDocument).operations).toEqual([])
+    expect(enqueue).not.toHaveBeenCalled()
     expect(await store.loadContent(localUri)).toBe(remoteDocument)
     expect(await store.getFileRecord(localUri)).toMatchObject({
       remoteId: remoteUri,
@@ -4386,6 +4434,13 @@ describe('LocalNotebooks pending Drive create', () => {
     const itemRemoteUri = 'https://drive.google.com/file/d/item123/view'
     const markdownUri = 'https://drive.google.com/file/d/markdown123/view'
     const driveStore = {
+      getDerivedCopyClaim: vi.fn(
+        async () => `f:${md5(itemRemoteUri)}:markdown123`
+      ),
+      getDerivedCopyTarget: vi.fn(async () => ({
+        uri: markdownUri,
+        parents: [sourceRemoteUri],
+      })),
       move: vi.fn(async () => ({})),
     }
     const store = createTestStore(driveStore)
@@ -4427,28 +4482,25 @@ describe('LocalNotebooks pending Drive create', () => {
     })
   })
 
-  it('recreates the markdown sidecar when its Drive move fails', async () => {
+  it('keeps the linked markdown sidecar when its Drive move fails', async () => {
     const sourceRemoteUri = 'https://drive.google.com/drive/folders/source123'
     const destinationRemoteUri =
       'https://drive.google.com/drive/folders/destination123'
     const itemRemoteUri = 'https://drive.google.com/file/d/item123/view'
     const markdownUri = 'https://drive.google.com/file/d/markdown123/view'
-    const replacementMarkdownUri =
-      'https://drive.google.com/file/d/replacement-markdown123/view'
     const driveStore = {
+      getDerivedCopyClaim: vi.fn(
+        async () => `f:${md5(itemRemoteUri)}:markdown123`
+      ),
+      getDerivedCopyTarget: vi.fn(async () => ({
+        uri: markdownUri,
+        parents: [sourceRemoteUri],
+      })),
       move: vi
         .fn()
         .mockResolvedValueOnce({})
         .mockRejectedValueOnce(new Error('Sidecar move failed')),
-      getMetadata: vi.fn(async () => ({
-        uri: itemRemoteUri,
-        name: 'notebook.json',
-        type: NotebookStoreItemType.File,
-        children: [],
-        parents: [destinationRemoteUri],
-      })),
-      create: vi.fn(async () => ({ uri: replacementMarkdownUri })),
-      saveContent: vi.fn(async () => undefined),
+      createContent: vi.fn(),
     }
     const store = createTestStore(driveStore)
     await store.folders.put({
@@ -4482,18 +4534,9 @@ describe('LocalNotebooks pending Drive create', () => {
     await expect(
       store.getFileRecord('local://file/item')
     ).resolves.toMatchObject({
-      markdownUri: replacementMarkdownUri,
+      markdownUri,
     })
-    expect(driveStore.create).toHaveBeenCalledWith(
-      destinationRemoteUri,
-      'notebook.index.md',
-      { createOperationId: expect.any(String) }
-    )
-    expect(driveStore.saveContent).toHaveBeenCalledWith(
-      replacementMarkdownUri,
-      expect.stringContaining('print("hello")'),
-      'text/markdown'
-    )
+    expect(driveStore.createContent).not.toHaveBeenCalled()
     expect(
       (await store.folders.get('local://folder/destination'))?.children
     ).toEqual(['local://file/item'])
@@ -8420,10 +8463,142 @@ describe('LocalNotebooks Drive conflict resolution', () => {
 })
 
 describe('LocalNotebooks markdown sidecar sync', () => {
+  it.each([false, true])(
+    'rechecks source placement before publishing (linked=%s)',
+    async (linked) => {
+      const source = 'https://drive.google.com/file/d/source/view'
+      const uri = 'local://file/moving'
+      let claim = linked ? `f:${md5(source)}:index` : undefined
+      const drive = {
+        getMetadata: vi
+          .fn()
+          .mockResolvedValueOnce({
+            name: 'moving.json',
+            parents: ['https://drive.google.com/drive/folders/old'],
+          })
+          .mockResolvedValue({
+            name: 'moving.json',
+            parents: ['https://drive.google.com/drive/folders/new'],
+          }),
+        getDerivedCopyClaim: vi.fn(async () => claim),
+        updateDerivedCopyClaimAfterCheck: vi.fn(
+          async (
+            _source: string,
+            expected: string | undefined,
+            next: string | null
+          ) => {
+            if (claim !== expected) return false
+            claim = next ?? undefined
+            return true
+          }
+        ),
+        getDerivedCopyTarget: vi.fn(async () => ({
+          uri: 'https://drive.google.com/file/d/index/view',
+        })),
+        checkMarkdownNameAvailable: vi.fn(),
+        createContent: vi.fn(),
+        saveContent: vi.fn(),
+      }
+      const store = createTestStore(drive)
+      await store.files.put({
+        id: uri,
+        remoteId: source,
+        name: 'moving.json',
+        lastRemoteChecksum: '',
+        lastSynced: '',
+        doc: notebookJson('example'),
+        md5Checksum: '',
+      })
+      await expect(store.syncMarkdownFile(uri)).rejects.toThrow(
+        'Source changed'
+      )
+      expect(drive.createContent).not.toHaveBeenCalled()
+      expect(drive.saveContent).not.toHaveBeenCalled()
+      expect(claim).toBe(linked ? `f:${md5(source)}:index` : undefined)
+      store.stopSyncQueue()
+    }
+  )
+
+  it('reuses one Drive index on first journal edits from independent profiles', async () => {
+    const source = 'https://drive.google.com/file/d/report/view'
+    const index = 'https://drive.google.com/file/d/index/view'
+    const parent = 'https://drive.google.com/drive/folders/parent'
+    const content = await encodeRunmeOperationLogSnapshot(
+      create(parser_pb.NotebookSchema, {
+        cells: [
+          create(parser_pb.CellSchema, {
+            refId: 'heading',
+            kind: parser_pb.CellKind.MARKUP,
+            value: '# Title',
+          }),
+        ],
+      })
+    )
+    const drive = {
+      getMetadata: vi.fn(async () => ({
+        name: 'report.runme',
+        parents: [parent],
+      })),
+      getVersionMetadata: vi.fn(async (uri: string) =>
+        uri === source
+          ? { md5Checksum: md5(content), headRevisionId: 'v1' }
+          : { version: '2', properties: { runmeMarkdownFrom: 'report' } }
+      ),
+      loadContent: vi.fn(async () => content),
+      checkMarkdownNameAvailable: vi.fn(),
+      getMetadataIfExists: vi.fn(async () => ({
+        uri: index,
+        parents: [parent],
+      })),
+      createContent: vi.fn(async () => ({ uri: index, parents: [parent] })),
+      saveContent: vi.fn(),
+    }
+    for (const actorId of ['first', 'second']) {
+      const store = createTestStore(drive, {
+        operationLogStorage: new MemoryOperationLogStorage(),
+      })
+      vi.spyOn(store as any, 'enqueueSync').mockImplementation(() => undefined)
+      const enqueue = vi
+        .spyOn(store as any, 'enqueueMarkdownSync')
+        .mockImplementation(() => undefined)
+      const uri = await store.importTrustedDriveSnapshot(source, 'report.runme')
+      expect(enqueue).not.toHaveBeenCalled()
+      const notebook = await store.load(uri)
+      notebook.cells[0].value = '# ' + actorId
+      const journal = await store.createOperationLogSaveStore(uri, { actorId })
+      await journal.save(uri, notebook)
+      expect(enqueue).toHaveBeenCalledWith(uri)
+      await store.syncMarkdownFile(uri)
+      expect(drive.saveContent).toHaveBeenLastCalledWith(
+        index,
+        expect.stringContaining(actorId),
+        'text/markdown'
+      )
+    }
+    expect(drive.createContent).toHaveBeenCalledTimes(1)
+    expect(drive.createContent).toHaveBeenCalledWith(
+      parent,
+      'report.index.md',
+      expect.stringContaining('first'),
+      'text/markdown',
+      { derivedFromSourceId: 'report', derivedKind: 'markdown' }
+    )
+  })
+
   it('serializes notebooks to markdown locally before uploading the sidecar', async () => {
     const markdownUri = 'https://drive.google.com/file/d/sidecar123/view'
     const remoteUri = 'https://drive.google.com/file/d/notebook123/view'
     const driveStore = {
+      getMetadata: vi.fn(async () => ({
+        name: 'notebook.json',
+        parents: ['https://drive.google.com/drive/folders/parent'],
+      })),
+      getDerivedCopyClaim: vi.fn(async () => `f:${md5(remoteUri)}:sidecar123`),
+      getDerivedCopyTarget: vi.fn(async () => ({ uri: markdownUri })),
+      getVersionMetadata: vi.fn(async () => ({
+        version: '1',
+        properties: { runmeMarkdownFrom: 'notebook123' },
+      })),
       saveContent: vi.fn(async () => undefined),
     }
     const store = createTestStore(driveStore)
@@ -8510,7 +8685,12 @@ describe('LocalNotebooks markdown sidecar sync', () => {
         children: [],
         parents: [parentRemoteUri],
       })),
-      findByCreateOperation: vi.fn(async () => null),
+      checkMarkdownNameAvailable: vi.fn(),
+      getMetadataIfExists: vi.fn(async () => ({ uri: markdownUri })),
+      getVersionMetadata: vi.fn(async () => ({
+        version: '1',
+        properties: { runmeMarkdownFrom: 'notebook123' },
+      })),
       create: vi.fn(async () => {
         createStarted()
         await releaseCreatePromise
@@ -8550,11 +8730,11 @@ describe('LocalNotebooks markdown sidecar sync', () => {
     await Promise.all([firstSync, secondSync])
 
     expect(driveStore.create).toHaveBeenCalledTimes(1)
-    expect(driveStore.findByCreateOperation).toHaveBeenCalledTimes(1)
+    expect(driveStore.checkMarkdownNameAvailable).toHaveBeenCalledTimes(1)
     expect(driveStore.saveContent).toHaveBeenCalledTimes(2)
     await expect(files.get('local://file/notebook')).resolves.toMatchObject({
       markdownUri,
-      markdownCreateOperationId: 'markdown-operation-1',
+      markdownCreateOperationId: undefined,
     })
   })
 })

@@ -32,7 +32,9 @@ const NOTEBOOK_JSON_WRITE_OPTIONS = {
 } as unknown as Parameters<typeof toJsonString>[2]
 const DRIVE_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder'
 export const DRIVE_CREATE_OPERATION_PROPERTY = 'runmeCreateOperationId'
-const DERIVED_COPY_PROPERTY = 'runmeIpynbCopy'
+export type DerivedCopyKind = 'ipynb' | 'markdown'
+const claimProperty = { ipynb: 'runmeIpynbCopy', markdown: 'runmeMarkdownIndex' }
+export const MARKDOWN_SOURCE_PROPERTY = 'runmeMarkdownFrom'
 /** Shared across OAuth clients, including workload identity and end-user sign-in. */
 export const DERIVED_COPY_SOURCE_PROPERTY = 'runmeDerivedFrom'
 export const DRIVE_CREATE_EXPECTED_CHECKSUM_PROPERTY =
@@ -1443,8 +1445,9 @@ function extractBody(response: { body?: string; result?: unknown }): string {
 }
 
 export interface DriveCreateOptions {
-  /** Source Drive file ID for an automatically generated Colab copy. */
+  /** Source Drive file ID for an automatically generated copy. */
   derivedFromSourceId?: string
+  derivedKind?: DerivedCopyKind
   createOperationId?: string
   expectedContentChecksum?: string
   expectedRequestFingerprint?: string
@@ -1850,27 +1853,31 @@ export class DriveNotebookStore {
   }
 
   /** Read the shared copy identity from the source, not a profile-local cache. */
-  async getDerivedCopyClaim(uri: string): Promise<string | undefined> {
+  async getDerivedCopyClaim(
+    uri: string,
+    kind: DerivedCopyKind = 'ipynb'
+  ): Promise<string | undefined> {
     const { id, resourceKey } = parseDriveItem(uri)
     const { metadata } = await (
       await this.getFilesClient()
     ).readVersionMetadata(id, resourceKey)
-    return metadata?.properties?.[DERIVED_COPY_PROPERTY]
+    return metadata?.properties?.[claimProperty[kind]]
   }
 
   /** Client-side property check and readback; competing writers can still race. */
   async updateDerivedCopyClaimAfterCheck(
     uri: string,
     expected: string | undefined,
-    next: string | null
+    next: string | null,
+    kind: DerivedCopyKind = 'ipynb'
   ): Promise<boolean> {
     const { id, resourceKey } = parseDriveItem(uri)
     const client = await this.getFilesClient()
     const { metadata } = await client.readVersionMetadata(id, resourceKey)
-    if (!metadata || metadata.properties?.[DERIVED_COPY_PROPERTY] !== expected)
+    if (!metadata || metadata.properties?.[claimProperty[kind]] !== expected)
       return false
-    await client.setPublicProperty(id, DERIVED_COPY_PROPERTY, next, resourceKey)
-    return (await this.getDerivedCopyClaim(uri)) === (next ?? undefined)
+    await client.setPublicProperty(id, claimProperty[kind], next, resourceKey)
+    return (await this.getDerivedCopyClaim(uri, kind)) === (next ?? undefined)
   }
 
   /**
@@ -1881,13 +1888,28 @@ export class DriveNotebookStore {
    */
   async getDerivedCopyTarget(
     uri: string,
-    sourceUri: string
+    sourceUri: string,
+    kind: DerivedCopyKind = 'ipynb'
   ): Promise<NotebookStoreItem | null> {
     const target = await this.getMetadataIfExists(uri)
     if (!target) return null
     const sourceId = parseDriveItem(sourceUri).id
     const version = await this.getVersionMetadata(uri)
     const owner = version?.properties?.[DERIVED_COPY_SOURCE_PROPERTY]
+    const markdownOwner = version?.properties?.[MARKDOWN_SOURCE_PROPERTY]
+    if (kind === 'markdown') {
+      if (
+        markdownOwner !== sourceId ||
+        owner !== undefined ||
+        parseDriveItem(uri).id === sourceId ||
+        target.type !== NotebookStoreItemType.File ||
+        target.mimeType !== 'text/markdown'
+      )
+        throw new Error('Cannot verify Markdown index ownership.')
+      return target
+    }
+    if (markdownOwner !== undefined)
+      throw new Error('Cannot use a Markdown index as a Colab copy.')
     if (owner === sourceId) return target
     const mismatch = () =>
       new Error(
@@ -1929,16 +1951,43 @@ export class DriveNotebookStore {
     return target
   }
 
+  /** Old indexes have random private creation IDs and no portable owner.
+   * A matching sibling can block creation, but never authorizes a write. */
+  async checkMarkdownNameAvailable(
+    parentUri: string,
+    name: string
+  ): Promise<void> {
+    const parent = parseDriveItem(parentUri)
+    const result = await this.search(
+      {
+        q: `trashed = false and '${escapeDriveQueryValue(parent.id)}' in parents and name = '${escapeDriveQueryValue(name)}'`,
+        includeItemsFromAllDrives: true,
+        supportsAllDrives: true,
+        pageSize: 1,
+        fields: 'nextPageToken,incompleteSearch,files(id)',
+      },
+      driveResourceKeyHeaders(parent)
+    )
+    if (result.incompleteSearch || result.nextPageToken || result.files.length)
+      throw new Error(
+        'Cannot safely create Markdown index. Check Drive for an unlinked index before retrying.'
+      )
+  }
+
   /** Recover a copy across authentication clients, including an unconfirmed create. */
   async waitForDerivedCopy(
-    sourceUri: string
+    sourceUri: string,
+    kind: DerivedCopyKind = 'ipynb'
   ): Promise<NotebookStoreItem | null> {
     const sourceId = parseDriveItem(sourceUri).id
     const legacyOperation = `runme-ipynb-${md5(driveFileUrl(sourceId))}`
     for (const delayMs of [0, 250, 500, 1_000, 2_000]) {
       if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs))
       const result = await this.search({
-        q: `trashed = false and (properties has { key='${DERIVED_COPY_SOURCE_PROPERTY}' and value='${escapeDriveQueryValue(sourceId)}' } or appProperties has { key='${DRIVE_CREATE_OPERATION_PROPERTY}' and value='${legacyOperation}' })`,
+        q:
+          kind === 'markdown'
+            ? `trashed = false and properties has { key='${MARKDOWN_SOURCE_PROPERTY}' and value='${escapeDriveQueryValue(sourceId)}' }`
+            : `trashed = false and (properties has { key='${DERIVED_COPY_SOURCE_PROPERTY}' and value='${escapeDriveQueryValue(sourceId)}' } or appProperties has { key='${DRIVE_CREATE_OPERATION_PROPERTY}' and value='${legacyOperation}' })`,
         includeItemsFromAllDrives: true,
         supportsAllDrives: true,
         pageSize: 2,
@@ -1947,16 +1996,22 @@ export class DriveNotebookStore {
       if (
         result.incompleteSearch ||
         result.nextPageToken ||
-        result.files.length > 1
+        result.files.length > 1 ||
+        (result.files.length && !result.files[0]?.id)
       )
         throw new Error(
-          'Could not identify a unique Colab copy for this source notebook.'
+          `Could not identify a unique ${kind === 'markdown' ? 'Markdown index' : 'Colab copy'} for this source notebook.`
         )
-      if (result.files[0]?.id)
-        return this.getDerivedCopyTarget(
+      if (result.files[0]?.id) {
+        const target = await this.getDerivedCopyTarget(
           driveFileUrl(result.files[0].id),
-          sourceUri
+          sourceUri,
+          kind
         )
+        if (!target && kind === 'markdown')
+          throw new Error('Discovered Markdown index is unavailable.')
+        return target
+      }
     }
     return null
   }
@@ -2084,7 +2139,10 @@ export class DriveNotebookStore {
           ...(options.derivedFromSourceId
             ? {
                 properties: {
-                  [DERIVED_COPY_SOURCE_PROPERTY]: options.derivedFromSourceId,
+                  [options.derivedKind === 'markdown'
+                    ? MARKDOWN_SOURCE_PROPERTY
+                    : DERIVED_COPY_SOURCE_PROPERTY]:
+                    options.derivedFromSourceId,
                 },
               }
             : {}),
@@ -2124,7 +2182,8 @@ export class DriveNotebookStore {
         if (options.derivedFromSourceId) {
           const target = await this.getDerivedCopyTarget(
             driveFileUrl(options.fileId),
-            driveFileUrl(options.derivedFromSourceId)
+            driveFileUrl(options.derivedFromSourceId),
+            options.derivedKind
           )
           if (!target) throw error
         }
