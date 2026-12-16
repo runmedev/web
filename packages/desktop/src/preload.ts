@@ -4,6 +4,9 @@ import { type DesktopBridge, channels } from './protocol.js'
 
 // Sandboxed preload exposes only the tool transport, never ipcRenderer or Node.
 const bridge: DesktopBridge = {
+  getNotebookTrustPolicy: () =>
+    ipcRenderer.sendSync(channels.notebookTrustPolicy),
+  reportDriveLink: (entry) => ipcRenderer.send(channels.driveLinkLog, entry),
   openExternalLink: (url) => ipcRenderer.invoke(channels.openExternalLink, url),
   googleAccessToken: (request) =>
     ipcRenderer.invoke(channels.googleToken, request),

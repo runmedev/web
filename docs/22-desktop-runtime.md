@@ -308,3 +308,33 @@ restart, read/write a shared Drive notebook, refresh credentials after expiry,
 and check denied IAM/Drive permissions fail without interactive fallback.
 The local test suite covers policy, metadata acquisition, expiry, disconnect, transport,
 and registry parity; it cannot certify the pod's IAM, Drive ACLs, or sandbox.
+
+## Configure unattended notebook trust
+
+Pass repeatable flags to the existing sidecar entrypoint:
+
+```sh
+start-headless.sh \
+  --trusted-shared-drive=SHARED_DRIVE_ID_1 \
+  --trusted-folder=FOLDER_ID \
+  --trusted-owner=developer@example.net \
+  --trusted-owner-domain=example.org \
+  --trusted-my-drive-notebook=FILE_ID:developer@example.org
+```
+
+Use the exact Drive ID, not a folder ID, URL or display name. A Shared Drive
+grant covers all notebooks on that drive. A folder rule covers its verified
+descendants (including a Shared Drive root); unresolved ancestry and shortcuts
+do not establish a match. Owner and domain rules compare the owner emails
+returned by Drive, not editors, sharing users or identities embedded in a
+notebook. Domain matching is case-insensitive and exact (no subdomains). Each
+rule is individually sufficient. If an owner email is hidden, it cannot match. For My Drive, pin both the exact file
+ID and owner email reported by Google; an absent or different owner does not
+match. The agent still needs working Drive credentials, file access, download
+permission and verifiable content version. No drives or files are trusted by
+default **through these flags**. Restart the sidecar to change managed grants.
+Removing a grant affects later imports; it does not delete local notebooks.
+
+When an open is blocked, search container stderr for the returned `intentId`.
+The JSON event identifies the import stage, code, file ID, and (if available)
+Shared Drive ID and HTTP status, not the notebook contents or Google error body.

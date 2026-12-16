@@ -267,6 +267,124 @@ describe("driveLinkCoordinator intent storage", () => {
     ]);
   });
 
+  it("returns the actual review reason and opens after an explicit drive grant", async () => {
+    const { driveLinkCoordinator: c } = await import("./driveLinkCoordinator");
+    const { saveProfileTrustedSharedDriveIds } = await import(
+      "./sharedNotebookTrust"
+    );
+    const { appLogger } = await import("./logging/runtime");
+    const log = vi.spyOn(appLogger, "warn");
+    const deps = createCoordinatorDeps("outside@partner.example");
+    const data = createPreflight("outside@partner.example");
+    const shared = {
+      ...data,
+      preflight: { ...data.preflight, driveId: "drive-A" },
+    };
+    deps.fetchPreflight.mockResolvedValue(shared);
+    c.configure(deps);
+    const result = await c.openWithStatus(data.item.uri);
+    expect(result).toMatchObject({
+      status: "awaiting_review",
+      stage: "trust",
+      code: "DRIVE_LINK_SHARED_DRIVE_REVIEW",
+      driveId: "drive-A",
+    });
+    expect(log).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        attrs: expect.objectContaining({
+          intentId: result.intentId,
+          code: result.code,
+        }),
+      }),
+    );
+    expect(await c.openWithStatus(data.item.uri)).toEqual(result);
+    expect(deps.importFile).not.toHaveBeenCalled();
+    saveProfileTrustedSharedDriveIds(["drive-A"]);
+    await c.recheckTrust();
+    expect(deps.fetchPreflight).toHaveBeenCalledTimes(2);
+    expect(deps.importFile).toHaveBeenCalledTimes(1);
+    expect(c.getDiagnosticForFile("file123")).toMatchObject({
+      intentId: result.intentId,
+      status: "opened",
+      localUri: "local://file/file123",
+    });
+  });
+  it.each([401, 403, 404, 503])(
+    "reports Drive HTTP %i without disclosing the URL or error body",
+    async (status) => {
+      const { driveLinkCoordinator: c } = await import(
+        "./driveLinkCoordinator"
+      );
+      const deps = createCoordinatorDeps();
+      deps.fetchPreflight.mockRejectedValue(
+        Object.assign(new Error("sensitive response body"), { status }),
+      );
+      c.configure(deps);
+      const result = await c.openWithStatus(
+        "https://drive.google.com/file/d/file123/view?resourcekey=sensitive-resource",
+      );
+      expect(result).toMatchObject({
+        fileId: "file123",
+        httpStatus: status,
+        stage: "metadata",
+        code:
+          status === 401
+            ? "DRIVE_LINK_AUTH_REQUIRED"
+            : status === 503
+              ? "DRIVE_LINK_FAILED"
+              : "DRIVE_LINK_NOT_FOUND_OR_DENIED",
+      });
+      expect(c.getDiagnosticForFile("file123")).toEqual(result);
+      expect(c.getDiagnosticForFile("unrelated")).toBeUndefined();
+      expect(JSON.stringify(result)).not.toContain("sensitive");
+      expect(deps.importFile).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["NO_VERSION", "DOWNLOAD_DENIED"] as const)(
+    "an allowlisted drive still enforces %s",
+    async (reason) => {
+      const { driveLinkCoordinator: c } = await import(
+        "./driveLinkCoordinator"
+      );
+      const { saveProfileTrustedSharedDriveIds } = await import(
+        "./sharedNotebookTrust"
+      );
+      saveProfileTrustedSharedDriveIds(["drive-A"]);
+      const deps = createCoordinatorDeps("external@partner.example");
+      const data = createPreflight();
+      const file = {
+        ...data.preflight,
+        driveId: "drive-A",
+        owners: [],
+        ...(reason === "NO_VERSION"
+          ? { version: "", md5Checksum: "", headRevisionId: "" }
+          : { canDownload: false }),
+      };
+      deps.fetchPreflight.mockResolvedValue({ ...data, preflight: file });
+      c.configure(deps);
+      expect(await c.openWithStatus(data.item.uri)).toMatchObject({
+        status: "failed",
+        code: `DRIVE_LINK_${reason}`,
+      });
+      expect(deps.importFile).not.toHaveBeenCalled();
+    },
+  );
+  it("does not misdiagnose a quota-related 403 as a missing file", async () => {
+    const { driveLinkCoordinator: c } = await import("./driveLinkCoordinator");
+    const deps = createCoordinatorDeps();
+    deps.fetchPreflight.mockRejectedValue(
+      Object.assign(new Error("rateLimitExceeded"), { status: 403 }),
+    );
+    c.configure(deps);
+    expect(await c.openWithStatus(createPreflight().item.uri)).toMatchObject({
+      status: "failed",
+      httpStatus: 403,
+      code: "DRIVE_LINK_RATE_LIMITED",
+    });
+  });
+
   it("persists explicit document trust before opening a reviewed notebook", async () => {
     const remoteUri = "https://drive.google.com/file/d/file123/view";
     const { driveLinkCoordinator } = await import("./driveLinkCoordinator");

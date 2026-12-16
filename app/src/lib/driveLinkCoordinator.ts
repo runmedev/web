@@ -2,6 +2,13 @@ import { useEffect, useState } from "react";
 
 import { type SharedNotebookPreflight, parseDriveItem } from "../storage/drive";
 import { NotebookStoreItemType } from "../storage/notebook";
+import {
+  type DriveLinkDiagnostic,
+  type DriveLinkReason,
+  currentDiagnostic,
+  diagnostic,
+  logDriveLink,
+} from "./driveLinkDiagnostic";
 import { appLogger } from "./logging/runtime";
 import {
   type SharedNotebookTrustDecision,
@@ -37,6 +44,8 @@ export interface DriveLinkIntent {
   lastErrorMessage?: string;
   preflight?: SharedNotebookPreflight;
   trustDecision?: SharedNotebookTrustDecision;
+  diagnostic?: DriveLinkDiagnostic;
+  stage?: DriveLinkDiagnostic["stage"];
 }
 
 export interface DriveLinkCoordinatorSnapshot {
@@ -101,16 +110,9 @@ function isLocalUri(uri: string): boolean {
 
 export function isDriveAuthError(error: unknown): boolean {
   const message = String(error).toLowerCase();
-  return [
-    "auth",
-    "oauth",
-    "token",
-    "popup",
-    "consent",
-    "required",
-    "access denied",
-    "not configured",
-  ].some((token) => message.includes(token));
+  return ["auth", "oauth", "token", "popup", "consent"].some((token) =>
+    message.includes(token),
+  );
 }
 
 export function isDriveMissingOrAccessDeniedError(error: unknown): boolean {
@@ -126,8 +128,12 @@ export function isDriveMissingOrAccessDeniedError(error: unknown): boolean {
   );
 }
 
-function toDriveLinkAccessErrorMessage(remoteUri: string): string {
-  return `Failed to load shared Drive link (${remoteUri}). The file may not exist or you may not have permission to access it.`;
+function driveHttpStatus(error: unknown): number | undefined {
+  const status = (error as { status?: unknown } | null)?.status;
+  if (typeof status === "number" && status >= 400 && status <= 599)
+    return status;
+  const match = String(error).match(/Drive request failed \(([45]\d\d)\b/i);
+  return match ? Number(match[1]) : undefined;
 }
 
 function getIntentStorage(): Storage | null {
@@ -217,6 +223,10 @@ function persistIntents(intents: DriveLinkIntent[]): void {
 
 class DriveLinkCoordinatorRuntime {
   private intents = loadIntents();
+  // Keep terminal results after removing their intents from the UI queue. Bounded,
+  // profile-local, and keyed by attempt (never use the global last error).
+  private completed = new Map<string, DriveLinkDiagnostic>();
+
   private lastMessage: string | null = null;
 
   private listeners = new Set<() => void>();
@@ -234,6 +244,7 @@ class DriveLinkCoordinatorRuntime {
     const principalChanged = nextPrincipal !== this.configuredPrincipal;
     this.configuredPrincipal = nextPrincipal;
 
+    if (principalChanged) this.completed.clear();
     if (nextPrincipal && principalChanged) {
       let changed = false;
       this.intents = this.intents.map((intent) => {
@@ -244,6 +255,7 @@ class DriveLinkCoordinatorRuntime {
         return {
           ...intent,
           status: "pending",
+          diagnostic: undefined,
           updatedAt: nowIso(),
         };
       });
@@ -283,11 +295,38 @@ class DriveLinkCoordinatorRuntime {
     return this.intents.length > 0;
   }
 
+  getDiagnosticForFile(fileId: string): DriveLinkDiagnostic | undefined {
+    const intent = this.intents.find(
+      (item) => parseDriveItem(item.remoteUri).id === fileId,
+    );
+    if (intent) return currentDiagnostic(intent);
+    return [...this.completed.values()]
+      .reverse()
+      .find((item) => item.fileId === fileId);
+  }
+
+  private complete(result: DriveLinkDiagnostic): void {
+    if (this.completed.size >= 64)
+      this.completed.delete(this.completed.keys().next().value!);
+    this.completed.set(result.intentId, result);
+    this.intents = this.intents.filter((item) => item.id !== result.intentId);
+    logDriveLink(result);
+    this.persistAndEmit();
+  }
+
   async enqueue(
     remoteUri: string,
     source: "url" | "manual" = "manual",
     options: { focus?: boolean; pageId?: string } = {},
   ): Promise<void> {
+    await this.openWithStatus(remoteUri, source, options);
+  }
+
+  async openWithStatus(
+    remoteUri: string,
+    source: "url" | "manual" = "manual",
+    options: { focus?: boolean; pageId?: string } = {},
+  ): Promise<DriveLinkDiagnostic> {
     const action = this.resolveAction(remoteUri);
     const focus = options.focus !== false;
     const existing = this.intents.find(
@@ -297,14 +336,27 @@ class DriveLinkCoordinatorRuntime {
       if (focus && (!existing.focus || existing.pageId !== options.pageId)) {
         this.updateIntent(existing.id, { focus: true, pageId: options.pageId });
       }
-      return;
+      if (
+        existing.status === "failed" ||
+        existing.status === "waiting_for_auth"
+      ) {
+        await this.processPending();
+        return (
+          this.completed.get(existing.id) ??
+          currentDiagnostic(
+            this.intents.find((item) => item.id === existing.id) ?? existing,
+          )
+        );
+      }
+      return currentDiagnostic(existing);
     }
 
     this.lastMessage = null;
+    const id = createIntentId();
     this.intents = [
       ...this.intents,
       {
-        id: createIntentId(),
+        id,
         remoteUri,
         action,
         source,
@@ -316,8 +368,13 @@ class DriveLinkCoordinatorRuntime {
         retryCount: 0,
       },
     ];
+    const queued = this.intents[this.intents.length - 1];
     this.persistAndEmit();
     await this.processPending();
+    return (
+      this.completed.get(id) ??
+      currentDiagnostic(this.intents.find((item) => item.id === id) ?? queued)
+    );
   }
 
   consumeUrlIntentFromLocation(): boolean {
@@ -388,6 +445,21 @@ class DriveLinkCoordinatorRuntime {
     await this.processPending();
   }
 
+  async recheckTrust(): Promise<void> {
+    let changed = false;
+    for (const intent of this.intents) {
+      // A new folder rule may need ancestry that the old preflight didn't fetch.
+      if (intent.status === "awaiting_review") {
+        this.updateIntent(intent.id, {
+          status: "pending",
+          diagnostic: undefined,
+        });
+        changed = true;
+      }
+    }
+    if (changed) await this.processPending();
+  }
+
   async trustAndOpen(intentId: string): Promise<void> {
     const intent = this.intents.find((item) => item.id === intentId);
     const principal = this.deps?.getEffectivePrincipal();
@@ -409,6 +481,7 @@ class DriveLinkCoordinatorRuntime {
     );
     this.updateIntent(intentId, {
       status: "pending",
+      diagnostic: undefined,
       // The user explicitly chose the "Trust This Document And Open" action.
       focus: true,
       lastErrorMessage: undefined,
@@ -431,13 +504,14 @@ class DriveLinkCoordinatorRuntime {
       await deps.ensureAccessToken({ interactive: true });
     } catch (error) {
       if (isDriveAuthError(error)) {
-        this.lastMessage = String(error);
+        this.lastMessage =
+          "Drive authorization failed. Reconnect Drive and retry.";
         this.intents = this.intents.map((intent) =>
           intent.status === "waiting_for_auth" || intent.status === "failed"
             ? {
                 ...intent,
                 status: "waiting_for_auth",
-                lastErrorMessage: String(error),
+                lastErrorMessage: this.lastMessage ?? undefined,
                 updatedAt: nowIso(),
               }
             : intent,
@@ -467,6 +541,14 @@ class DriveLinkCoordinatorRuntime {
         }
         await this.processIntent(intent.id);
       }
+      // Requests may have arrived during an await after taking the snapshot.
+      let next: DriveLinkIntent | undefined;
+      while (
+        this.deps &&
+        (next = this.intents.find((item) => item.status === "pending"))
+      ) {
+        await this.processIntent(next.id);
+      }
     } finally {
       this.processing = false;
     }
@@ -486,20 +568,31 @@ class DriveLinkCoordinatorRuntime {
     this.updateIntent(intentId, {
       status: "processing",
       retryCount: intent.retryCount + 1,
+      preflight: undefined,
+      trustDecision: undefined,
+      stage: "auth",
+      diagnostic: undefined,
       lastErrorMessage: undefined,
     });
 
+    let stage: DriveLinkDiagnostic["stage"] = "auth";
+    let reason: DriveLinkReason = "FAILED";
+    let openedUri: string | undefined;
     try {
       await deps.ensureAccessToken({ interactive: false });
 
       if (intent.action === "mount_shared_folder") {
+        stage = "mount";
+        this.updateIntent(intentId, { stage });
         const localFolderUri = await deps.updateFolder(intent.remoteUri);
+        openedUri = localFolderUri;
         if (!deps.getWorkspaceItems().includes(localFolderUri)) {
           deps.addWorkspaceItem(localFolderUri);
         }
         deps.removeWorkspaceItem(intent.remoteUri);
       } else {
-        this.updateIntent(intentId, { status: "fetching_metadata" });
+        stage = "metadata";
+        this.updateIntent(intentId, { status: "fetching_metadata", stage });
         const { item, parents, preflight } = await deps.fetchPreflight(
           intent.remoteUri,
         );
@@ -510,6 +603,7 @@ class DriveLinkCoordinatorRuntime {
         this.updateIntent(intentId, { preflight, trustDecision });
 
         if (!preflight.canDownload) {
+          reason = "DOWNLOAD_DENIED";
           throw new Error(
             "Google Drive does not allow this file to be downloaded.",
           );
@@ -519,23 +613,35 @@ class DriveLinkCoordinatorRuntime {
           !preflight.headRevisionId &&
           !preflight.md5Checksum
         ) {
+          reason = "NO_VERSION";
           throw new Error(
             "Google Drive did not provide a content version, so Runme cannot safely import this notebook.",
           );
         }
         if (!trustDecision.trusted) {
           this.lastMessage = null;
+          const result = currentDiagnostic({
+            ...intent,
+            status: "awaiting_review",
+            diagnostic: undefined,
+            preflight,
+            trustDecision,
+          });
+          logDriveLink(result);
           this.updateIntent(intentId, {
             status: "awaiting_review",
+            diagnostic: result,
             lastErrorMessage: undefined,
           });
           return;
         }
 
+        stage = "mount";
         const parentFolder = parents.find(
           (parent) => parent.type === NotebookStoreItemType.Folder,
         );
         if (parentFolder) {
+          this.updateIntent(intentId, { status: "processing", stage });
           const localFolderUri = await deps.updateFolder(
             parentFolder.uri,
             parentFolder.name,
@@ -545,6 +651,8 @@ class DriveLinkCoordinatorRuntime {
           }
         }
 
+        stage = "import";
+        this.updateIntent(intentId, { status: "processing", stage });
         const localFileUri = await deps.importFile(item.uri, item.name, {
           mimeType: item.mimeType,
           expected: {
@@ -553,6 +661,9 @@ class DriveLinkCoordinatorRuntime {
             version: preflight.version,
           },
         });
+        openedUri = localFileUri;
+        stage = "open";
+        this.updateIntent(intentId, { stage });
         deps.removeWorkspaceItem(intent.remoteUri);
         // A second link to this file may have selected a different page during import.
         const navigation = this.intents.find((item) => item.id === intentId);
@@ -573,33 +684,59 @@ class DriveLinkCoordinatorRuntime {
       }
 
       this.lastMessage = null;
-      this.intents = this.intents.filter((item) => item.id !== intentId);
-      this.persistAndEmit();
-    } catch (error) {
-      const message = String(error);
-      const waitingForAuth = isDriveAuthError(error);
-      const terminalMissingOrAccessDenied =
-        isDriveMissingOrAccessDeniedError(error);
-      appLogger.error("Failed to process shared Drive link", {
-        attrs: {
-          scope: "storage.drive.share",
-          code: "DRIVE_SHARED_LINK_PROCESS_FAILED",
-          remoteUri: intent.remoteUri,
-          action: intent.action,
-          error: message,
-        },
+      const latest =
+        this.intents.find((item) => item.id === intentId) ?? intent;
+      this.complete({
+        ...diagnostic(latest, "OPENED", "opened", stage),
+        localUri: openedUri,
       });
-      if (terminalMissingOrAccessDenied) {
-        this.lastMessage = toDriveLinkAccessErrorMessage(intent.remoteUri);
-        this.intents = this.intents.filter((item) => item.id !== intentId);
-        this.persistAndEmit();
+    } catch (error) {
+      const status = driveHttpStatus(error);
+      const rateLimited =
+        status === 429 ||
+        (status === 403 &&
+          /(?:userRateLimitExceeded|rateLimitExceeded|dailyLimitExceeded|quotaExceeded)/i.test(
+            String(error),
+          ));
+      const auth =
+        !rateLimited &&
+        (stage === "auth" ||
+          status === 401 ||
+          (!status && isDriveAuthError(error)));
+      const denied =
+        !rateLimited &&
+        !auth &&
+        (status
+          ? status === 403 || status === 404
+          : stage !== "open" && isDriveMissingOrAccessDeniedError(error));
+      if (denied) reason = "NOT_FOUND_OR_DENIED";
+      else if (auth) reason = "AUTH_REQUIRED";
+      else if (rateLimited) reason = "RATE_LIMITED";
+      else if (
+        error instanceof Error &&
+        error.name === "DriveSnapshotChangedError"
+      )
+        reason = "SNAPSHOT_CHANGED";
+      const latest =
+        this.intents.find((item) => item.id === intentId) ?? intent;
+      const result = diagnostic(
+        latest,
+        reason,
+        auth && !denied ? "waiting_for_auth" : "failed",
+        stage,
+        status,
+      );
+      this.lastMessage = result.message;
+      if (denied) {
+        this.complete(result);
         return;
       }
-
-      this.lastMessage = message;
+      logDriveLink(result);
       this.updateIntent(intentId, {
-        status: waitingForAuth ? "waiting_for_auth" : "failed",
-        lastErrorMessage: message,
+        status:
+          result.status === "waiting_for_auth" ? "waiting_for_auth" : "failed",
+        diagnostic: result,
+        lastErrorMessage: result.message,
       });
     }
   }

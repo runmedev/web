@@ -1,3 +1,7 @@
+import {
+  loadProfileNotebookPolicy,
+  managedNotebookTrust,
+} from "../lib/sharedNotebookTrust";
 import { openLinkedNotebookPage } from "../lib/openLinkedNotebookPage";
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
@@ -36,8 +40,13 @@ export function DriveLinkCoordinatorHost() {
       ensureAccessToken,
       getEffectivePrincipal: () => drivePrincipalRef.current,
       fetchPreflight: (remoteUri: string) =>
-        fetchSharedNotebookPreflight(remoteUri, () =>
-          ensureAccessToken({ interactive: false }),
+        fetchSharedNotebookPreflight(
+          remoteUri,
+          () => ensureAccessToken({ interactive: false }),
+          [
+            ...loadProfileNotebookPolicy().folderIds,
+            ...managedNotebookTrust().folderIds,
+          ],
         ),
       updateFolder: (remoteUri: string, name?: string) =>
         store.updateFolder(remoteUri, name),

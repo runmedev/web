@@ -113,3 +113,26 @@ the user wants to switch to the opened notebook, call
   coordination progress before concluding the feature is broken.
 - Prefer `await notebooks.markdownLink(reference)` when replacing
   `local://file/...` text in Markdown with a title and Runme share URL.
+
+## Trust and diagnose a shared notebook
+
+In **Authentication → Notebook trust**, configure Shared Drive IDs, folder IDs, owner
+emails or owner domains. A matching rule lets a notebook open without individual
+review. Folder grants include nested folders. An owner domain trusts every
+Drive-reported owner in that exact domain, not subdomains or lookalike names. This setting
+belongs to the browser profile. Sidecar-configured drives appear separately
+and cannot be removed in the UI. Saving rechecks matching pending reviews.
+Removing an ID does not remove an already imported local copy or an explicit
+individual approval. Only trust drives whose contributors you trust.
+
+For a developer's My Drive file, Google does not supply a Shared Drive ID.
+Use **Trust This Document And Open** in the shared link status tab, or configure
+an [exact file and owner pin in the sidecar](22-desktop-runtime.md#configure-unattended-notebook-trust).
+Sharing the file with a service account grants access, not provenance.
+
+WebMCP `notebooks.open` and `notebooks.show` return `opened: null` until
+there is an actual local notebook. Inspect `code`, `message`, `stage`, and
+`intentId`. Poll only for `DRIVE_LINK_QUEUED`. A trust review needs a decision;
+an authentication failure needs credentials; a Drive 403/404 needs an access
+or existence check, not a new trust grant. Use the intent ID to find the same
+event in Runme logs or desktop sidecar stderr.

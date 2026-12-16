@@ -484,9 +484,19 @@ export function createAppJsGlobals({
   }
 
   const runmeApi = createRunmeApi(runme, sendOutput)
+  const describeMissingNotebook = (uri: string) => {
+    const target = normalizeNotebookReferenceUri(uri)
+    if (!target || !isDriveItemUri(target)) return
+    const result = driveLinkCoordinator.getDiagnosticForFile(
+      parseDriveItem(target).id
+    )
+    if (result && result.status !== 'opened')
+      return `${result.code} (intent ${result.intentId}, stage ${result.stage}): ${result.message}`
+  }
   const notebooksApi = createNotebooksApi({
     resolveNotebook: resolveNotebook ?? (() => runme.getCurrentNotebook()),
     listNotebooks,
+    describeMissingNotebook,
     refreshNotebook,
     requestNotebookWriteAccess,
     gradeUpdate: (before, after) => gradeNotebookUpdate(before, after, signal),
@@ -775,7 +785,7 @@ export function createAppJsGlobals({
       const record = await findLocalRecordForRemote(driveUri)
       if (!record) {
         throw new Error(
-          `Drive document ${driveUri} is not mirrored locally. Open it in Runme before using documents.get/update.`
+          describeMissingNotebook(driveUri) ?? `Drive document is not mirrored locally. Open it in Runme before using documents.get/update.`
         )
       }
       return {
@@ -988,25 +998,28 @@ export function createAppJsGlobals({
       }
     }
     if (info.remoteUri && isDriveItemUri(info.remoteUri)) {
-      await driveLinkCoordinator.enqueue(info.remoteUri, 'manual', {
-        focus: options.focus,
-        ...(options.focus && info.pageId ? { pageId: info.pageId } : {}),
-      })
-      const imported = await resolveNotebookReference(reference)
-      if (imported.localUri?.startsWith('local://file/')) {
-        if (options.focus) {
-          await focusNotebookForRuntime(imported.localUri, info.pageId)
+      const result = await driveLinkCoordinator.openWithStatus(
+        info.remoteUri,
+        'manual',
+        {
+          focus: options.focus,
+          ...(options.focus && info.pageId ? { pageId: info.pageId } : {}),
         }
-        return {
-          ...imported,
-          opened: imported.localUri,
-          ...(options.focus ? { focused: imported.localUri } : {}),
-        }
+      )
+      if (result.status !== 'opened') {
+        return { ...info, opened: null, ...result }
       }
+      if (!result.localUri?.startsWith('local://file/')) {
+        throw new Error('This Drive reference did not open a notebook file.')
+      }
+      const imported = await resolveNotebookReference(reference)
+      if (options.focus)
+        await focusNotebookForRuntime(result.localUri, info.pageId)
       return {
-        ...info,
-        opened: info.remoteUri,
-        status: 'queued_drive_link_coordination',
+        ...imported,
+        ...result,
+        opened: result.localUri,
+        ...(options.focus ? { focused: result.localUri } : {}),
       }
     }
     throw new Error(
@@ -1157,7 +1170,7 @@ export function createAppJsGlobals({
         return 'notebooks.show(reference?): Promise<NotebookReferenceInfo & { opened | focused | status }>. Compatibility helper that opens and focuses a notebook. Prefer notebooks.open(reference), then notebooks.focus(reference) only when the user wants visible focus to change.'
       }
       if (topic === 'open') {
-        return 'notebooks.open(reference?): Promise<NotebookReferenceInfo & { opened | status }>. Opens or imports a notebook without changing the visible notebook focus.'
+        return 'notebooks.open(reference?): Promise<NotebookReferenceInfo & { opened | status }>. Opens without changing focus. A blocked Drive import returns opened: null, status, code, stage, message, and intentId; do not read until opened is a local URI.'
       }
       if (topic === 'focus') {
         return 'notebooks.focus(reference?): Promise<NotebookReferenceInfo & { focused }>. Focuses an already-open notebook without loading it. Call notebooks.open(reference) first.'
