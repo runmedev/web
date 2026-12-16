@@ -226,3 +226,74 @@ describe('Colab source ownership across authentication clients', () => {
     expect(get).not.toHaveBeenCalled()
   })
 })
+
+describe('Markdown index ownership', () => {
+  it('keeps both claim properties and target markers separate across clients', async () => {
+    const remote = driveResponses({ runmeIpynbCopy: 'existing' })
+    const worker = new DriveNotebookStore(async () => 'workload')
+    const reader = new DriveNotebookStore(async () => 'end-user')
+    expect(
+      await worker.updateDerivedCopyClaimAfterCheck(
+        source,
+        undefined,
+        'index',
+        'markdown'
+      )
+    ).toBe(true)
+    expect(await reader.getDerivedCopyClaim(source)).toBe('existing')
+    expect(await reader.getDerivedCopyClaim(source, 'markdown')).toBe('index')
+    await worker.createContent(
+      driveFolderUrl('parent'),
+      'report.index.md',
+      '# Report',
+      'text/markdown',
+      { derivedFromSourceId: 'source', derivedKind: 'markdown' }
+    )
+    expect(remote.metadata().properties).toEqual({
+      runmeMarkdownFrom: 'source',
+    })
+    expect(
+      await reader.getDerivedCopyTarget(copy, source, 'markdown')
+    ).toMatchObject({ uri: copy })
+    await expect(reader.getDerivedCopyTarget(copy, source)).rejects.toThrow(
+      'Markdown'
+    )
+    await expect(
+      reader.getDerivedCopyTarget(copy, driveFileUrl('other'), 'markdown')
+    ).rejects.toThrow('ownership')
+  })
+
+  it.each([
+    { files: [{ id: 'unlinked' }] },
+    { files: [], incompleteSearch: true },
+    { files: [], nextPageToken: 'more' },
+  ])(
+    'blocks creation on an occupied name or partial results',
+    async (result) => {
+      const store = new DriveNotebookStore(async () => 'end-user')
+      const search = vi.spyOn(store, 'search').mockResolvedValue(result)
+      await expect(
+        store.checkMarkdownNameAvailable(
+          driveFolderUrl('parent'),
+          'report.index.md'
+        )
+      ).rejects.toThrow('unlinked')
+      expect(search.mock.calls[0][0].q).toContain(
+        "'parent' in parents and name = 'report.index.md'"
+      )
+    }
+  )
+
+  it('refuses duplicate markers and never searches Colab markers for Markdown', async () => {
+    const store = new DriveNotebookStore(async () => 'end-user')
+    const search = vi
+      .spyOn(store, 'search')
+      .mockResolvedValue({ files: [{ id: 'a' }, { id: 'b' }] })
+    await expect(store.waitForDerivedCopy(source, 'markdown')).rejects.toThrow(
+      'unique Markdown'
+    )
+    expect(search.mock.calls[0][0].q).toBe(
+      "trashed = false and properties has { key='runmeMarkdownFrom' and value='source' }"
+    )
+  })
+})
