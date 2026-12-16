@@ -530,10 +530,8 @@ export async function publishAgentRequest(
   signal: AbortSignal
 ) {
   const mentions = mentionAttributes(text)
-  if (!text.trim() || text.length > MAX_TEXT || !Object.keys(mentions).length)
-    throw new Error(
-      'Include an explicit @agent and enter at most 4000 characters.'
-    )
+  if (!text.trim() || text.length > MAX_TEXT)
+    throw new Error('Enter a message of up to 4000 characters.')
   const body = {
     request_id: crypto.randomUUID(),
     reply_to: 'olympus-aisre-ui',
@@ -555,6 +553,8 @@ export async function publishAgentRequest(
           data,
           attributes: {
             protocol: 'aisre-agent-v1',
+            sender: body.reply_to,
+            request_id: body.request_id,
             direction: 'request',
             'event.type/message': 'true',
             ...mentions,

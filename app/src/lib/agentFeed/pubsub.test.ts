@@ -6,6 +6,7 @@ import {
   decodePost,
   ensureFeedSubscription,
   historyKey,
+  publishAgentRequest,
   publishReply,
   pullBatch,
   recordPosts,
@@ -39,6 +40,24 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Pub/Sub timeline', () => {
+  it('publishes an untagged post without implicitly mentioning an agent', async () => {
+    http.mockResolvedValueOnce(json({ messageIds: ['broker-123'] }))
+    const id = await publishAgentRequest(
+      config,
+      grant,
+      'New incident update',
+      signal
+    )
+    const [message] = JSON.parse(http.mock.calls[0][1].body).messages
+    expect(message.attributes).toEqual({
+      protocol: 'aisre-agent-v1',
+      sender: 'olympus-aisre-ui',
+      request_id: id,
+      direction: 'request',
+      'event.type/message': 'true',
+    })
+    expect(JSON.parse(atob(message.data)).text).toBe('New incident update')
+  })
   it('confines names to fixed Google resource paths', () => {
     expect(validateConfig(config)).toEqual(config)
     for (const topic of [

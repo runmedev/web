@@ -284,7 +284,7 @@ export function SelectorTimeline({
     invalid = err instanceof Error ? err.message : String(err)
   }
   const canSend =
-    !!scope && listening && !busy && mentions.length > 0 && !invalid
+    !!scope && listening && !busy && draft.text.trim().length > 0 && !invalid
   return (
     <section
       aria-label="Selector feed"
@@ -362,7 +362,7 @@ export function SelectorTimeline({
               required
               maxLength={4000}
               className={input}
-              placeholder="@aisre/devinfra What changed?"
+              placeholder="Write a message…"
               disabled={busy}
               value={draft.text}
               onChange={(e) =>
@@ -385,7 +385,7 @@ export function SelectorTimeline({
             {invalid ||
               (mentions.length
                 ? 'To: ' + mentions.join(', ')
-                : 'Mention an @agent, @group/name or @all. This feed’s selector does not address a message.')}
+                : 'Mention an agent to address it directly, or send without a mention.')}
           </p>
           <button className={button} disabled={!canSend}>
             Send message
