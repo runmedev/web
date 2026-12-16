@@ -378,3 +378,29 @@ it('projects only the payload, including older attribute-only cache entries', ()
   expect(post({ agent: 'aisre', text: 'Hello' }).text).toBe('Hello')
   expect(post('Plain message').text).toBe('Plain message')
 })
+
+it('expands only a personal subscription template, in its configured project, after Google identifies the reader', async () => {
+  const topic =
+    'projects/olympus-executor-prod-449501/topics/olympus-executor-events'
+  const subscription = 'projects/olympus-dev-449501/subscriptions/runme-${USER}'
+  for (const username of ['alice', 'bob']) {
+    http.mockResolvedValueOnce(json({ topic }))
+    const resolved = await ensureFeedSubscription(
+      { topic, subscription },
+      { ...grant, email: username + '@openai.com' },
+      signal
+    )
+    expect(resolved.subscription).toBe(
+      'projects/olympus-dev-449501/subscriptions/runme-' + username
+    )
+    expect(http.mock.lastCall?.[0]).toBe(
+      'https://pubsub.googleapis.com/v1/' + resolved.subscription
+    )
+  }
+  expect(() =>
+    validateConfig({
+      topic,
+      subscription: subscription.replace('runme-', 'shared-'),
+    })
+  ).toThrow()
+})

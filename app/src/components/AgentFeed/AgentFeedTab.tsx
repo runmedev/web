@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { useFeedDefaults } from '../../lib/agentFeed/defaults'
 import { useFeedOutlet } from './feedOutlet'
 export { AgentFeedTab as default } from './feedOutlet'
 import {
@@ -26,7 +27,7 @@ import {
 } from '../../lib/agentFeed/conversations'
 import {
   bindFeedReader,
-  readFeedSettings,
+  readStoredFeedSettings,
   showFeed,
 } from '../../lib/agentFeed/controls'
 import {
@@ -96,7 +97,9 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
   }
   const { activePanel, setPanel } = useSidePanel()
   const selected = activePanel === 'agent-feed'
-  const [settings, setSettings] = useState(readFeedSettings)
+  const defaults = useFeedDefaults()
+  const [override, setSettings] = useState(readStoredFeedSettings)
+  const settings = override ?? defaults
   const [connection, setConnection] = useState<Connection | null>(null)
   const [ready, setReady] = useState(false)
   const [retrySdk, setRetrySdk] = useState(0)
@@ -295,7 +298,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     setConnecting(true)
     try {
       const requested = validateConfig(settings)
-      localStorage.setItem(CONFIG_KEY, JSON.stringify(requested))
+      if (override) localStorage.setItem(CONFIG_KEY, JSON.stringify(requested))
       // The normal click path calls GIS inside the original user gesture.
       if (!window.google?.accounts?.oauth2?.initTokenClient)
         await loadGoogleIdentity()
@@ -575,6 +578,26 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
             }}
           >
             <h2 className="font-semibold">Connect a feed</h2>
+            {defaults.topic && (
+              <p className="text-sm text-nb-text-muted">
+                {override ? (
+                  <button
+                    type="button"
+                    className="underline"
+                    disabled={connecting}
+                    onClick={() => {
+                      localStorage.removeItem(CONFIG_KEY)
+                      setSettings(null)
+                      setError('')
+                    }}
+                  >
+                    Use deployment defaults
+                  </button>
+                ) : (
+                  'Using deployment defaults. Connect with Google to start your personal reader.'
+                )}
+              </p>
+            )}
             <label className="block text-sm">
               Topic
               <input
@@ -616,13 +639,15 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
               />
             </label>
             <p className="text-sm text-slate-600">
-              Leave blank to use <code>runme-USERNAME</code> in the subscription
-              project (the topic’s project by default). On Connect, Runme uses
-              the username from your signed-in Google email and creates the
-              subscription if it is missing. New subscriptions expire after 24
-              hours of inactivity. To use an existing dedicated subscription
-              instead, enter its full name. Reading acknowledges messages; never
-              use an agent’s own subscription.
+              A subscription ending in <code>{'runme-${USER}'}</code> uses the
+              verified Google account’s username. Leave blank to use{' '}
+              <code>runme-USERNAME</code> in the subscription project (the
+              topic’s project by default). On Connect, Runme uses the username
+              from your signed-in Google email and creates the subscription if
+              it is missing. New subscriptions expire after 24 hours of
+              inactivity. To use an existing dedicated subscription instead,
+              enter its full name. Reading acknowledges messages; never use an
+              agent’s own subscription.
             </p>
             <button className={primary} disabled={!ready || connecting}>
               {connecting ? 'Connecting…' : 'Connect with Google'}

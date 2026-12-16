@@ -33,6 +33,7 @@ interface WireMessage {
 
 const RESOURCE =
   /^projects\/([a-z0-9][a-z0-9-]*)\/(topics|subscriptions)\/([A-Za-z][A-Za-z0-9_.~+%-]{2,254})$/
+const PERSONAL_SUBSCRIPTION_SUFFIX = '/subscriptions/runme-${USER}'
 const HISTORY_LIMIT = 100
 const MAX_TEXT = 4000
 export const CONFIG_KEY = 'runme.agentFeed.config.v1'
@@ -51,7 +52,13 @@ export function validateConfig(config: FeedConfig): FeedConfig {
   const topic = config.topic.trim(),
     subscription = config.subscription.trim()
   resourcePath(topic, 'topics')
-  if (subscription) resourcePath(subscription, 'subscriptions')
+  if (subscription)
+    resourcePath(
+      subscription.endsWith(PERSONAL_SUBSCRIPTION_SUFFIX)
+        ? subscription.replace('${USER}', 'user')
+        : subscription,
+      'subscriptions'
+    )
   const subscriptionProject = config.subscriptionProject?.trim()
   if (subscriptionProject && !/^[a-z0-9][a-z0-9-]*$/.test(subscriptionProject))
     throw new Error('Expected a subscription project ID.')
@@ -171,7 +178,13 @@ export async function ensureFeedSubscription(
   const project = subscriptionProject || (subscription || topic).split('/')[1]
   const user = grant.email.split('@')[0].toLowerCase()
   const personal = 'projects/' + project + '/subscriptions/runme-' + user
-  const config = { topic, subscription: subscription || personal }
+  const config = {
+    topic,
+    subscription:
+      !subscription || subscription.endsWith(PERSONAL_SUBSCRIPTION_SUFFIX)
+        ? personal
+        : subscription,
+  }
   const path = resourcePath(config.subscription, 'subscriptions')
   const get = () =>
     request<SubscriptionMetadata>(path, config.subscription, grant, signal)

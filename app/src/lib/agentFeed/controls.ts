@@ -1,6 +1,7 @@
 import { tourUiController } from '../tourUiController'
 import { showWorkspaceDocument } from '../workspaceDocuments/workspaceDocumentController'
 import { isSavedFeedUri, settingsTitle, settingsUri } from './conversations'
+import { getFeedDefaults } from './defaults'
 import {
   CONFIG_KEY,
   type FeedConfig,
@@ -37,15 +38,18 @@ let reader: Reader | undefined
 const changes = new EventTarget()
 
 /** Only resource names survive reload. The grant, pending reply and OAuth identity never cross this bridge. */
-export function readFeedSettings(): FeedConfig {
+export function readStoredFeedSettings(): FeedConfig | null {
   try {
     return validateConfig(
       JSON.parse(localStorage.getItem(CONFIG_KEY) ?? 'null')
     )
   } catch {
-    return { topic: '', subscription: '' }
+    return null
   }
 }
+
+export const readFeedSettings = () =>
+  readStoredFeedSettings() ?? getFeedDefaults()
 
 // All settings entry points focus the same regular workspace document.
 export function openFeedSettings() {

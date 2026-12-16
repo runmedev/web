@@ -158,6 +158,15 @@ try {
         JSON.parse(await (window as any).fixtureTools.get(name).execute(input)),
       { name, input }
     )
+  if (process.env.EXPECT_OLYMPUS_DEFAULTS) {
+    const initial = await call('GetAgentFeed')
+    assert.deepEqual(initial.config, {
+      topic,
+      subscription: 'projects/olympus-dev-449501/subscriptions/runme-${USER}',
+    })
+    assert.equal(initial.connected, null)
+    assert.equal(subscriptions, 0)
+  }
   await call('ConfigureAgentFeed', {
     topic,
     subscriptionProject: 'fixture-dev',

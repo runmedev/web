@@ -558,3 +558,29 @@ describe('appConfig OIDC Google shorthand', () => {
     expect(result.warnings).toEqual([])
   })
 })
+
+it('applies deployment feed defaults without overwriting a personal override or starting a reader', async () => {
+  const { applyAppConfig } = await import('./appConfig')
+  const { readFeedSettings } = await import('./agentFeed/controls')
+  const { CONFIG_KEY } = await import('./agentFeed/pubsub')
+  const config = {
+    topic:
+      'projects/olympus-executor-prod-449501/topics/olympus-executor-events',
+    subscription: 'projects/olympus-dev-449501/subscriptions/runme-${USER}',
+  }
+  localStorage.removeItem(CONFIG_KEY)
+  try {
+    expect(applyAppConfig({ feeds: config }, 'inline://feeds').feeds).toEqual(
+      config
+    )
+    expect(readFeedSettings()).toEqual(config)
+    expect(localStorage.getItem(CONFIG_KEY)).toBeNull()
+    const other = { topic: 'projects/other/topics/other', subscription: '' }
+    localStorage.setItem(CONFIG_KEY, JSON.stringify(other))
+    applyAppConfig({ feeds: config }, 'inline://feeds')
+    expect(readFeedSettings()).toEqual(other)
+  } finally {
+    localStorage.removeItem(CONFIG_KEY)
+    applyAppConfig({}, 'inline://clear')
+  }
+})
