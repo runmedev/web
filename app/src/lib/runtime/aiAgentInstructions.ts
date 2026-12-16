@@ -210,7 +210,8 @@ if (opened.localUri) {
   const doc = await notebooks.get({ uri: opened.localUri })
   console.log(doc.notebook.cells)
 } else {
-  console.log(opened.status) // Drive import is still pending.
+  console.log(opened.status, opened.code, opened.message, opened.intentId)
+  // Only poll DRIVE_LINK_QUEUED. Report trust, credential, and access failures; do not change policy.
 }
 \`\`\`
 

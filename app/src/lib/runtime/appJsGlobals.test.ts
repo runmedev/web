@@ -270,8 +270,16 @@ describe('createAppJsGlobals notebook reference helpers', () => {
       },
     } as any)
     const enqueue = vi
-      .spyOn(driveLinkCoordinator, 'enqueue')
-      .mockResolvedValue(undefined)
+      .spyOn(driveLinkCoordinator, 'openWithStatus')
+      .mockResolvedValue({
+        status: 'opened',
+        localUri: 'local://file/imported',
+        code: 'DRIVE_LINK_OPENED',
+        intentId: 'test',
+        fileId: 'test-file',
+        stage: 'open',
+        message: 'Import completed.',
+      })
     const focused = vi.fn()
     const globals = createAppJsGlobals({
       runme: createRunme(),
@@ -303,7 +311,15 @@ describe('createAppJsGlobals notebook reference helpers', () => {
         })),
       },
     } as any)
-    vi.spyOn(driveLinkCoordinator, 'enqueue').mockResolvedValue(undefined)
+    vi.spyOn(driveLinkCoordinator, 'openWithStatus').mockResolvedValue({
+      status: 'opened',
+      localUri: 'local://file/imported',
+      code: 'DRIVE_LINK_OPENED',
+      intentId: 'test',
+      fileId: 'test-file',
+      stage: 'open',
+      message: 'Import completed.',
+    })
     const focused = vi.fn()
     const globals = createAppJsGlobals({
       runme: createRunme(),
@@ -319,6 +335,33 @@ describe('createAppJsGlobals notebook reference helpers', () => {
       opened: 'local://file/imported',
       focused: 'local://file/imported',
     })
+  })
+
+  it('returns a blocked import without claiming an opened URI and explains a subsequent read', async () => {
+    const reference = 'https://drive.google.com/file/d/file-1/view'
+    const blocked = {
+      status: 'awaiting_review',
+      code: 'DRIVE_LINK_MY_DRIVE_REVIEW',
+      intentId: 'attempt-1',
+      fileId: 'file-1',
+      stage: 'trust',
+      message: 'Review the file.',
+    } as const
+    vi.spyOn(driveLinkCoordinator, 'openWithStatus').mockResolvedValue(blocked)
+    vi.spyOn(driveLinkCoordinator, 'getDiagnosticForFile').mockReturnValue(
+      blocked
+    )
+    const globals = createAppJsGlobals({
+      runme: createRunme(),
+      resolveNotebook: () => null,
+    })
+    expect(await globals.notebooks.open(reference)).toMatchObject({
+      ...blocked,
+      opened: null,
+    })
+    await expect(globals.notebooks.get({ uri: reference })).rejects.toThrow(
+      /DRIVE_LINK_MY_DRIVE_REVIEW.*attempt-1.*Review the file/
+    )
   })
 
   it('focuses an already-open notebook separately from opening it', async () => {

@@ -13,6 +13,7 @@ import {
   listRunnerAuthStatus,
 } from '../../auth/runnerAuth'
 
+import { DriveTrustSettings } from './DriveTrustSettings'
 import { OpenAISettings } from './OpenAISettings'
 import {
   isGoogleServiceAccountEmail,
@@ -691,6 +692,7 @@ export default function AuthenticationSettingsPanel() {
           </>
         )}
 
+        <DriveTrustSettings />
         <SettingsSection
           title="Google Drive OAuth flow"
           description="Control how Runme obtains Google Drive credentials. These settings take effect on the next authorization."

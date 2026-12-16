@@ -142,7 +142,12 @@ export function DriveLinkStatusTab({
                     </div>
                   )}
                   <div className="mt-1 text-xs text-nb-text-muted">
-                    action={intent.action} retries={intent.retryCount}
+                    action={intent.action} retries={intent.retryCount} · intent{" "}
+                    {intent.id}
+                    {intent.diagnostic && <> · {intent.diagnostic.code}</>}
+                    {intent.preflight?.driveId && (
+                      <> · Shared Drive {intent.preflight.driveId}</>
+                    )}
                   </div>
                   {intent.lastErrorMessage && (
                     <div className="mt-2 text-xs text-nb-error">
@@ -152,9 +157,10 @@ export function DriveLinkStatusTab({
                   {intent.status === "awaiting_review" && (
                     <div className="mt-3 space-y-3">
                       <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-                        Opening a notebook can display active content and may
-                        expose data available to this browser session. Only
-                        continue if you recognize and trust its source.
+                        {intent.diagnostic?.message} Opening a notebook can
+                        display active content and may expose data available to
+                        this browser session. Only continue if you recognize and
+                        trust its source.
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <Button

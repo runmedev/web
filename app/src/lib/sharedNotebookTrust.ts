@@ -1,7 +1,23 @@
+import {
+  type NotebookSourceRules,
+  normalizeSourceRules,
+  parseSharedDriveIds,
+} from '../../../packages/desktop/src/notebookTrustPolicy'
+import type { DesktopBridge } from '../../../packages/desktop/src/protocol'
 import type { SharedNotebookPreflight } from '../storage/drive'
 
 const TRUST_STORAGE_KEY = 'runme/shared-notebook-trust/v1'
 const TRUSTED_DRIVES_STORAGE_KEY = 'runme/shared-notebook-trusted-drives/v1'
+
+const SOURCE_RULES_KEY = 'runme/shared-notebook-sources/v1'
+const emptyRules = (): NotebookSourceRules => ({
+  folderIds: [],
+  ownerEmails: [],
+  ownerDomains: [],
+})
+export type ProfileNotebookPolicy = NotebookSourceRules & {
+  sharedDriveIds: string[]
+}
 
 const CONSUMER_EMAIL_DOMAINS = new Set([
   'aol.com',
@@ -22,6 +38,19 @@ export type SharedNotebookTrustBasis =
   | 'owned_by_me'
   | 'same_domain'
   | 'trusted_drive'
+  | 'pinned_my_drive_document'
+  | 'trusted_folder'
+  | 'trusted_owner'
+  | 'trusted_owner_domain'
+
+// Only these legacy or human decisions can outlive a policy change.
+function canRemember(basis: SharedNotebookTrustBasis) {
+  return (
+    basis === 'explicit_document' ||
+    basis === 'same_domain' ||
+    basis === 'owned_by_me'
+  )
+}
 
 export interface SharedNotebookTrustRecord {
   provider: 'google-drive'
@@ -167,36 +196,97 @@ export function rememberSharedNotebookTrust(
     subjectFingerprint: sharedNotebookSubjectFingerprint(preflight),
     trustedAt: new Date().toISOString(),
   }
-  saveSharedNotebookTrustRecord(record)
+  // Operator grants are evaluated against fresh metadata on every import.
+  if (canRemember(basis)) saveSharedNotebookTrustRecord(record)
   return record
 }
 
-export function loadTrustedSharedDriveIds(): string[] {
+export function loadProfileNotebookPolicy(): ProfileNotebookPolicy {
+  const empty = { ...emptyRules(), sharedDriveIds: [] }
   const storage = getStorage()
-  if (!storage) {
-    return []
-  }
+  if (!storage) return empty
   try {
-    const parsed = JSON.parse(
-      storage.getItem(TRUSTED_DRIVES_STORAGE_KEY) ?? '[]'
-    )
-    return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === 'string')
-      : []
+    const saved = storage.getItem(SOURCE_RULES_KEY)
+    if (saved !== null) {
+      const policy = JSON.parse(saved)
+      return {
+        ...normalizeSourceRules(policy),
+        sharedDriveIds: parseSharedDriveIds(policy.sharedDriveIds),
+      }
+    }
+    return {
+      ...empty,
+      sharedDriveIds: parseSharedDriveIds(
+        JSON.parse(storage.getItem(TRUSTED_DRIVES_STORAGE_KEY) ?? '[]')
+      ),
+    }
   } catch {
-    return []
+    return empty
   }
+}
+
+export function saveProfileNotebookPolicy(policy: ProfileNotebookPolicy) {
+  const validated = {
+    ...normalizeSourceRules(policy),
+    sharedDriveIds: parseSharedDriveIds(policy.sharedDriveIds),
+  }
+  const storage = getStorage()
+  if (!storage) throw new Error('Browser storage is unavailable.')
+  storage.setItem(SOURCE_RULES_KEY, JSON.stringify(validated))
+}
+
+export function saveProfileTrustedSharedDriveIds(ids: string[]): void {
+  saveProfileNotebookPolicy({
+    ...loadProfileNotebookPolicy(),
+    sharedDriveIds: ids,
+  })
+}
+
+export function desktopNotebookBridge() {
+  return typeof window === 'undefined'
+    ? undefined
+    : (window as Window & { runmeDesktop?: DesktopBridge }).runmeDesktop
+}
+
+export function managedNotebookTrust() {
+  const managed = desktopNotebookBridge()?.getNotebookTrustPolicy?.()
+  return {
+    sharedDriveIds: managed?.sharedDriveIds ?? [],
+    myDriveNotebooks: managed?.myDriveNotebooks ?? [],
+    folderIds: managed?.folderIds ?? [],
+    ownerEmails: managed?.ownerEmails ?? [],
+    ownerDomains: managed?.ownerDomains ?? [],
+  }
+}
+
+export function loadTrustedSharedDriveIds(
+  managed = managedNotebookTrust()
+): string[] {
+  return [
+    ...new Set([
+      ...loadProfileNotebookPolicy().sharedDriveIds,
+      ...managed.sharedDriveIds,
+    ]),
+  ]
 }
 
 export function evaluateSharedNotebookTrust({
   preflight,
   effectivePrincipal,
   records = loadSharedNotebookTrustRecords(),
-  trustedDriveIds = loadTrustedSharedDriveIds(),
+  trustedDriveIds,
+  profilePolicy = loadProfileNotebookPolicy(),
+  managedPolicy = managedNotebookTrust(),
 }: {
   preflight: SharedNotebookPreflight
   effectivePrincipal: string | null | undefined
   records?: SharedNotebookTrustRecord[]
+  profilePolicy?: ProfileNotebookPolicy
+  managedPolicy?: Partial<NotebookSourceRules> &
+    Pick<
+      ReturnType<typeof managedNotebookTrust>,
+      'sharedDriveIds' | 'myDriveNotebooks'
+    >
   trustedDriveIds?: string[]
 }): SharedNotebookTrustDecision {
   const principal = normalizeGooglePrincipal(effectivePrincipal)
@@ -217,6 +307,7 @@ export function evaluateSharedNotebookTrust({
 
   const stored = records.find(
     (record) =>
+      canRemember(record.basis) &&
       record.effectivePrincipal === principal &&
       record.fileId === preflight.fileId &&
       record.subjectFingerprint === subjectFingerprint
@@ -247,12 +338,96 @@ export function evaluateSharedNotebookTrust({
 
   if (
     preflight.driveId &&
-    trustedDriveIds.some((driveId) => driveId === preflight.driveId)
+    (
+      trustedDriveIds ?? [
+        ...profilePolicy.sharedDriveIds,
+        ...managedPolicy.sharedDriveIds,
+      ]
+    ).includes(preflight.driveId)
   ) {
     return {
       trusted: true,
       basis: 'trusted_drive',
       reason: 'This file belongs to an explicitly trusted Shared Drive.',
+      effectivePrincipal: principal,
+      principalDomain,
+      ownerDomains,
+      subjectFingerprint,
+    }
+  }
+
+  // A Shared Drive's root folder ID is its driveId. Other folders must be
+  // ancestors reported by Drive; never use the pasted URL or a shortcut target.
+  const folderIds = [
+    ...profilePolicy.folderIds,
+    ...(managedPolicy.folderIds ?? []),
+  ]
+  const emails = [
+    ...profilePolicy.ownerEmails,
+    ...(managedPolicy.ownerEmails ?? []),
+  ]
+  const domains = [
+    ...profilePolicy.ownerDomains,
+    ...(managedPolicy.ownerDomains ?? []),
+  ]
+  const ownerEmails = preflight.owners.map((owner) =>
+    normalizeGooglePrincipal(owner.emailAddress)
+  )
+  const sourceDecision = (basis: SharedNotebookTrustBasis, reason: string) => ({
+    trusted: true,
+    basis,
+    reason,
+    effectivePrincipal: principal,
+    principalDomain,
+    ownerDomains,
+    subjectFingerprint,
+  })
+  if (
+    folderIds.some(
+      (id) =>
+        id === preflight.driveId || preflight.ancestorFolderIds?.includes(id)
+    )
+  ) {
+    return sourceDecision(
+      'trusted_folder',
+      'Google Drive places this file under a trusted folder.'
+    )
+  }
+  if (
+    !preflight.driveId &&
+    ownerEmails.some((email) => email && emails.includes(email))
+  ) {
+    return sourceDecision(
+      'trusted_owner',
+      'The Drive-reported file owner is explicitly trusted.'
+    )
+  }
+  if (
+    !preflight.driveId &&
+    ownerDomains.some((domain) => domains.includes(domain))
+  ) {
+    return sourceDecision(
+      'trusted_owner_domain',
+      'The Drive-reported owner belongs to an explicitly trusted domain.'
+    )
+  }
+
+  if (
+    !preflight.driveId &&
+    managedPolicy.myDriveNotebooks.some(
+      (pin) =>
+        pin.fileId === preflight.fileId &&
+        preflight.owners.some(
+          (owner) =>
+            normalizeGooglePrincipal(owner.emailAddress) === pin.ownerEmail
+        )
+    )
+  ) {
+    return {
+      trusted: true,
+      basis: 'pinned_my_drive_document',
+      reason:
+        'The file ID and Drive-reported owner match a configured My Drive notebook.',
       effectivePrincipal: principal,
       principalDomain,
       ownerDomains,

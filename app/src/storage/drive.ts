@@ -1,3 +1,4 @@
+import { findDriveAncestors } from './driveFolderAncestry'
 import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import md5 from 'md5'
 
@@ -1253,6 +1254,7 @@ export interface SharedNotebookPreflight {
   name: string
   mimeType: string
   parents: NotebookStoreItem[]
+  ancestorFolderIds?: string[]
   driveId?: string
   ownedByMe?: boolean
   modifiedTime?: string
@@ -3189,7 +3191,8 @@ export class DriveNotebookStore {
 
 export async function fetchSharedNotebookPreflight(
   uri: string,
-  ensureAccessToken: () => Promise<string>
+  ensureAccessToken: () => Promise<string>,
+  trustedFolderIds: readonly string[] = []
 ): Promise<{
   item: NotebookStoreItem
   parents: NotebookStoreItem[]
@@ -3218,8 +3221,10 @@ export async function fetchSharedNotebookPreflight(
   })
 
   const meta = (metadataResponse.result ?? {}) as DriveFileMetadata
-  if (!meta.id) {
-    throw new Error('Google Drive did not return file metadata')
+  if (meta.id !== id) {
+    throw new Error(
+      'Google Drive did not return metadata for the requested file'
+    )
   }
 
   const parentIds = Array.isArray(meta.parents) ? meta.parents : []
@@ -3241,18 +3246,20 @@ export async function fetchSharedNotebookPreflight(
   }
 
   const parents: NotebookStoreItem[] = []
+  const ancestry = new Map<string, string[]>()
   for (const parentId of parentIds) {
     try {
       const parentResponse = await client.get({
         fileId: parentId,
         supportsAllDrives: true,
-        fields: 'id,name,mimeType',
+        fields: 'id,name,mimeType,parents',
       })
       const parentMeta = (parentResponse.result ?? {}) as DriveFileMetadata
-      if (!parentMeta.id) {
+      if (parentMeta.id !== parentId) {
         continue
       }
       const parentIsFolder = parentMeta.mimeType === DRIVE_FOLDER_MIME_TYPE
+      ancestry.set(parentId, parentIsFolder ? (parentMeta.parents ?? []) : [])
       parents.push({
         uri: parentIsFolder
           ? driveFolderUrl(parentMeta.id)
@@ -3268,10 +3275,31 @@ export async function fetchSharedNotebookPreflight(
         mimeType: parentMeta.mimeType,
         parents: [],
       })
-    } catch (error) {
-      console.error('Failed to fetch drive parent metadata', parentId, error)
+    } catch {
+      ancestry.set(parentId, []) // Parent location may be hidden from a viewer.
     }
   }
+
+  const ancestorFolderIds = await findDriveAncestors(
+    parentIds,
+    meta.driveId && trustedFolderIds.includes(meta.driveId)
+      ? []
+      : trustedFolderIds,
+    async (folderId) => {
+      const known = ancestry.get(folderId)
+      if (known) return known
+      const response = await client.get({
+        fileId: folderId,
+        supportsAllDrives: true,
+        fields: 'id,mimeType,parents',
+      })
+      const folder = response.result as DriveFileMetadata | undefined
+      return folder?.id === folderId &&
+        folder.mimeType === DRIVE_FOLDER_MIME_TYPE
+        ? (folder.parents ?? [])
+        : []
+    }
+  )
 
   const parsedSize = meta.size ? Number(meta.size) : undefined
   const preflight: SharedNotebookPreflight = {
@@ -3280,6 +3308,7 @@ export async function fetchSharedNotebookPreflight(
     name: item.name,
     mimeType: meta.mimeType ?? '',
     parents,
+    ancestorFolderIds,
     owners: Array.isArray(meta.owners) ? meta.owners : [],
     canDownload: meta.capabilities?.canDownload !== false,
     ...(meta.driveId ? { driveId: meta.driveId } : {}),
