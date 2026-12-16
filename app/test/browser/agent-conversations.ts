@@ -29,6 +29,8 @@ function event(body: unknown, attributes: Record<string, string> = attrs) {
     },
   }
 }
+const pixel =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const first = event({ text: 'Database pressure' })
 const deliveries = [
   first,
@@ -81,7 +83,7 @@ try {
       assert.deepEqual(m.attributes, {
         protocol: 'aisre-agent-v1',
         direction: 'request',
-        'event.type/status': 'true',
+        'event.type/message': 'true',
         'mention.aisre/devinfra': 'true',
         'mention/alert-handler': 'true',
       })
@@ -242,7 +244,7 @@ try {
   })
   assert.equal(published.length, 0)
   const message = feed.getByLabel('Message', { exact: true })
-  await feed.getByLabel('Request type').selectOption('status')
+  assert.equal(await feed.getByLabel('Request type').count(), 0)
   await message.press('End')
   await message.press('Shift+Enter')
   await message.pressSequentially('Line two')
@@ -253,6 +255,8 @@ try {
   await message.press('Enter')
   await feed.getByText(/Published request/).waitFor()
   assert.equal(published.length, 1)
+  assert.equal(await message.inputValue(), '')
+  await feed.getByRole('form', { name: 'Compose message' }).waitFor()
 
   deliveries.push(
     ...Array.from({ length: 16 }, (_, i) =>
@@ -272,6 +276,56 @@ try {
     process.env.FEED_TEST_OUTPUT || 'test/browser/test-output/agent-feeds'
   await mkdir(output, { recursive: true })
   await page.screenshot({ path: output + '/feeds.png' })
+  deliveries.push(
+    event(
+      {
+        payload: {
+          markdown:
+            '**Incident**: [Runbook](https://example.org/runbook) ![On-call chart](' +
+            pixel +
+            ')',
+        },
+        author: 'DevInfra',
+      },
+      { ...attrs, sender: 'aisre/devinfra' }
+    )
+  )
+  await feed.getByRole('img', { name: 'On-call chart' }).waitFor()
+  const card = feed
+    .locator('article')
+    .filter({ has: page.getByRole('link', { name: 'Runbook' }) })
+  await card.getByRole('button', { name: 'DevInfra', exact: true }).waitFor()
+  assert.equal(await card.locator('details').getAttribute('open'), null)
+  assert.ok(
+    await card.evaluate(
+      (el) =>
+        !!(
+          el
+            .querySelector('a')!
+            .compareDocumentPosition(el.querySelector('time')!) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+        )
+    )
+  )
+  await card
+    .getByRole('button', { name: 'DevInfra' })
+    .click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Add To Feeds' }).click()
+  await feed.getByRole('heading', { name: 'From aisre/devinfra' }).waitFor()
+  await feed.getByRole('link', { name: 'Runbook' }).waitFor()
+  assert.equal(await feed.locator('article').count(), 1)
+  await feed
+    .getByRole('button', { name: 'DevInfra' })
+    .click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Add To Feeds' }).click()
+  assert.equal(
+    (await call('ListAgentFeeds')).filter(
+      (f: any) => f.name === 'From aisre/devinfra'
+    ).length,
+    1
+  )
+  await call('OpenAgentFeed', { id: saved.id })
+  const beforeReload = subscriptions
   await page.reload()
   await ready()
   await call('OpenAgentFeed', { id: saved.id })
@@ -282,7 +336,22 @@ try {
       .count(),
     1
   )
-  assert.equal(await feed.getByText('Database pressure').count(), 0)
+  await feed.getByText('Database pressure').waitFor()
+  await feed.getByRole('img', { name: 'On-call chart' }).waitFor()
+  await feed.getByText(/Showing cached messages/).waitFor()
+  assert.equal(subscriptions, beforeReload)
+  await feed.getByRole('form', { name: 'Compose message' }).waitFor()
+  assert.ok(
+    await feed.getByRole('button', { name: 'Send message' }).isDisabled()
+  )
+  assert.ok(
+    (await call('ReadAgentFeed', { id: saved.id })).some(
+      (m: any) => m.text === 'Newest match'
+    )
+  )
+  const badge = (name: RegExp) =>
+    page.locator('.workspace-tab[data-selected]').getByRole('button', { name })
+  await badge(/Google signed out/).waitFor()
   if (process.env.EXPECTED_RELEASE)
     assert.equal(
       await page.evaluate(
@@ -290,7 +359,18 @@ try {
       ),
       process.env.EXPECTED_RELEASE
     )
-  await call('ConnectAgentFeed')
+  await page.clock.install()
+  await badge(/Google signed out/).click()
+  await badge(/Feed is active/).waitFor()
+  await sidebar.getByRole('button', { name: 'Pause', exact: true }).click()
+  await badge(/not listening/).waitFor()
+  await page.clock.fastForward(3600000)
+  await badge(/authorization expired/).waitFor()
+  await feed.getByText('Database pressure').waitFor()
+  assert.equal(subscriptions, beforeReload + 1)
+  await badge(/authorization expired/).click()
+  await badge(/Feed is active/).waitFor()
+  assert.equal(subscriptions, beforeReload + 2)
   await call('OpenAgentFeed', { id: saved.id })
   await feed.getByText('Newest match').waitFor()
   await call('DisconnectAgentFeed')

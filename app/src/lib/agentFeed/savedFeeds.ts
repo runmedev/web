@@ -71,6 +71,40 @@ export function saveFeed(name: string, selector: string, existingId?: string) {
   changes.dispatchEvent(new Event('change'))
   return feed
 }
+export type FeedSender = { key: string; value: string }
+
+/** Only envelope attributes can back a saved selector; a display name in the body cannot. */
+export function postSender(
+  attrs?: Record<string, string>
+): FeedSender | undefined {
+  for (const key of ['sender', 'agent', 'author', 'sender_id']) {
+    const value = attrs?.[key]
+    if (value?.trim() && JSON.stringify(value).length + key.length + 1 <= 2048)
+      return { key, value }
+  }
+}
+
+/** Idempotent even if the user already has a manually named feed for this selector. */
+export function saveSenderFeed({ key, value }: FeedSender) {
+  const selector =
+    key +
+    '=' +
+    (/^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$/.test(value)
+      ? value
+      : JSON.stringify(value))
+  const feeds = listFeeds()
+  const same = feeds.find((f) => f.selector === selector)
+  if (same) return same
+  const base = ('From ' + value).slice(0, 72)
+  let name = base
+  for (
+    let n = 2;
+    feeds.some((f) => f.name.toLowerCase() === name.toLowerCase());
+    n++
+  )
+    name = base + ' (' + n + ')'
+  return saveFeed(name, selector)
+}
 export const isCustomFeed = (feed: SavedFeed) =>
   !defaults.some((d) => d.id === feed.id)
 export function requireFeed(id: unknown) {

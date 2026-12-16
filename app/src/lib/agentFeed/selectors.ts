@@ -19,9 +19,19 @@ export function compileSelector(
     throw new Error('Enter an attribute selector (up to 2048 characters).')
   const requirements: string[] = []
   let start = 0,
-    depth = 0
+    depth = 0,
+    quoted = false
   for (let i = 0; i < source.length; i++) {
     const c = source[i]
+    if (quoted && c === '\\') {
+      i++
+      continue
+    }
+    if (c === '"') {
+      quoted = !quoted
+      continue
+    }
+    if (quoted) continue
     if (c === '(') depth++
     if (c === ')') depth--
     if (depth < 0 || depth > 1)
@@ -32,9 +42,20 @@ export function compileSelector(
     }
   }
   if (depth) throw new Error('Missing closing parenthesis in selector.')
+  if (quoted) throw new Error('Unterminated quoted selector value.')
   requirements.push(source.slice(start))
   const checks = requirements.map((raw) => {
     const term = raw.trim()
+    // Pub/Sub sender values may contain slashes, email addresses or commas.
+    // Match a JSON-quoted RHS literally rather than interpreting its contents.
+    const literal = /^([^\s()!,=]+)\s*(==|!=|=)\s*(".*")$/s.exec(term)
+    if (literal && validKey(literal[1]!)) {
+      const value = JSON.parse(literal[3]!)
+      return (a: Record<string, string>) =>
+        literal[2] === '!='
+          ? a[literal[1]!] !== value
+          : a[literal[1]!] === value
+    }
     const m =
       /^([^\s()!,=]+)\s+(in|notin)\s*\(([^()]*)\)$/.exec(term) ??
       /^([^\s()!,=]+)\s*(==|!=|=)\s*([^\s,()]*)$/.exec(term)

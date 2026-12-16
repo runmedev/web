@@ -29,7 +29,19 @@ import {
   readFeedSettings,
   showFeed,
 } from '../../lib/agentFeed/controls'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  cacheContext,
+  rememberSource,
+  restoreSource,
+  type CachedSource,
+} from '../../lib/agentFeed/cachedSource'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   FeedDirectory,
   SelectorTimeline,
@@ -46,6 +58,8 @@ import {
 } from '../../lib/agentFeed/authorization'
 import {
   CONFIG_KEY,
+  FeedAuthorizationExpired,
+  feedDeadline,
   publishPrompt,
   publishAgentRequest,
   pullBatch,
@@ -78,9 +92,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     feed = feeds.find((f) => feedUri(f.id) === uri)
   const [feedDrafts, setFeedDrafts] = useState<Record<string, FeedDraft>>({})
   const feedDraft: FeedDraft = feedDrafts[uri] ?? {
-    open: false,
     text: '',
-    kind: 'message',
   }
   const { activePanel, setPanel } = useSidePanel()
   const selected = activePanel === 'agent-feed'
@@ -94,7 +106,24 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
-  const scope = connection?.scope
+  const context = cacheContext(settings, loginHint)
+  const [cached, setCached] = useState(() => restoreSource(context))
+  const [expired, setExpired] = useState(false)
+  const scope =
+    connection?.scope ??
+    (cached?.context === context ? cached.scope : undefined)
+  function cache(source: CachedSource | null) {
+    rememberSource(source)
+    setCached(source)
+  }
+  // Forget the pointer on an account/configuration change, not the IndexedDB data.
+  useEffect(() => {
+    if (!cached || cached.context !== context) {
+      rememberSource(null)
+      if (cached) setCached(null)
+    }
+  }, [context, cached])
+
   const rows = useLiveQuery(() => (scope ? listDirectory(scope) : []), [scope])
   const directory = (rows ?? []).filter((r) => r.scope === scope)
   const pending = useRef<((events: FeedPost[]) => void) | null>(null)
@@ -110,7 +139,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     []
   )
   useEffect(() => {
-    if (!settingsVisible || ready) return
+    if ((!selected && !outlet) || ready) return
     let current = true
     loadGoogleIdentity().then(
       () => {
@@ -123,9 +152,39 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     return () => {
       current = false
     }
-  }, [settingsVisible, ready, retrySdk])
+  }, [selected, outlet, ready, retrySdk])
 
-  const shouldPull = listening && (selected || !!uri || sending)
+  const expire = useCallback(() => {
+    publishing.current?.abort()
+    setSending(false)
+    setConnection(null)
+    setListening(false)
+    setPosts([])
+    setExpired(true)
+    setError(
+      'Google feed authorization expired. Click the red circle on a feed tab to reconnect.'
+    )
+  }, [])
+
+  // Paused and background tabs may never issue another request. Also check the
+  // clock on wake in case the browser suspended the expiry timer.
+  useEffect(() => {
+    if (!connection) return
+    const deadline = feedDeadline(connection.grant)
+    const check = () => {
+      if (Date.now() >= deadline) expire()
+    }
+    const timer = window.setTimeout(expire, Math.max(0, deadline - Date.now()))
+    window.addEventListener('focus', check)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('focus', check)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [connection, expire])
+
+  const shouldPull = !!connection && listening && (selected || !!uri || sending)
   useEffect(() => {
     if (!shouldPull || !connection) return
     const { config, grant } = connection,
@@ -147,8 +206,11 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
           timer = setTimeout(() => void read(), 1000)
       } catch (e) {
         if (!controller.signal.aborted) {
-          setListening(false)
-          setError(String(e))
+          if (e instanceof FeedAuthorizationExpired) expire()
+          else {
+            setListening(false)
+            setError(String(e))
+          }
         }
       }
     }
@@ -157,10 +219,19 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
       controller.abort()
       clearTimeout(timer)
     }
-  }, [connection, shouldPull])
+  }, [connection, shouldPull, expire])
 
   useLayoutEffect(() =>
     bindFeedReader({
+      status: connecting
+        ? 'connecting'
+        : connection
+          ? shouldPull
+            ? 'active'
+            : 'paused'
+          : expired
+            ? 'expired'
+            : 'signed-out',
       settings,
       selected,
       active: selected || !!outlet,
@@ -173,7 +244,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
           throw new Error('This feed already has a draft.')
         setFeedDrafts((old) => ({
           ...old,
-          [uri]: { text, open: true, kind: 'message' },
+          [uri]: { text },
         }))
       },
       prepare: (uri, to, text) => {
@@ -188,7 +259,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
           throw new Error('This tab already has a draft.')
         setDrafts((old) => ({
           ...old,
-          [uri]: { to, text, open: true, targetUri: target.uri },
+          [uri]: { to, text, targetUri: target.uri },
         }))
       },
       settingsVisible,
@@ -225,8 +296,18 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     try {
       const requested = validateConfig(settings)
       localStorage.setItem(CONFIG_KEY, JSON.stringify(requested))
+      // The normal click path calls GIS inside the original user gesture.
+      if (!window.google?.accounts?.oauth2?.initTokenClient)
+        await loadGoogleIdentity()
+      controller.signal.throwIfAborted()
       const grant = await authorizeFeed(loginHint)
       controller.signal.throwIfAborted()
+      if (cached && cached.email !== grant.email) {
+        cache(null)
+        setDrafts({})
+        setFeedDrafts({})
+        setPosts([])
+      }
       const config = await ensureFeedSubscription(
         requested,
         grant,
@@ -236,6 +317,8 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
       const scope = await sourceScope(config, grant.email)
       await migrateHistory(config, grant.email, scope)
       controller.signal.throwIfAborted()
+      cache({ context, email: grant.email, scope })
+      setExpired(false)
       setConnection({ config, grant, scope })
       setListening(true)
       setPanel('agent-feed')
@@ -250,6 +333,8 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
   }
 
   function disconnect() {
+    cache(null)
+    setExpired(false)
     publishing.current?.abort()
     setConnection(null)
     setListening(false)
@@ -349,7 +434,6 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
         setDrafts((old) => ({
           ...old,
           [uri]: {
-            open: true,
             text,
             targetUri: threadUri(conn.scope, row.executor, thread),
             to: '@' + row.executor + '/' + thread,
@@ -371,7 +455,9 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
       if (target && !controller.signal.aborted)
         openConversation(target, updated)
     } catch (e) {
-      if (!controller.signal.aborted)
+      if (e instanceof FeedAuthorizationExpired && !controller.signal.aborted)
+        expire()
+      else if (!controller.signal.aborted)
         setError(
           String(e) +
             ' Nothing was retried. Check the conversation before sending again.'
@@ -392,7 +478,6 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
         connection.config,
         connection.grant,
         feedDraft.text,
-        feedDraft.kind,
         controller.signal
       )
       if (!controller.signal.aborted)
@@ -400,8 +485,6 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
           ...old,
           [uri]: {
             text: '',
-            open: false,
-            kind: 'message',
             notice:
               'Published request ' +
               id +
@@ -409,7 +492,9 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
           },
         }))
     } catch (err) {
-      if (!controller.signal.aborted)
+      if (err instanceof FeedAuthorizationExpired && !controller.signal.aborted)
+        expire()
+      else if (!controller.signal.aborted)
         setFeedDrafts((old) => ({
           ...old,
           [uri]: {
@@ -425,14 +510,15 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
   // Both surfaces share this reader and its single pull loop. Keep drafts keyed
   // by the initiating surface, even when the other surface is also visible.
   const panel = (uri: string) =>
-    connection && (
+    scope && (
       <ConversationPanel
-        key={uri}
+        key={scope + uri}
+        offline={!connection}
         activeUri={outlet?.uri ?? ''}
         uri={uri}
-        scope={connection.scope}
+        scope={scope}
         directory={directory}
-        topic={connection.config.topic}
+        topic={settings.topic}
         listening={listening}
         busy={sending}
         error={error}
@@ -541,6 +627,16 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
             <button className={primary} disabled={!ready || connecting}>
               {connecting ? 'Connecting…' : 'Connect with Google'}
             </button>
+            {scope && (
+              <button
+                type="button"
+                className={button}
+                disabled={connecting}
+                onClick={disconnect}
+              >
+                Hide cached history in this tab
+              </button>
+            )}
             {!ready && error && (
               <button
                 type="button"
@@ -629,6 +725,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
                 key={(scope ?? '') + uri}
                 feed={feed}
                 scope={scope}
+                offline={!connection}
                 draft={feedDraft}
                 listening={listening}
                 change={(d) => setFeedDrafts((old) => ({ ...old, [uri]: d }))}
@@ -640,7 +737,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
                 This saved feed is no longer available in this browser.
               </p>
             )
-          ) : connection ? (
+          ) : scope ? (
             panel(outlet.uri)
           ) : (
             <section aria-label="Agent conversation" className="p-5 text-sm">

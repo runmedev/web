@@ -1,3 +1,4 @@
+import { FeedPostCard } from './FeedPostCard'
 import { FeedSettingsButton } from './FeedSettingsButton'
 import { AgentDirectory } from './AgentDirectory'
 import {
@@ -31,7 +32,6 @@ export interface Draft {
   to: string
   text: string
   targetUri?: string
-  open: boolean
 }
 export const secondary =
   'rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-100 disabled:opacity-50'
@@ -82,25 +82,25 @@ function Transcript({
         <li
           key={e.key}
           className={
-            'rounded-lg border px-4 py-3 ' +
+            'rounded-lg border px-4 ' +
             (e.system
               ? 'border-dashed border-slate-200 text-slate-500'
               : 'border-slate-200 bg-white')
           }
         >
-          <header className="mb-1 flex items-baseline gap-3">
-            <strong className="text-sm">{e.author}</strong>
-            <time className="text-xs text-slate-500" dateTime={e.time}>
-              {new Date(e.time).toLocaleString()}
-            </time>
-          </header>
-          <p className="whitespace-pre-wrap break-words text-sm">{e.text}</p>
+          <FeedPostCard
+            sender={e.sender}
+            author={e.author}
+            time={e.time}
+            text={e.text}
+          />
         </li>
       ))}
     </ol>
   )
 }
 interface Props {
+  offline: boolean
   uri: string
   activeUri: string
   directory: Conversation[]
@@ -118,6 +118,7 @@ interface Props {
 /** Directory, transcript and composer are deliberately separate surfaces. The target is
  * always visible and editable; clicking a thread only navigates and never publishes. */
 export function ConversationPanel({
+  offline,
   uri,
   activeUri,
   directory,
@@ -154,7 +155,7 @@ export function ConversationPanel({
     : writable.length === 1
       ? address(writable[0]!, directory)
       : ''
-  const d = draft ?? { to: target, text: '', open: false }
+  const d = draft ?? { to: target, text: '' }
   let recipient: Conversation | undefined
   try {
     recipient = resolveAddress(d.to.trim(), directory)
@@ -220,9 +221,17 @@ export function ConversationPanel({
               <h2 className="mr-auto py-1.5 text-base font-semibold">Agents</h2>
             )}
             <span className="rounded-full bg-slate-200 px-2 py-1">
-              {listening ? 'Listening' : 'Paused'}
+              {offline
+                ? 'Showing cached messages. Reconnect using the red circle on the tab.'
+                : listening
+                  ? 'Listening'
+                  : 'Paused'}
             </span>
-            <button className="underline" disabled={busy} onClick={pause}>
+            <button
+              className="underline"
+              disabled={busy || offline}
+              onClick={pause}
+            >
               {listening ? 'Pause' : 'Resume'}
             </button>
             {tree && <FeedSettingsButton />}
@@ -296,9 +305,7 @@ export function ConversationPanel({
                 activeUri={activeUri}
                 busy={busy}
                 open={(row) => openConversation(row, directory)}
-                compose={(row) =>
-                  change({ ...d, to: address(row, directory), open: true })
-                }
+                compose={(row) => change({ ...d, to: address(row, directory) })}
               />
               <button
                 className="self-start text-sm text-nb-text-muted underline"
@@ -362,7 +369,7 @@ export function ConversationPanel({
               {notice}
             </p>
           )}
-          {d.open ? (
+          {(tree || current) && (!readOnly || (draft && canSend)) ? (
             <form
               className="space-y-2"
               onSubmit={(e) => {
@@ -413,7 +420,6 @@ export function ConversationPanel({
                   }}
                   className={field}
                   rows={2}
-                  autoFocus
                   disabled={busy}
                   maxLength={4000}
                   value={d.text}
@@ -436,14 +442,6 @@ export function ConversationPanel({
               </p>
               <button type="submit" className={primary} disabled={!canSubmit}>
                 {busy ? 'Sending…' : 'Send message'}
-              </button>{' '}
-              <button
-                type="button"
-                className={secondary}
-                disabled={busy}
-                onClick={() => change({ ...d, open: false })}
-              >
-                Minimize
               </button>
             </form>
           ) : readOnly && (!draft || !canSend) ? (
@@ -457,23 +455,13 @@ export function ConversationPanel({
                   type="button"
                   className={secondary}
                   disabled={busy}
-                  onClick={() =>
-                    change({ ...d, to: address(row, directory), open: true })
-                  }
+                  onClick={() => change({ ...d, to: address(row, directory) })}
                 >
                   New thread on {address(row, directory)}
                 </button>
               ))}
             </div>
-          ) : (
-            <button
-              className={primary}
-              disabled={!tree && !current}
-              onClick={() => change({ ...d, open: true })}
-            >
-              Compose
-            </button>
-          )}
+          ) : null}
         </div>
       </footer>
     </section>

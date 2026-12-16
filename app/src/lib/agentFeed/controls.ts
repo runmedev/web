@@ -9,7 +9,14 @@ import {
 } from './pubsub'
 
 export type FeedView = 'settings' | 'feed'
+export type FeedStatus =
+  | 'signed-out'
+  | 'expired'
+  | 'connecting'
+  | 'active'
+  | 'paused'
 type Reader = {
+  status: FeedStatus
   settingsVisible: boolean
   selected: boolean
   active: boolean
@@ -50,12 +57,35 @@ export function bindFeedReader(next: Reader) {
   reader = next
   changes.dispatchEvent(new Event('render'))
   return () => {
-    if (reader === next) reader = undefined
+    if (reader === next) {
+      reader = undefined
+      // Layout effects immediately rebind on an update. Only broadcast a
+      // disconnect if the host actually unmounted.
+      queueMicrotask(() => {
+        if (!reader) changes.dispatchEvent(new Event('render'))
+      })
+    }
   }
+}
+
+// All tab badges observe one reader, not one OAuth client or timer per tab.
+export const tabStatus = (): FeedStatus => reader?.status ?? 'signed-out'
+export function subscribeFeedStatus(fn: () => void) {
+  changes.addEventListener('render', fn)
+  return () => changes.removeEventListener('render', fn)
+}
+export async function connectFromFeedTab() {
+  if (!reader || !reader.settings.topic) return openFeedSettings()
+  await reader.connect()
+}
+export function cachedFeedScope() {
+  if (!reader?.scope) throw new Error('No verified feed history for this tab.')
+  return reader.scope
 }
 
 export function getFeedStatus(includeMessages = false) {
   return {
+    status: tabStatus(),
     config: reader?.settings ?? readFeedSettings(),
     view: reader?.settingsVisible
       ? 'settings'

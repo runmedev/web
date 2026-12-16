@@ -173,6 +173,7 @@ import type { RenderedMarkdownCommentRange } from '../../lib/markdown/renderedMa
 import DriveLinkStatusTab from '../DriveLinkStatusTab'
 import OidcStatusTab from '../OidcStatusTab'
 import DriveSyncStatusTab from '../DriveSyncStatusTab'
+import { FeedStatusIndicator } from '../AgentFeed/FeedStatusIndicator'
 import AgentFeedTab from '../AgentFeed/AgentFeedTab'
 import RunnerStatusTab from '../RunnerStatusTab'
 import KernelStatusTab from '../KernelStatusTab'
@@ -5831,6 +5832,7 @@ export default function Actions() {
                                 displayName={displayName}
                               />
                             )}
+                          {isAgentDocumentUri(doc.uri) && <FeedStatusIndicator />}
                           {isNotebook && (
                             <NotebookSyncIndicator docUri={doc.uri} />
                           )}

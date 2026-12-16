@@ -77,3 +77,19 @@ it('routes only explicit mentions, never an email or an inferred destination', (
   expect(mentionAttributes('just text')).toEqual({})
   expect(() => mentionAttributes('@bad/path/again')).toThrow()
 })
+
+it('matches quoted sender identities literally, including selector punctuation', () => {
+  for (const sender of [
+    'aisre/devinfra',
+    'me@example.com',
+    'A,env=prod',
+    'Team (A)',
+    'a"b',
+  ]) {
+    const match = compileSelector(
+      'sender=' + JSON.stringify(sender) + ',env=prod'
+    )
+    expect(match({ sender, env: 'prod' })).toBe(true)
+    expect(match({ sender: 'other', env: 'prod' })).toBe(false)
+  }
+})

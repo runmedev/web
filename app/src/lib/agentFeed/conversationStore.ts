@@ -1,9 +1,16 @@
 import Dexie, { type Table } from 'dexie'
 
 import { type Conversation, projectEvent, threadUri } from './conversations'
-import { type FeedConfig, type FeedPost, historyKey } from './pubsub'
+import {
+  type FeedConfig,
+  type FeedPost,
+  cachedPost,
+  historyKey,
+} from './pubsub'
+import { type FeedSender, postSender } from './savedFeeds'
 
 export interface Entry {
+  sender?: FeedSender
   key: string
   bucket: string
   group: string
@@ -66,8 +73,8 @@ const recent = (scope: string) =>
     .reverse()
 /** One bounded, newest-first delivery window per verified account/topic/subscription.
  * Overlapping selectors read the same events, including events received before a view was created. */
-export const readDeliveries = (scope: string) =>
-  recent(scope).limit(WINDOW).toArray()
+export const readDeliveries = async (scope: string) =>
+  (await recent(scope).limit(WINDOW).toArray()).map(cachedPost)
 /** Commit directory, transcript and bounded diagnostics atomically BEFORE the pull is acked.
  * Stable native item IDs fold start/completion and redeliveries into a single chat row. */
 export async function ingest(
@@ -133,6 +140,7 @@ export async function ingest(
           id,
           time: existing?.time ?? post.time,
           author: e?.author ?? post.author,
+          sender: postSender(post.attributes),
           text: e?.text ?? post.text,
           system,
         })

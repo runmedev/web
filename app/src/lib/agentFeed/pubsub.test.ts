@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  cachedPost,
   decodePost,
   ensureFeedSubscription,
   historyKey,
@@ -348,3 +349,32 @@ it.each([
     expect(error.message).not.toContain(grant.accessToken)
   }
 )
+
+it('projects only the payload, including older attribute-only cache entries', () => {
+  const post = (body: unknown) =>
+    decodePost({ ...wire, data: btoa(JSON.stringify(body)) })
+  const attributes = {
+    protocol: 'aisre-agent-v1',
+    agent: 'aisre/devinfra',
+    heartbeat: 'id',
+    direction: 'request',
+  }
+  const heartbeat = decodePost({ ...wire, data: undefined, attributes })
+  expect(heartbeat.text).toBe('')
+  expect(heartbeat.author).toBe('aisre/devinfra')
+  expect(
+    cachedPost({
+      ...heartbeat,
+      payloadVersion: undefined,
+      text: JSON.stringify(attributes),
+    }).text
+  ).toBe('')
+  expect(
+    post({
+      payload: { markdown: '**Read** [report](https://example.org)' },
+      direction: 'reply',
+    }).text
+  ).toBe('**Read** [report](https://example.org)')
+  expect(post({ agent: 'aisre', text: 'Hello' }).text).toBe('Hello')
+  expect(post('Plain message').text).toBe('Plain message')
+})

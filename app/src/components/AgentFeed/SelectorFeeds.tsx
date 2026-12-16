@@ -1,3 +1,4 @@
+import { FeedPostCard } from './FeedPostCard'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
@@ -229,20 +230,15 @@ export function FeedDirectory({
   )
 }
 
-/** External events need not identify a human publisher. Prefer the actual
- * envelope's event type over repeating an unknown identity on every row. */
+/** Prefer declared attribution; the event type is not a person or agent. */
 function postLabel(post: FeedPost) {
   if (post.author && post.author !== 'Unknown publisher') return post.author
-  const labels = Object.entries(post.attributes ?? {})
-    .filter(([key, value]) => key.startsWith('event.type/') && value === 'true')
-    .map(([key]) => key.slice(11))
-    .filter(Boolean)
-  return labels.join(' · ') || 'Pub/Sub event'
+  return (
+    post.attributes?.sender || post.attributes?.agent || 'Unknown publisher'
+  )
 }
 export interface FeedDraft {
   text: string
-  kind: 'message' | 'status'
-  open: boolean
   notice?: string
 }
 /** Key this panel by source and feed: Dexie must never display an old account's
@@ -250,6 +246,7 @@ export interface FeedDraft {
 export function SelectorTimeline({
   feed,
   scope,
+  offline,
   draft,
   listening,
   change,
@@ -258,6 +255,7 @@ export function SelectorTimeline({
 }: {
   feed: SavedFeed
   scope?: string
+  offline: boolean
   draft: FeedDraft
   listening: boolean
   change: (d: FeedDraft) => void
@@ -301,7 +299,7 @@ export function SelectorTimeline({
       <div
         id="selector-feed-timeline"
         ref={viewport}
-        className="min-h-0 flex-1 overflow-auto px-5"
+        className="min-h-0 flex-1 divide-y divide-nb-border overflow-auto px-5"
       >
         {!scope ? (
           <p className="my-6 text-sm">
@@ -320,34 +318,25 @@ export function SelectorTimeline({
           </p>
         ) : (
           rows.map((p) => (
-            <article key={p.id} className="border-b border-nb-border py-3">
-              <header className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-                <strong className="break-all">{postLabel(p)}</strong>
-                <time className="text-xs text-nb-text-muted" dateTime={p.time}>
-                  {new Date(p.time).toLocaleString()}
-                </time>
-              </header>
-              <p className="my-1 whitespace-pre-wrap break-words">{p.text}</p>
-              <details className="text-xs text-nb-text-muted">
-                <summary className="cursor-pointer">
-                  Attributes{p.requestId ? ' · Request ' + p.requestId : ''}
-                </summary>
-                <ul className="break-all font-mono">
-                  {Object.entries(p.attributes ?? {})
-                    .sort(([a], [b]) => a.localeCompare(b))
-                    .map(([k, v]) => (
-                      <li key={k}>
-                        {k}={v}
-                      </li>
-                    ))}
-                </ul>
-              </details>
-            </article>
+            <FeedPostCard
+              key={p.id}
+              author={postLabel(p)}
+              text={p.text}
+              time={p.time}
+              attributes={p.attributes ?? {}}
+              requestId={p.requestId}
+            />
           ))
         )}
       </div>
-      <footer className="border-t border-nb-border p-3">
-        {scope && !listening && (
+      <footer className="max-h-[48%] shrink-0 overflow-y-auto border-t border-nb-border bg-nb-bg p-3">
+        {scope && offline && (
+          <p className="mb-1 text-xs text-nb-text-muted">
+            Showing cached messages. Click the red circle on the feed tab to
+            reconnect for live updates.
+          </p>
+        )}
+        {scope && !offline && !listening && (
           <p className="mb-1 text-xs text-nb-text-muted">
             Reader paused. Resume in Agents to send and receive messages.
           </p>
@@ -357,85 +346,54 @@ export function SelectorTimeline({
             {draft.notice}
           </p>
         )}
-        {!draft.open ? (
-          <button
-            className={button}
-            disabled={!scope}
-            onClick={() => change({ ...draft, open: true })}
-          >
-            Compose
-          </button>
-        ) : (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (canSend) send()
-            }}
-            className="space-y-2"
-          >
-            <label className="block text-sm">
-              Message
-              <textarea
-                aria-label="Message"
-                autoFocus
-                required
-                maxLength={4000}
-                className={input}
-                placeholder="@aisre/devinfra What changed?"
-                disabled={busy}
-                value={draft.text}
-                onChange={(e) =>
-                  change({ ...draft, text: e.target.value, notice: '' })
-                }
-                onKeyDown={(e) => {
-                  if (
-                    e.key === 'Enter' &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing &&
-                    e.nativeEvent.keyCode !== 229
-                  ) {
-                    e.preventDefault()
-                    if (canSend && !e.repeat) send()
-                  }
-                }}
-              />
-            </label>
-            <p className="text-xs text-nb-text-muted">
-              {invalid ||
-                (mentions.length
-                  ? 'To: ' + mentions.join(', ')
-                  : 'Mention an @agent, @group/name or @all. This feed’s selector does not address a message.')}
-            </p>
-            <label className="mr-3 text-sm">
-              Request type{' '}
-              <select
-                aria-label="Request type"
-                disabled={busy}
-                value={draft.kind}
-                onChange={(e) =>
-                  change({
-                    ...draft,
-                    kind: e.target.value === 'status' ? 'status' : 'message',
-                  })
-                }
-              >
-                <option value="message">Message</option>
-                <option value="status">Status</option>
-              </select>
-            </label>
-            <button className={button} disabled={!canSend}>
-              Send message
-            </button>{' '}
-            <button
-              className={button}
+        <form
+          aria-label="Compose message"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (canSend) send()
+          }}
+          className="space-y-2"
+        >
+          <label className="block text-sm">
+            Message
+            <textarea
+              aria-label="Message"
+              rows={2}
+              required
+              maxLength={4000}
+              className={input}
+              placeholder="@aisre/devinfra What changed?"
               disabled={busy}
-              type="button"
-              onClick={() => change({ ...draft, open: false })}
-            >
-              Close
-            </button>
-          </form>
-        )}
+              value={draft.text}
+              onChange={(e) =>
+                change({ ...draft, text: e.target.value, notice: '' })
+              }
+              onKeyDown={(e) => {
+                if (
+                  e.key === 'Enter' &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.nativeEvent.keyCode !== 229
+                ) {
+                  e.preventDefault()
+                  if (canSend && !e.repeat) send()
+                }
+              }}
+            />
+          </label>
+          <p className="text-xs text-nb-text-muted">
+            {invalid ||
+              (mentions.length
+                ? 'To: ' + mentions.join(', ')
+                : 'Mention an @agent, @group/name or @all. This feed’s selector does not address a message.')}
+          </p>
+          <button className={button} disabled={!canSend}>
+            Send message
+          </button>
+          <span className="ml-2 text-xs text-nb-text-muted">
+            Enter to send · Shift+Enter for a new line
+          </span>
+        </form>
       </footer>
     </section>
   )

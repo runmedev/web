@@ -16,6 +16,7 @@ export interface FeedPost {
   time: string
   text: string
   attributes?: Record<string, string>
+  payloadVersion?: 1
   requestId?: string
   replyAgent?: string
   event?: ConversationEvent
@@ -69,6 +70,14 @@ export function validateConfig(config: FeedConfig): FeedConfig {
   }
 }
 
+// Refuse to start a Pub/Sub request too close to expiry. The tab uses the same deadline.
+export const feedDeadline = (grant: FeedGrant) => grant.expiresAt - 5000
+export class FeedAuthorizationExpired extends Error {
+  constructor(message = 'Google authorization expired. Connect again.') {
+    super(message)
+  }
+}
+
 class PubSubError extends Error {
   constructor(
     readonly status: number,
@@ -88,8 +97,7 @@ async function request<T>(
   body?: unknown,
   method = body === undefined ? 'GET' : 'POST'
 ): Promise<T> {
-  if (Date.now() >= grant.expiresAt - 5000)
-    throw new Error('Google authorization expired. Connect again.')
+  if (Date.now() >= feedDeadline(grant)) throw new FeedAuthorizationExpired()
   // User OAuth otherwise attributes Pub/Sub calls to the sign-in client project, which
   // need not enable Pub/Sub. Keep quota on the reader project, even for cross-project replies.
   const quotaProject = resourcePath(subscription, 'subscriptions').split('/')[1]
@@ -105,6 +113,10 @@ async function request<T>(
     redirect: 'error',
   })
   if (!response.ok) {
+    if (response.status === 401)
+      throw new FeedAuthorizationExpired(
+        'Pub/Sub returned 401. Connect again to sign in.'
+      )
     if (response.status === 403) {
       // Google ErrorInfo has a structured reason. Never display the raw body, which may echo inputs.
       const payload = await response.json().catch(() => null)
@@ -135,9 +147,7 @@ async function request<T>(
       response.status,
       response.status === 404
         ? 'Check the topic and subscription names.'
-        : response.status === 401
-          ? 'Connect again to sign in.'
-          : 'Check your connection and try again.'
+        : 'Check your connection and try again.'
     )
   }
   return response.json()
@@ -226,6 +236,59 @@ function field(value: unknown, limit = 300): string | undefined {
     : undefined
 }
 
+/** The data field is the message. Human-readable envelopes commonly wrap it
+ * in payload/text/message; never use routing attributes as a substitute body. */
+function messageBody(value: unknown, depth = 0): string {
+  if (value == null || depth > 6) return ''
+  if (typeof value !== 'object') return String(value).slice(0, MAX_TEXT)
+  if (Array.isArray(value))
+    return value
+      .slice(0, 50)
+      .map((v) => messageBody(v, depth + 1))
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, MAX_TEXT)
+  const obj = value as Record<string, unknown>
+  for (const key of [
+    'payload',
+    'text',
+    'markdown',
+    'message',
+    'body',
+    'content',
+  ]) {
+    if (Object.prototype.hasOwnProperty.call(obj, key))
+      return messageBody(obj[key], depth + 1)
+  }
+  // An AISRE envelope without a payload (e.g. heartbeat) has no post text.
+  if (obj.protocol === 'aisre-agent-v1') return ''
+  return Object.entries(obj)
+    .slice(0, 50)
+    .map(([key, v]) => key + ': ' + messageBody(v, depth + 1))
+    .join('\n\n')
+    .slice(0, MAX_TEXT)
+}
+
+/** Old builds cached a JSON copy of the attributes for empty deliveries.
+ * Project those records on read, without deleting data or changing selectors. */
+export function cachedPost(post: FeedPost): FeedPost {
+  if (post.payloadVersion === 1) return post
+  let text = post.text
+  if (
+    post.attributes &&
+    text === JSON.stringify(post.attributes).slice(0, MAX_TEXT)
+  )
+    text = ''
+  else if (/^\s*[{[]/.test(text)) {
+    try {
+      text = messageBody(JSON.parse(text))
+    } catch {
+      /* Already plain Markdown. */
+    }
+  }
+  return { ...post, text, payloadVersion: 1 }
+}
+
 /** Render unfamiliar payloads as plain text; no event, even a controller command, executes in Runme. */
 export function decodePost(m: WireMessage): FeedPost {
   let text = ''
@@ -240,9 +303,11 @@ export function decodePost(m: WireMessage): FeedPost {
   } catch {
     text = '[Unreadable message data]'
   }
+  let payload: unknown = text
   let event: Record<string, unknown> = {}
   try {
     const v = JSON.parse(text)
+    payload = v
     if (v && typeof v === 'object' && !Array.isArray(v)) event = v
   } catch {
     /* Plain-text messages are valid. */
@@ -260,15 +325,12 @@ export function decodePost(m: WireMessage): FeedPost {
       field(event.author) ??
       field(event.agent) ??
       field(a.author) ??
+      field(a.sender) ??
       field(a.agent) ??
       field(event.session_id) ??
       'Unknown publisher',
-    text:
-      field(event.text, MAX_TEXT) ??
-      field(event.message, MAX_TEXT) ??
-      field(text, MAX_TEXT) ??
-      field(JSON.stringify(a), MAX_TEXT) ??
-      '(empty)',
+    text: messageBody(payload),
+    payloadVersion: 1,
     parent: field(event.reply_to) ?? field(a.reply_to),
     session: field(event.session_id),
     incident: field(event.incident_key),
@@ -452,7 +514,6 @@ export async function publishAgentRequest(
   config: FeedConfig,
   grant: FeedGrant,
   text: string,
-  kind: 'message' | 'status',
   signal: AbortSignal
 ) {
   const mentions = mentionAttributes(text)
@@ -482,7 +543,7 @@ export async function publishAgentRequest(
           attributes: {
             protocol: 'aisre-agent-v1',
             direction: 'request',
-            ['event.type/' + kind]: 'true',
+            'event.type/message': 'true',
             ...mentions,
           },
         },
