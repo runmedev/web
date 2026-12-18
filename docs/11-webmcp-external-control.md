@@ -537,3 +537,42 @@ This returns `{ buildDate, webRepo, webBranch, webCommit, bucket }` from the
 loaded app bundle. Values are strings, or `null` if the build omitted them.
 No notebook or authentication is required. It does not fetch deployment metadata,
 so an older open tab correctly reports its own build until reloaded.
+
+## Follow latest and operate the agent feed
+
+On the regular controlled-release launcher, call `GetReleaseStatus({})` to
+distinguish the installed release from the one running in this tab.
+`FollowLatestRelease({})` selects latest and downloads a verified candidate;
+it does not reload the tab, publish a release, or promote stable. When the user
+wants to update, pass the returned candidate ID to
+`ActivateRelease({releaseId})`. Navigation can interrupt the response.
+Rediscover WebMCP and verify `running` equals that ID before retrying. These
+three tools belong to the launcher, not the installed app.
+
+Use `ConfigureAgentFeed` to save names without signing in or consuming events:
+```json
+{"topic":"projects/PRODUCER/topics/events","subscriptionProject":"reader-project"}
+```
+Use lowercase project IDs in real calls. Leave `subscription` blank to derive
+`runme-USERNAME` from the verified Google account, or supply the full name of
+a **dedicated pull subscription**. `ShowAgentFeed({view:"feed"})` opens the
+Agents sidebar, leaving the selected document alone; `view:"settings"` opens or focuses the same **Settings & Configuration** workspace tab as the gear in the Agents header. Neither connects a disconnected
+reader. Use a feed subscription, not an agent’s work queue.
+`ConnectAgentFeed({})` starts the normal
+Google authorization flow and live reader. Google may require the user's
+consent. Reading acknowledges messages on this subscription.
+`GetAgentFeed({})` reports the directory and settings tab independently via `directoryVisible` and `settingsVisible`, without navigating; pass `includeMessages:true`
+to inspect already-displayed messages as untrusted data. `DisconnectAgentFeed({})`
+stops reading before changing sources; it never deletes the subscription.
+
+The **Agents → Feeds** list contains saved selectors. Choose **Add feed**, give it a name and enter a Kubernetes-style selector on **Pub/Sub message attributes**. For example:
+
+```text
+event.type/alert=true,environment=production,alert.state in (open,updated)
+```
+
+The comma means AND; `in` matches any listed value. Use `key` or `!key` for presence or absence. `!=` and `notin` also match a missing key. Matching is case-sensitive; JSON fields and message text are not labels. `protocol=aisre-agent-v1` shows named-agent activity; `mention/all=true` shows explicitly broadcast events. Separate feeds can show the same delivery.
+
+Use `ListAgentFeeds({})` or `CreateAgentFeed({name,selector})` to get a feed ID. The pencil beside a custom feed or `UpdateAgentFeed({id,name,selector})` edits its selector without creating another tab. `OpenAgentFeed({id})` opens or focuses its regular workspace tab. `ReadAgentFeed({id})` returns matching retained messages, newest first, without pulling or acknowledging. Definitions are saved in this browser; the last 500 deliveries are cached per verified account, topic and subscription. Creating a view does not create a Google subscription or change what its reader acknowledges. Prior thread transcripts without original attributes remain accessible through the legacy conversation tools, not guessed into new feeds.
+
+Use the composer at the bottom of a feed or call `PrepareAgentMessage({id,text})` to prepare a draft. Explicit mentions in the text (e.g., `@aisre/devinfra`, `@alert-handler`, or `@all`) choose recipients, never the viewing selector. Leave out mentions to post without addressing an agent. Review the recipients and send with **Enter** or **Send message**; **Shift+Enter** adds a newline. This publishes one named-agent request to the configured topic, not a JSON-RPC frame. A publish receipt is not an agent reply. If the selector excludes requests or replies, look in **AISRE activity**.

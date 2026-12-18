@@ -390,3 +390,15 @@ desktop MCP share this contract; metadata auth requires the desktop host and
 never falls back to OAuth or another identity. See
 [Desktop workload identity](22-desktop-runtime.md#google-drive-using-the-pods-workload-identity)
 for a complete configuration.
+
+## Personal Pub/Sub feed defaults
+
+To prefill **Agents → Settings & Configuration**, add a top-level `feeds` section to the gateway's `/configs/app-configs.yaml`:
+
+```yaml
+feeds:
+  topic: projects/olympus-executor-prod-449501/topics/olympus-executor-events
+  subscription: 'projects/olympus-dev-449501/subscriptions/runme-${USER}'
+```
+
+`${USER}` is the lowercased username of the Google account verified on **Connect**, not the machine login, a Drive hint, or a shared service account. The subscription may be in a different project from the topic. Runme checks the dedicated personal subscription and creates it only when missing and IAM allows it. Setting defaults never grants permissions, starts a pull, or asks for consent. Saved personal settings override deployment defaults; disconnect and select **Use deployment defaults** to reset. Where gateway config and frontend releases roll out separately, the public build settings `VITE_RUNME_FEED_TOPIC` and `VITE_RUNME_FEED_SUBSCRIPTION` provide the same fallback until a runtime `feeds` section is present.

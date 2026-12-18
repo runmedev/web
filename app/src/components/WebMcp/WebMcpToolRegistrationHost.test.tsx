@@ -90,6 +90,24 @@ import type {
 } from '../../../../packages/desktop/src/protocol'
 import type { RegisteredAppTool } from '../../lib/runtime/desktopTools'
 
+const feedTools = [
+  'ListAgentFeeds',
+  'CreateAgentFeed',
+  'UpdateAgentFeed',
+  'OpenAgentFeed',
+  'ReadAgentFeed',
+  'ShowAgentFeed',
+  'ListAgentConversations',
+  'OpenAgentConversation',
+  'ReadAgentConversation',
+  'PrepareAgentMessage',
+  'GetAgentFeed',
+  'ConfigureAgentFeed',
+  'ConnectAgentFeed',
+  'DisconnectAgentFeed',
+]
+const toolCount = 19 + feedTools.length
+
 describe('WebMcpToolRegistrationHost', () => {
   beforeEach(() => {
     executeMock.mockReset()
@@ -272,7 +290,7 @@ describe('WebMcpToolRegistrationHost', () => {
 
     render(<WebMcpToolRegistrationHost />)
 
-    expect(registerTool).toHaveBeenCalledTimes(19)
+    expect(registerTool).toHaveBeenCalledTimes(toolCount)
   })
 
   it('prefers the current document.modelContext API', () => {
@@ -289,7 +307,7 @@ describe('WebMcpToolRegistrationHost', () => {
 
     render(<WebMcpToolRegistrationHost />)
 
-    expect(documentRegisterTool).toHaveBeenCalledTimes(19)
+    expect(documentRegisterTool).toHaveBeenCalledTimes(toolCount)
     expect(navigatorRegisterTool).not.toHaveBeenCalled()
   })
 
@@ -350,7 +368,10 @@ describe('WebMcpToolRegistrationHost', () => {
 
     const rendered = render(<WebMcpToolRegistrationHost />)
 
-    expect(registerTool).toHaveBeenCalledTimes(19)
+    expect(registerTool).toHaveBeenCalledTimes(toolCount)
+    const names = registered.map(({ tool }) => tool.name)
+    expect(new Set(names).size).toBe(toolCount)
+    expect(names).toEqual(expect.arrayContaining(feedTools))
     expect(
       registered.some(({ tool }) => tool.name === 'listNotebookComments')
     ).toBe(false)

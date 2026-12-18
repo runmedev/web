@@ -3,6 +3,11 @@ import {
   DriveReportLinkStatus,
   GoogleReportPreview,
 } from '../DriveCollections/DriveCollections'
+import { isAgentDocumentUri } from '../../lib/agentFeed/conversations'
+import {
+  WORKSPACE_DOCUMENT_FOCUS_EVENT,
+  type WorkspaceDocumentFocusEventDetail,
+} from '../../lib/workspaceDocuments/workspaceDocumentController'
 import { useDriveCollection } from '../../lib/useDriveCollection'
 import { SidePanelContent, SidePanelToolbar } from '../SidePanel/SidePanel'
 import { useSidePanel } from '../../contexts/SidePanelContext'
@@ -28,6 +33,21 @@ const TOOLBAR_WIDTH = 48 // ~12 tailwind units (12 * 4px)
 export default function MainPage() {
   const { getCurrentDoc } = useCurrentDoc()
   const collection = useDriveCollection()
+  const { nativeReport, showCollectionScreen, leaveReport } = collection
+  useEffect(() => {
+    if (!nativeReport && !showCollectionScreen) return
+    const onFocus = (event: Event) => {
+      if (
+        isAgentDocumentUri(
+          (event as CustomEvent<WorkspaceDocumentFocusEventDetail>).detail?.uri
+        )
+      )
+        leaveReport()
+    }
+    window.addEventListener(WORKSPACE_DOCUMENT_FOCUS_EVENT, onFocus)
+    return () =>
+      window.removeEventListener(WORKSPACE_DOCUMENT_FOCUS_EVENT, onFocus)
+  }, [nativeReport, showCollectionScreen, leaveReport])
   const recovery = useSyncExternalStore(
     storageRecovery.subscribe,
     storageRecovery.getSnapshot,

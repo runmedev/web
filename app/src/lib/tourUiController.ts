@@ -1,4 +1,5 @@
 export type PanelKey =
+  | 'agent-feed'
   | 'explorer'
   | 'documentation'
   | 'authentication'
@@ -32,6 +33,7 @@ const DEFAULT_PANEL: PanelKey = 'explorer'
 const MAX_WAIT_MS = 60_000
 
 const PANEL_KEYS = new Set<PanelKey>([
+  'agent-feed',
   'explorer',
   'documentation',
   'authentication',
@@ -76,7 +78,7 @@ function persistPanel(panel: PanelKey): void {
 function assertPanelKey(panel: unknown): asserts panel is PanelKey {
   if (!PANEL_KEYS.has(panel as PanelKey)) {
     throw new Error(
-      'activePanel must be explorer, documentation, authentication, keyvault, grader, open-documents, outline, or null.'
+      'activePanel must be agent-feed, explorer, documentation, authentication, keyvault, grader, open-documents, outline, or null.'
     )
   }
 }

@@ -9,6 +9,8 @@ import type {
 import { OIDC_STORAGE_KEY, oidcConfigManager } from '../auth/oidcConfig'
 import { configureGoogleWorkloadIdentity } from '../auth/workloadIdentity'
 import { agentEndpointManager } from './agentEndpointManager'
+import { applyFeedDefaults } from './agentFeed/defaults'
+import type { FeedConfig } from './agentFeed/pubsub'
 import { getOidcCallbackUrl } from './appBase'
 import {
   type ExternalServices,
@@ -87,6 +89,7 @@ export interface AgentRuntimeConfig {
 }
 
 export interface RuntimeAppConfig {
+  feeds?: FeedConfig
   externalServices: ExternalServices
   agent: AgentRuntimeConfig
   oidc: OidcRuntimeConfig
@@ -99,6 +102,7 @@ export type AppliedAppConfig = {
   googleOAuth?: GoogleOAuthClientConfig
   agentEndpoint?: string
   defaultRunnerEndpoint?: string
+  feeds?: FeedConfig
   warnings: string[]
 }
 
@@ -418,6 +422,27 @@ export class RuntimeAppConfigSchema {
       analytics: external?.analytics === true,
       remoteContent: external?.remoteContent === true,
     }
+    if (root.feeds !== undefined) {
+      const feeds = asRecord(root.feeds)
+      if (
+        !feeds ||
+        typeof feeds.topic !== 'string' ||
+        (feeds.subscription !== undefined &&
+          typeof feeds.subscription !== 'string') ||
+        (feeds.subscriptionProject !== undefined &&
+          typeof feeds.subscriptionProject !== 'string')
+      )
+        throw new Error(
+          'Expected feeds.topic and optional feeds.subscription and feeds.subscriptionProject resource names.'
+        )
+      parsed.feeds = {
+        topic: feeds.topic,
+        subscription: pickString(feeds, ['subscription']),
+        ...(feeds.subscriptionProject
+          ? { subscriptionProject: pickString(feeds, ['subscriptionProject']) }
+          : {}),
+      }
+    }
     const agent = asRecord(root.agent)
     const oidc = asRecord(root.oidc)
     const oidcGeneric = asRecord(oidc?.generic)
@@ -562,6 +587,7 @@ export function applyAppConfig(
   const hasLocalDriveRuntimeBaseUrl = Boolean(getGoogleDriveBaseUrl())
 
   const parsed = RuntimeAppConfigSchema.fromUnknown(rawConfig)
+  applyFeedDefaults(parsed.feeds)
   configureExternalServices(parsed.externalServices)
   const hasOidcBlock = isRecord(rawConfig.oidc)
   const rawOidc = asRecord(rawConfig.oidc)
@@ -716,6 +742,7 @@ export function applyAppConfig(
 
   return {
     url,
+    ...(parsed.feeds ? { feeds: parsed.feeds } : {}),
     oidc,
     googleOAuth,
     agentEndpoint,

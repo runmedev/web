@@ -87,38 +87,16 @@ import { appState } from '../../lib/runtime/AppState'
 import { runnerAuthTools } from '../../lib/runtime/runnerAuthTools'
 import { storageWorkerTools } from '../../lib/runtime/storageWorkerTools'
 
+import { browserModelContext } from '../../lib/runtime/browserModelContext'
+import { agentFeedTools } from '../../lib/agentFeed/tools'
+
 function getModelContext(
   waitForOperations: () => Promise<void>
 ): ModelContextLike | null {
   // Desktop uses the same handlers over IPC, independent of experimental browser APIs.
   const desktopContext = getDesktopToolContext(waitForOperations)
   if (desktopContext) return desktopContext
-  const documentModelContext =
-    typeof document === 'undefined'
-      ? undefined
-      : (
-          document as Document & {
-            modelContext?: Partial<ModelContextLike>
-          }
-        ).modelContext
-  if (typeof documentModelContext?.registerTool === 'function') {
-    return documentModelContext as ModelContextLike
-  }
-
-  // Compatibility fallback for implementations of the earlier WebMCP draft.
-  const navigatorModelContext =
-    typeof navigator === 'undefined'
-      ? undefined
-      : (
-          navigator as Navigator & {
-            modelContext?: Partial<ModelContextLike>
-          }
-        ).modelContext
-  if (typeof navigatorModelContext?.registerTool === 'function') {
-    return navigatorModelContext as ModelContextLike
-  }
-
-  return null
+  return browserModelContext()
 }
 
 function isDriveAuthorizationRequired(error: unknown): boolean {
@@ -194,6 +172,8 @@ export default function WebMcpToolRegistrationHost() {
     }
 
     try {
+      for (const tool of agentFeedTools())
+        registerTool(tool, { signal: registrationController.signal })
       for (const tool of storageWorkerTools())
         registerTool(tool, { signal: registrationController.signal })
       for (const tool of runnerAuthTools())
@@ -577,6 +557,7 @@ export default function WebMcpToolRegistrationHost() {
             attrs: {
               scope: 'webmcp',
               toolNames: [
+                ...agentFeedTools().map((tool) => tool.name),
                 ...storageWorkerTools().map((tool) => tool.name),
                 EXECUTE_CODE_TOOL_NAME,
                 GET_EXECUTE_CODE_OPERATION_TOOL_NAME,
@@ -623,6 +604,7 @@ export default function WebMcpToolRegistrationHost() {
         attrs: {
           scope: 'webmcp',
           toolNames: [
+            ...agentFeedTools().map((tool) => tool.name),
             ...storageWorkerTools().map((tool) => tool.name),
             EXECUTE_CODE_TOOL_NAME,
             GET_EXECUTE_CODE_OPERATION_TOOL_NAME,

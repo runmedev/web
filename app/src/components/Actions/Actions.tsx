@@ -1,3 +1,4 @@
+import { isAgentDocumentUri } from '../../lib/agentFeed/conversations'
 import { CellPageMove, CellPageMoveContext } from './CellPageMove'
 import { openLinkedNotebookPage } from '../../lib/openLinkedNotebookPage'
 import { NotebookPageTabMenu } from './NotebookPageTabMenu'
@@ -172,6 +173,8 @@ import type { RenderedMarkdownCommentRange } from '../../lib/markdown/renderedMa
 import DriveLinkStatusTab from '../DriveLinkStatusTab'
 import OidcStatusTab from '../OidcStatusTab'
 import DriveSyncStatusTab from '../DriveSyncStatusTab'
+import { FeedStatusIndicator } from '../AgentFeed/FeedStatusIndicator'
+import AgentFeedTab from '../AgentFeed/AgentFeedTab'
 import RunnerStatusTab from '../RunnerStatusTab'
 import KernelStatusTab from '../KernelStatusTab'
 import { NotebookDiffContent } from '../NotebookDiff/NotebookDiffView'
@@ -4715,6 +4718,8 @@ function renderWorkspaceDocument({
     return <VersionInfoTab />
   }
 
+  if (isAgentDocumentUri(document.uri)) return <AgentFeedTab uri={document.uri} selected={isSelected} />
+
   if (isRunnerStatusUri(document.uri)) {
     return <RunnerStatusTab />
   }
@@ -5827,6 +5832,7 @@ export default function Actions() {
                                 displayName={displayName}
                               />
                             )}
+                          {isAgentDocumentUri(doc.uri) && <FeedStatusIndicator />}
                           {isNotebook && (
                             <NotebookSyncIndicator docUri={doc.uri} />
                           )}

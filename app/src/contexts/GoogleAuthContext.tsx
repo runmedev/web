@@ -1,3 +1,4 @@
+import { loadGoogleIdentity as ensureScriptLoaded } from '../auth/loadGoogleIdentity'
 import {
   ReactNode,
   createContext,
@@ -287,6 +288,8 @@ interface DriveAboutResponse {
 interface GoogleOAuth {
   initTokenClient: (options: {
     client_id: string
+    include_granted_scopes?: boolean
+    error_callback?: (error: { type: string }) => void
     scope: string
     login_hint?: string
     callback: (response: AccessTokenResponse) => void
@@ -522,7 +525,6 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
   const impersonationClientIdRef = useRef<string | null>(null)
   const impersonationLoginHintRef = useRef<string | null>(null)
   const pendingPromiseRef = useRef<Promise<string> | null>(null)
-  const scriptPromiseRef = useRef<Promise<void> | null>(null)
   const callbackPromiseRef = useRef<Promise<void> | null>(null)
   const callbackErrorRef = useRef<unknown>(null)
   // Every asynchronous authorization operation captures both this per-tab
@@ -1814,43 +1816,6 @@ export function GoogleAuthProvider({ children }: { children: ReactNode }) {
       callbackPromiseRef.current = null
     })
   }, [handleRedirectCallbackIfPresent])
-
-  // Loads the Google Identity Services script exactly once. We memoise the
-  // function so callers share the same pending promise, and we stash the promise
-  // itself in scriptPromiseRef so multiple callers can await the same work.
-  const ensureScriptLoaded = useCallback(() => {
-    if (window.google?.accounts?.oauth2?.initTokenClient) {
-      return Promise.resolve()
-    }
-
-    if (!scriptPromiseRef.current) {
-      scriptPromiseRef.current = new Promise<void>((resolve, reject) => {
-        const existingScript = document.querySelector<HTMLScriptElement>(
-          'script[src="https://accounts.google.com/gsi/client"]'
-        )
-
-        if (existingScript) {
-          existingScript.addEventListener('load', () => resolve(), {
-            once: true,
-          })
-          existingScript.addEventListener('error', reject, { once: true })
-          return
-        }
-
-        const script = document.createElement('script')
-        script.src = 'https://accounts.google.com/gsi/client'
-        script.async = true
-        script.defer = true
-        script.onload = () => resolve()
-        script.onerror = reject
-        document.head.appendChild(script)
-      }).finally(() => {
-        scriptPromiseRef.current = null
-      })
-    }
-
-    return scriptPromiseRef.current
-  }, [])
 
   // Lazily create the OAuth token client. We only initialise the client when a
   // consumer actually asks for a token. The client instance is cached in a ref
