@@ -22,8 +22,15 @@ export const feedUri = (id: string) => rootUri + '/views/' + id
 /** One key per custom view: adding a feed in another window cannot overwrite this one's feeds. */
 export function listFeeds(): SavedFeed[] {
   const result = [...defaults]
-  for (let n = 0; n < localStorage.length; n++) {
-    const key = localStorage.key(n)
+  // This reader is mounted even in notebook-only sessions. Browser privacy
+  // settings can throw a SecurityError on access to localStorage itself.
+  let keys: string[]
+  try {
+    keys = Object.keys(localStorage)
+  } catch {
+    return result.sort(compare)
+  }
+  for (const key of keys) {
     if (!key?.startsWith(prefix)) continue
     try {
       const id = key.slice(prefix.length)

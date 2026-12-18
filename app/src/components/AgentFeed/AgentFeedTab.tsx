@@ -119,8 +119,17 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
     rememberSource(source)
     setCached(source)
   }
-  // Forget the pointer on an account/configuration change, not the IndexedDB data.
-  useEffect(() => {
+  // A saved view ID can be opened against multiple sources. Never carry an
+  // unsent draft into another topic or subscription after a token expires.
+  const previousContext = useRef(context)
+  useLayoutEffect(() => {
+    if (previousContext.current !== context) {
+      previousContext.current = context
+      setDrafts({})
+      setFeedDrafts({})
+      setNotice('')
+    }
+    // Keep the IndexedDB data, but forget this tab's bookmark.
     if (!cached || cached.context !== context) {
       rememberSource(null)
       if (cached) setCached(null)

@@ -80,19 +80,28 @@ try {
       assert.equal(path, '/v1/' + topic + ':publish')
       assert.equal(body.messages.length, 1)
       const m = body.messages[0]
+      const data = JSON.parse(Buffer.from(m.data, 'base64').toString('utf8'))
+      const tagged = published.length === 0
       assert.deepEqual(m.attributes, {
+        sender: 'olympus-aisre-ui',
+        request_id: data.request_id,
         protocol: 'aisre-agent-v1',
         direction: 'request',
         'event.type/message': 'true',
-        'mention.aisre/devinfra': 'true',
-        'mention/alert-handler': 'true',
+        ...(tagged
+          ? {
+              'mention.aisre/devinfra': 'true',
+              'mention/alert-handler': 'true',
+            }
+          : {}),
       })
-      const data = JSON.parse(Buffer.from(m.data, 'base64').toString('utf8'))
       assert.equal(data.reply_to, 'olympus-aisre-ui')
       assert.match(data.request_id, /^[a-f0-9-]{36}$/)
       assert.equal(
         data.text,
-        '@aisre/devinfra @alert-handler status?\nLine two'
+        tagged
+          ? '@aisre/devinfra @alert-handler status?\nLine two'
+          : 'General update'
       )
       published.push(data)
       return { messageIds: ['published-' + published.length] }
@@ -267,6 +276,13 @@ try {
   assert.equal(await message.inputValue(), '')
   await feed.getByRole('form', { name: 'Compose message' }).waitFor()
 
+  await message.fill('General update')
+  await feed.getByRole('button', { name: 'Send message' }).click()
+  await feed.getByText(/Published request/).waitFor()
+  assert.equal(published.length, 2)
+  assert.notEqual(published[0].request_id, published[1].request_id)
+  assert.equal(await message.inputValue(), '')
+
   deliveries.push(
     ...Array.from({ length: 16 }, (_, i) =>
       event({ text: 'Follow event ' + i })
@@ -373,6 +389,7 @@ try {
   await badge(/Feed is active/).waitFor()
   await sidebar.getByRole('button', { name: 'Pause', exact: true }).click()
   await badge(/not listening/).waitFor()
+  await message.fill('Draft in fixture-dev')
   await page.clock.fastForward(3600000)
   await badge(/authorization expired/).waitFor()
   await feed.getByText('Database pressure').waitFor()
@@ -382,7 +399,17 @@ try {
   assert.equal(subscriptions, beforeReload + 2)
   await call('OpenAgentFeed', { id: saved.id })
   await feed.getByText('Newest match').waitFor()
-  await call('DisconnectAgentFeed')
+  assert.equal(await message.inputValue(), 'Draft in fixture-dev')
+  await page.clock.fastForward(3600000)
+  await badge(/authorization expired/).waitFor()
+  await call('ConfigureAgentFeed', { topic, subscriptionProject: 'other-dev' })
+  await call('OpenAgentFeed', { id: saved.id })
+  await feed.getByText('Connect your reader in', { exact: false }).waitFor()
+  assert.equal(await message.inputValue(), '')
+  await call('ConfigureAgentFeed', {
+    topic,
+    subscriptionProject: 'fixture-dev',
+  })
   email = 'different@example.org'
   await call('ConnectAgentFeed')
   await call('OpenAgentFeed', { id: saved.id })

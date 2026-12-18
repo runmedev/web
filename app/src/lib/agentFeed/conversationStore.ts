@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie'
+import { registerReleaseDatabase } from '../../releases/databases'
 
 import { type Conversation, projectEvent, threadUri } from './conversations'
 import {
@@ -29,6 +30,7 @@ class ConversationDB extends Dexie {
   >
   constructor() {
     super('runme-agent-conversations-v1')
+    registerReleaseDatabase(this)
     this.version(1).stores({
       directory: 'uri,scope',
       entries: 'key,bucket,[group+time]',
@@ -166,11 +168,11 @@ export async function migrateHistory(
   email: string,
   scope: string
 ) {
-  const key = historyKey(config, email),
-    raw = sessionStorage.getItem(key)
-  if (!raw || sessionStorage.getItem(key + ':migrated')) return
+  const key = historyKey(config, email)
   let previous: unknown
   try {
+    const raw = sessionStorage.getItem(key)
+    if (!raw || sessionStorage.getItem(key + ':migrated')) return
     previous = JSON.parse(raw)
   } catch {
     return
@@ -198,7 +200,11 @@ export async function migrateHistory(
     }
   }
   await ingest(scope, posts, null)
-  sessionStorage.setItem(key + ':migrated', '1')
+  try {
+    sessionStorage.setItem(key + ':migrated', '1')
+  } catch {
+    // Only the migration marker is optional. IndexedDB failures must propagate.
+  }
 }
 
 /** Nicknames are local to this verified source; renaming never sends an RPC or changes a tab's URI. */
