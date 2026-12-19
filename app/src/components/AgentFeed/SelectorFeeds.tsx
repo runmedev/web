@@ -1,4 +1,5 @@
 import { FeedPostCard } from './FeedPostCard'
+import { MentionInput } from './MentionInput'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
@@ -245,6 +246,7 @@ export interface FeedDraft {
  * last live-query result while the newly verified source is loading. */
 export function SelectorTimeline({
   feed,
+  postingAs,
   scope,
   offline,
   draft,
@@ -254,6 +256,7 @@ export function SelectorTimeline({
   busy,
 }: {
   feed: SavedFeed
+  postingAs?: string
   scope?: string
   offline: boolean
   draft: FeedDraft
@@ -354,38 +357,26 @@ export function SelectorTimeline({
           }}
           className="space-y-2"
         >
-          <label className="block text-sm">
-            Message
-            <textarea
-              aria-label="Message"
-              rows={2}
-              required
-              maxLength={4000}
-              className={input}
-              placeholder="Write a message…"
-              disabled={busy}
-              value={draft.text}
-              onChange={(e) =>
-                change({ ...draft, text: e.target.value, notice: '' })
-              }
-              onKeyDown={(e) => {
-                if (
-                  e.key === 'Enter' &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing &&
-                  e.nativeEvent.keyCode !== 229
-                ) {
-                  e.preventDefault()
-                  if (canSend && !e.repeat) send()
-                }
-              }}
-            />
-          </label>
+          {postingAs && (
+            <p className="break-words text-xs text-nb-text-muted">
+              Posting as <strong>{postingAs}</strong> · Visible to all topic
+              subscribers
+            </p>
+          )}
+          <MentionInput
+            className={input}
+            posts={posts}
+            postingAs={postingAs}
+            text={draft.text}
+            change={(text) => change({ ...draft, text, notice: '' })}
+            busy={busy}
+            send={canSend ? send : undefined}
+          />
           <p className="text-xs text-nb-text-muted">
             {invalid ||
               (mentions.length
                 ? 'To: ' + mentions.join(', ')
-                : 'Mention an agent to address it directly, or send without a mention.')}
+                : 'Mention a person with @name.example.org or an agent with @name.')}
           </p>
           <button className={button} disabled={!canSend}>
             Send message

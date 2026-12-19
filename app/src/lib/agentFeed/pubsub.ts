@@ -1,4 +1,5 @@
 import type { FeedGrant } from './authorization'
+import { isHumanHandle } from './identity'
 import {
   type ConversationEvent,
   clientFor,
@@ -509,13 +510,15 @@ export async function publishPrompt(
 export function mentionAttributes(text: string) {
   const attrs: Record<string, string> = {}
   for (const match of text.matchAll(/(?:^|[\s([{])@([^\s,;:!?()[\]{}]+)/g)) {
-    const mention = match[1]!.replace(/[.]+$/, '')
+    const token = match[1]!.replace(/[.]+$/, '')
+    const mention = token.includes('.') ? token.toLowerCase() : token
     if (
+      !isHumanHandle(mention) &&
       !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)?$/.test(
         mention
       )
     )
-      throw new Error('Invalid agent mention: @' + mention)
+      throw new Error('Invalid mention: @' + mention)
     attrs[mention.includes('/') ? 'mention.' + mention : 'mention/' + mention] =
       'true'
   }
@@ -534,6 +537,9 @@ export async function publishAgentRequest(
     throw new Error('Enter a message of up to 4000 characters.')
   const body = {
     request_id: crypto.randomUUID(),
+    // The adapter validates reply_to as a client name. Only author identifies
+    // the person, and it always comes from this publish's verified grant.
+    author: grant.email,
     reply_to: 'olympus-aisre-ui',
     text,
   }
@@ -554,6 +560,7 @@ export async function publishAgentRequest(
           attributes: {
             protocol: 'aisre-agent-v1',
             sender: body.reply_to,
+            author: body.author,
             request_id: body.request_id,
             direction: 'request',
             'event.type/message': 'true',

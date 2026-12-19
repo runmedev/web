@@ -2,6 +2,7 @@ import { tourUiController } from '../tourUiController'
 import { showWorkspaceDocument } from '../workspaceDocuments/workspaceDocumentController'
 import { isSavedFeedUri, settingsTitle, settingsUri } from './conversations'
 import { getFeedDefaults } from './defaults'
+import type { SavedFeed } from './savedFeeds'
 import {
   CONFIG_KEY,
   type FeedConfig,
@@ -23,6 +24,7 @@ type Reader = {
   active: boolean
   uri: string
   scope?: string
+  personal: SavedFeed[]
   prepareNamed: (uri: string, text: string) => void
   prepare: (uri: string, to: string, text: string) => void
   settings: FeedConfig
@@ -37,7 +39,8 @@ type Reader = {
 let reader: Reader | undefined
 const changes = new EventTarget()
 
-/** Only resource names survive reload. The grant, pending reply and OAuth identity never cross this bridge. */
+/** Shared settings hold only resource names. The last verified source and
+ * personal views stay tab-local, and the grant stays in the React reader. */
 export function readStoredFeedSettings(): FeedConfig | null {
   try {
     return validateConfig(
@@ -74,6 +77,8 @@ export function bindFeedReader(next: Reader) {
 
 // All tab badges observe one reader, not one OAuth client or timer per tab.
 export const tabStatus = (): FeedStatus => reader?.status ?? 'signed-out'
+/** Use the same account-bound selectors as the mounted sidebar. */
+export const personalViews = () => reader?.personal ?? []
 export function subscribeFeedStatus(fn: () => void) {
   changes.addEventListener('render', fn)
   return () => changes.removeEventListener('render', fn)

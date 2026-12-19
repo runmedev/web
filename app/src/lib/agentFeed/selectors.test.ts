@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 
 import { decodePost, mentionAttributes } from './pubsub'
+import { humanHandle } from './identity'
 import { compileSelector, matchingPosts } from './selectors'
 
 it('ANDs requirements on literal, case-sensitive wire keys', () => {
@@ -92,4 +93,29 @@ it('matches quoted sender identities literally, including selector punctuation',
     expect(match({ sender, env: 'prod' })).toBe(true)
     expect(match({ sender: 'other', env: 'prod' })).toBe(false)
   }
+})
+
+it('normalizes explicit people alongside agents without inferring people from short names or emails', () => {
+  const attrs = mentionAttributes(
+    'alex@example.org (@Alex.Example.org), @alex.example.org. @alex @aisre/demo @all'
+  )
+  expect(attrs).toEqual({
+    'mention/alex.example.org': 'true',
+    'mention/alex': 'true',
+    'mention.aisre/demo': 'true',
+    'mention/all': 'true',
+  })
+  expect(compileSelector('mention/alex.example.org=true')(attrs)).toBe(true)
+  for (const malformed of [
+    '@a..example.org',
+    '@a.b/c',
+    '@a@b.org',
+    '@a+b.example.org',
+    '@' + 'a'.repeat(52) + '.example.org',
+  ])
+    expect(() => mentionAttributes(malformed)).toThrow()
+  expect(humanHandle('A.B@EXAMPLE.ORG')).toBe('a.b.example.org')
+  expect(humanHandle('a+b@example.org')).toBeUndefined()
+  expect(humanHandle('a'.repeat(52) + '@example.org')).toBeUndefined()
+  expect(humanHandle('a'.repeat(51) + '@example.org')).toHaveLength(63)
 })

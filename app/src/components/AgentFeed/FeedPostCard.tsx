@@ -1,4 +1,5 @@
 import { ContextMenu } from '@radix-ui/themes'
+import { humanHandle } from '../../lib/agentFeed/identity'
 import {
   feedUri,
   postSender,
@@ -25,6 +26,12 @@ export function FeedPostCard({
   sender?: FeedSender
   requestId?: string
 }) {
+  // Only a matching envelope author can back a personal feed. Older posts
+  // and agent replies retain their original bylines.
+  const handle =
+    sender?.key === 'author' && sender.value === author
+      ? humanHandle(author)
+      : undefined
   return (
     <article className="space-y-2 py-4">
       <header className="flex items-center gap-2">
@@ -54,7 +61,7 @@ export function FeedPostCard({
                 )
               }}
             >
-              {author}
+              {handle ? '@' + handle : author}
             </button>
           </ContextMenu.Trigger>
           <ContextMenu.Content size="1">
@@ -79,6 +86,9 @@ export function FeedPostCard({
             )}
           </ContextMenu.Content>
         </ContextMenu.Root>
+        {handle && (
+          <span className="break-all text-xs text-nb-text-muted">{author}</span>
+        )}
       </header>
       <CachedMessageBody text={text} />
       <footer className="space-y-1 text-xs text-nb-text-muted">

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { rootUri } from './conversations'
+import { humanAuthor, humanHandle } from './identity'
 import { compileSelector } from './selectors'
 
 export interface SavedFeed {
@@ -14,10 +15,33 @@ const defaults: SavedFeed[] = [
   { id: 'broadcasts', name: 'Broadcasts', selector: 'mention/all=true' },
 ]
 const prefix = 'runme.agentFeed.view.v1:'
+const customId = /^[a-f0-9-]{36}$/
+const personalNames = { 'my-posts': 'My Posts', mentions: 'Mentions' }
 const changes = new EventTarget()
 const compare = (a: SavedFeed, b: SavedFeed) =>
   a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
 export const feedUri = (id: string) => rootUri + '/views/' + id
+
+/** These views belong to the tab's verified source. Never persist their
+ * resolved selectors in the shared list of custom feeds. */
+export function personalFeeds(email?: string): SavedFeed[] {
+  if (!email) return []
+  const handle = humanHandle(email)
+  const views = [
+    {
+      id: 'my-posts',
+      name: personalNames['my-posts'],
+      selector: 'author=' + JSON.stringify(email),
+    },
+  ]
+  if (handle)
+    views.unshift({
+      id: 'mentions',
+      name: personalNames.mentions,
+      selector: 'mention/' + handle + '=true',
+    })
+  return views
+}
 
 /** One key per custom view: adding a feed in another window cannot overwrite this one's feeds. */
 export function listFeeds(): SavedFeed[] {
@@ -36,7 +60,7 @@ export function listFeeds(): SavedFeed[] {
       const id = key.slice(prefix.length)
       const { name, selector } = JSON.parse(localStorage.getItem(key)!)
       if (
-        !/^[a-f0-9-]{36}$/.test(id) ||
+        !customId.test(id) ||
         typeof name !== 'string' ||
         !name.trim() ||
         name.length > 80
@@ -53,18 +77,17 @@ export function listFeeds(): SavedFeed[] {
 export function saveFeed(name: string, selector: string, existingId?: string) {
   if (
     existingId !== undefined &&
-    (!localStorage.getItem(prefix + existingId) ||
-      !/^[a-f0-9-]{36}$/.test(existingId))
+    (!localStorage.getItem(prefix + existingId) || !customId.test(existingId))
   )
     throw new Error('Choose a custom feed to edit.')
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 80)
     throw new Error('Give the feed a name (up to 80 characters).')
   compileSelector(selector)
+  const normalized = name.trim().toLowerCase()
   if (
+    Object.values(personalNames).some((n) => n.toLowerCase() === normalized) ||
     listFeeds().some(
-      (f) =>
-        f.id !== existingId &&
-        f.name.toLowerCase() === name.trim().toLowerCase()
+      (f) => f.id !== existingId && f.name.toLowerCase() === normalized
     )
   )
     throw new Error('A feed already has that name.')
@@ -84,6 +107,8 @@ export type FeedSender = { key: string; value: string }
 export function postSender(
   attrs?: Record<string, string>
 ): FeedSender | undefined {
+  const author = humanAuthor(attrs)
+  if (author) return { key: 'author', value: author }
   for (const key of ['sender', 'agent', 'author', 'sender_id']) {
     const value = attrs?.[key]
     if (value?.trim() && JSON.stringify(value).length + key.length + 1 <= 2048)
@@ -112,10 +137,12 @@ export function saveSenderFeed({ key, value }: FeedSender) {
     name = base + ' (' + n + ')'
   return saveFeed(name, selector)
 }
-export const isCustomFeed = (feed: SavedFeed) =>
-  !defaults.some((d) => d.id === feed.id)
-export function requireFeed(id: unknown) {
-  const feed = listFeeds().find((f) => f.id === id)
+export const isCustomFeed = (feed: SavedFeed) => customId.test(feed.id)
+export const isPersonalFeedUri = (uri: string) =>
+  Object.keys(personalNames).some((id) => feedUri(id) === uri)
+export function requireFeed(id: unknown, personal: SavedFeed[] = []) {
+  const feed =
+    personal.find((f) => f.id === id) ?? listFeeds().find((f) => f.id === id)
   if (!feed) throw new Error('Saved feed not found.')
   return feed
 }

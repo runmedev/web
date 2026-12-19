@@ -8,6 +8,7 @@ import {
   connectedFeedReader,
   focusConversation,
   getFeedStatus,
+  personalViews,
   showFeed,
 } from './controls'
 import { listDirectory, readDeliveries, readEntries } from './conversationStore'
@@ -29,10 +30,14 @@ export function agentFeedTools(): RegisteredAppTool[] {
       name: 'ListAgentFeeds',
       title: 'List saved feeds',
       description:
-        'List named local Pub/Sub attribute selectors, without connecting or pulling.',
+        'List local feeds without connecting or pulling. Personal views omit the signed-in account’s selector.',
       inputSchema: schema({}),
       annotations: readOnly,
-      execute: () => JSON.stringify(listFeeds()),
+      execute: () =>
+        JSON.stringify([
+          ...personalViews().map(({ id, name }) => ({ id, name })),
+          ...listFeeds(),
+        ]),
     },
     {
       name: 'CreateAgentFeed',
@@ -81,7 +86,7 @@ export function agentFeedTools(): RegisteredAppTool[] {
       inputSchema: idSchema,
       annotations: mutates,
       execute: async ({ id }) => {
-        const f = requireFeed(id),
+        const f = requireFeed(id, personalViews()),
           uri = feedUri(f.id)
         await focusConversation(uri, f.name)
         return JSON.stringify({ uri })
@@ -95,7 +100,7 @@ export function agentFeedTools(): RegisteredAppTool[] {
       inputSchema: idSchema,
       annotations: readOnly,
       execute: async ({ id }) => {
-        const f = requireFeed(id)
+        const f = requireFeed(id, personalViews())
         return JSON.stringify(
           matchingPosts(
             f.selector,
@@ -217,7 +222,7 @@ export function agentFeedTools(): RegisteredAppTool[] {
             throw new Error(
               'Specify a feed id and a draft up to 4000 characters.'
             )
-          const f = requireFeed(id),
+          const f = requireFeed(id, personalViews()),
             uri = feedUri(f.id),
             scope = connectedFeedReader().scope
           await focusConversation(uri, f.name)

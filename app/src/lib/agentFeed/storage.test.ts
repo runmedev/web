@@ -2,7 +2,16 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { migrateHistory } from './conversationStore'
-import { listFeeds, saveFeed } from './savedFeeds'
+import {
+  listFeeds,
+  personalFeeds,
+  postSender,
+  saveSenderFeed,
+  saveFeed,
+  isCustomFeed,
+  requireFeed,
+} from './savedFeeds'
+import { compileSelector } from './selectors'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -12,6 +21,33 @@ afterEach(() => {
 function denied(): never {
   throw new DOMException('Browser storage blocked', 'SecurityError')
 }
+
+it('keeps personal views scoped to the reader and never infers an author from a shared handle', () => {
+  const author = 'a.b@example.org'
+  const views = personalFeeds(author)
+  const mine = requireFeed('my-posts', views)
+  expect(isCustomFeed(mine)).toBe(false)
+  expect(requireFeed('mentions', views).selector).toEqual(
+    'mention/a.b.example.org=true'
+  )
+  expect(personalFeeds('a@b.example.org')[0]).toEqual(views[0])
+  expect(compileSelector(mine.selector)({ author })).toBe(true)
+  expect(compileSelector(mine.selector)({ author: 'a@b.example.org' })).toBe(
+    false
+  )
+  expect(personalFeeds('a+b@example.org').map((f) => f.id)).toEqual([
+    'my-posts',
+  ])
+  expect(personalFeeds()).toEqual([])
+  expect(() => requireFeed('my-posts')).toThrow()
+  expect(() => saveFeed('mentions', 'env=prod')).toThrow('already')
+  expect(localStorage.length).toBe(0)
+  const sender = 'olympus-aisre-ui'
+  expect(postSender({ sender })).toEqual({ key: 'sender', value: sender })
+  expect(saveSenderFeed(postSender({ sender, author })!).selector).toEqual(
+    mine.selector
+  )
+})
 
 it('keeps the built-in feeds available when browser storage access is denied', () => {
   vi.spyOn(window, 'localStorage', 'get').mockImplementation(denied)

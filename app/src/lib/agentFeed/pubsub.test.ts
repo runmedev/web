@@ -52,11 +52,27 @@ describe('Pub/Sub timeline', () => {
     expect(message.attributes).toEqual({
       protocol: 'aisre-agent-v1',
       sender: 'olympus-aisre-ui',
+      author: grant.email,
       request_id: id,
       direction: 'request',
       'event.type/message': 'true',
     })
-    expect(JSON.parse(atob(message.data)).text).toBe('New incident update')
+    expect(JSON.parse(atob(message.data))).toEqual({
+      text: 'New incident update',
+      author: grant.email,
+      request_id: id,
+      reply_to: 'olympus-aisre-ui',
+    })
+    expect(decodePost({ ...wire, ...message }).author).toBe(grant.email)
+  })
+  it('keeps legacy senders and agent answers distinct from human bylines', () => {
+    const attributes = { sender: 'olympus-aisre-ui' }
+    expect(decodePost({ ...wire, attributes }).author).toBe(attributes.sender)
+    const data = btoa(JSON.stringify({ agent: 'aisre/demo', request_id: 'r1' }))
+    expect(decodePost({ ...wire, data, attributes })).toMatchObject({
+      author: 'aisre/demo',
+      requestId: 'r1',
+    })
   })
   it('confines names to fixed Google resource paths', () => {
     expect(validateConfig(config)).toEqual(config)
