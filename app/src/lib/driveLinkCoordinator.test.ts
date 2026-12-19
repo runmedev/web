@@ -25,6 +25,7 @@ function createPreflight(ownerEmail = "owner@acme.example") {
       },
     ],
     preflight: {
+      fromGoogleDriveApi: true,
       fileId: "file123",
       uri: remoteUri,
       name: "design.ipynb",
@@ -440,4 +441,68 @@ describe("driveLinkCoordinator intent storage", () => {
     expect(deps.openNotebook).toHaveBeenCalledTimes(1);
     expect(driveLinkCoordinator.getSnapshot().intents).toEqual([]);
   });
+});
+
+describe("deployment trust on shared links", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  it.each(["folder", "domain"])(
+    "opens a new page using the %s rule without a lasting approval",
+    async (source) => {
+      const { driveLinkCoordinator: c } = await import(
+        "./driveLinkCoordinator"
+      );
+      const { loadDeploymentNotebookTrust, setDeploymentTrustEnabled } =
+        await import("./deploymentNotebookTrust");
+      const { loadSharedNotebookTrustRecords } = await import(
+        "./sharedNotebookTrust"
+      );
+      loadDeploymentNotebookTrust({
+        folderIds: ["reports"],
+        ownerDomains: ["team.example"],
+      });
+      const deps = createCoordinatorDeps("owner@team.example");
+      const data = createPreflight("owner@team.example");
+      if (source === "folder") {
+        const shared = {
+          ...data,
+          preflight: {
+            ...data.preflight,
+            owners: [],
+            driveId: "team-drive",
+            ancestorFolderIds: ["nested", "reports"],
+          },
+        };
+        deps.fetchPreflight.mockResolvedValue(shared);
+      }
+      c.configure(deps);
+      setDeploymentTrustEnabled(false);
+      await c.enqueue(data.item.uri, "url", { pageId: "health" });
+      expect(c.getSnapshot().intents[0]?.status).toBe("awaiting_review");
+      expect(deps.importFile).not.toHaveBeenCalled();
+      setDeploymentTrustEnabled(true);
+      await c.recheckTrust();
+      expect(deps.fetchPreflight).toHaveBeenCalledTimes(2);
+      expect(deps.importFile).toHaveBeenCalledWith(
+        data.item.uri,
+        data.item.name,
+        expect.objectContaining({
+          expected: {
+            checksum: "checksum-1",
+            revisionId: "revision-1",
+            version: "7",
+          },
+        }),
+      );
+      expect(deps.openNotebook).toHaveBeenCalledWith("local://file/file123", {
+        focus: true,
+        pageId: "health",
+      });
+      expect(loadSharedNotebookTrustRecords()).toEqual([]);
+    },
+  );
 });

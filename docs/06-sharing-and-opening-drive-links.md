@@ -125,6 +125,31 @@ and cannot be removed in the UI. Saving rechecks matching pending reviews.
 Removing an ID does not remove an already imported local copy or an explicit
 individual approval. Only trust drives whose contributors you trust.
 
+### Set defaults for a web deployment
+
+Serve an optional block in `/configs/app-configs.yaml` on the app's origin.
+
+```yaml
+notebookTrust:
+  ownerDomains: ["example.org"]
+  folderIds: ["FOLDER_ID"]
+```
+
+Either rule can match. Use a folder whose contributors you trust. A Shared Drive
+root includes the entire drive. Drive omits individual owners on Shared Drives,
+so the owner rule only covers My Drive files. Neither rule grants Drive access.
+
+Runme reads these defaults at startup from the direct response at that path.
+Redirects, manual imports, inline YAML and custom Drive endpoints cannot supply
+deployment grants. An invalid entry disables the entire block. Removing the
+block takes effect on reload. Matches do not create personal approvals.
+
+Clear **Use deployment trust defaults** in **Authentication → Notebook trust**
+to opt out in this browser. This leaves personal rules, sidecar rules, previous
+approvals and existing local copies intact.
+
+### Review a link that still prompts
+
 For a developer's My Drive file, Google does not supply a Shared Drive ID.
 Use **Trust This Document And Open** in the shared link status tab, or configure
 an [exact file and owner pin in the sidecar](22-desktop-runtime.md#configure-unattended-notebook-trust).

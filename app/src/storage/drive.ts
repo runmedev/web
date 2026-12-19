@@ -1143,12 +1143,10 @@ export class FetchDriveFilesClient implements DriveFilesClient {
  * Each operation supplies its current credential; no global token is retained.
  */
 async function ensureDriveFilesClient(
-  accessToken: string
+  accessToken: string,
+  baseUrl = driveApiBaseUrl()
 ): Promise<DriveFilesClient> {
-  return new FetchDriveFilesClient(
-    getGoogleDriveBaseUrl() || 'https://www.googleapis.com',
-    accessToken
-  )
+  return new FetchDriveFilesClient(baseUrl, accessToken)
 }
 
 function validateDriveId(id: string | null | undefined): string {
@@ -1251,6 +1249,8 @@ export interface DriveIdentity {
 }
 
 export interface SharedNotebookPreflight {
+  // Derived from our client, never a metadata field supplied by the server.
+  fromGoogleDriveApi?: boolean
   fileId: string
   uri: string
   name: string
@@ -3265,7 +3265,11 @@ export async function fetchSharedNotebookPreflight(
     throw new Error('Unsupported Google Drive item type')
   }
 
-  const client = await ensureDriveFilesClient(await ensureAccessToken())
+  const token = await ensureAccessToken()
+  // Bind provenance to this request even if another tab changes settings
+  // while we are resolving the file's ancestors.
+  const baseUrl = driveApiBaseUrl()
+  const client = await ensureDriveFilesClient(token, baseUrl)
 
   const metadataResponse = await client.get({
     fileId: id,
@@ -3362,6 +3366,7 @@ export async function fetchSharedNotebookPreflight(
 
   const parsedSize = meta.size ? Number(meta.size) : undefined
   const preflight: SharedNotebookPreflight = {
+    fromGoogleDriveApi: baseUrl === 'https://www.googleapis.com',
     fileId: meta.id,
     uri: item.uri,
     name: item.name,

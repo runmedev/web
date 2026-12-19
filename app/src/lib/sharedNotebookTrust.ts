@@ -5,6 +5,7 @@ import {
 } from '../../../packages/desktop/src/notebookTrustPolicy'
 import type { DesktopBridge } from '../../../packages/desktop/src/protocol'
 import type { SharedNotebookPreflight } from '../storage/drive'
+import { effectiveDeploymentTrust } from './deploymentNotebookTrust'
 
 const TRUST_STORAGE_KEY = 'runme/shared-notebook-trust/v1'
 const TRUSTED_DRIVES_STORAGE_KEY = 'runme/shared-notebook-trusted-drives/v1'
@@ -248,7 +249,8 @@ export function desktopNotebookBridge() {
     : (window as Window & { runmeDesktop?: DesktopBridge }).runmeDesktop
 }
 
-export function managedNotebookTrust() {
+/** Keep the sidecar's read-only rules distinct in Settings. */
+export function desktopNotebookTrust() {
   const managed = desktopNotebookBridge()?.getNotebookTrustPolicy?.()
   return {
     sharedDriveIds: managed?.sharedDriveIds ?? [],
@@ -256,6 +258,18 @@ export function managedNotebookTrust() {
     folderIds: managed?.folderIds ?? [],
     ownerEmails: managed?.ownerEmails ?? [],
     ownerDomains: managed?.ownerDomains ?? [],
+  }
+}
+
+/** Preflight ancestry lookup and evaluation must use the same operator rules. */
+export function managedNotebookTrust() {
+  const desktop = desktopNotebookTrust()
+  const deployment = effectiveDeploymentTrust()
+  if (!deployment) return desktop
+  return {
+    ...desktop,
+    folderIds: [...desktop.folderIds, ...deployment.folderIds],
+    ownerDomains: [...desktop.ownerDomains, ...deployment.ownerDomains],
   }
 }
 
@@ -276,7 +290,9 @@ export function evaluateSharedNotebookTrust({
   records = loadSharedNotebookTrustRecords(),
   trustedDriveIds,
   profilePolicy = loadProfileNotebookPolicy(),
-  managedPolicy = managedNotebookTrust(),
+  managedPolicy = preflight.fromGoogleDriveApi
+    ? managedNotebookTrust()
+    : desktopNotebookTrust(),
 }: {
   preflight: SharedNotebookPreflight
   effectivePrincipal: string | null | undefined

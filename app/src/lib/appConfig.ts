@@ -12,6 +12,7 @@ import { agentEndpointManager } from './agentEndpointManager'
 import { applyFeedDefaults } from './agentFeed/defaults'
 import type { FeedConfig } from './agentFeed/pubsub'
 import { getOidcCallbackUrl } from './appBase'
+import { loadDeploymentNotebookTrust } from './deploymentNotebookTrust'
 import {
   type ExternalServices,
   configureExternalServices,
@@ -756,6 +757,12 @@ export async function setAppConfig(
   options?: AppConfigApplyOptions
 ): Promise<AppliedAppConfig> {
   const resolvedUrl = normalizeString(url) ?? getDefaultAppConfigUrl()
+  const response = await fetchAppConfig(resolvedUrl)
+  return setAppConfigFromYaml(await response.text(), resolvedUrl, options)
+}
+
+/** Fetch the raw response so startup can verify the actual config source. */
+async function fetchAppConfig(resolvedUrl: string) {
   const response = await fetch(resolvedUrl, {
     cache: 'no-store',
     signal: AbortSignal.timeout(5000),
@@ -765,8 +772,7 @@ export async function setAppConfig(
       `Failed to fetch app config (${response.status} ${response.statusText})`
     )
   }
-  const text = await response.text()
-  return setAppConfigFromYaml(text, resolvedUrl, options)
+  return response
 }
 
 export function setAppConfigFromYaml(
@@ -774,12 +780,16 @@ export function setAppConfigFromYaml(
   source = 'inline://app-config.yaml',
   options?: AppConfigApplyOptions
 ): AppliedAppConfig {
+  return applyAppConfig(parseAppConfig(yamlText), source, options)
+}
+
+/** Parse both startup and manually supplied YAML with identical validation. */
+function parseAppConfig(yamlText: string): unknown {
   const normalizedYaml = typeof yamlText === 'string' ? yamlText : ''
   if (!normalizedYaml.trim()) {
     throw new Error('App config YAML is empty')
   }
-  const parsed = YAML.parse(normalizedYaml) as unknown
-  return applyAppConfig(parsed, source, options)
+  return YAML.parse(normalizedYaml)
 }
 
 export function isLocalConfigPreferredOnLoad(): boolean {
@@ -818,6 +828,7 @@ export function enableAppConfigOverridesOnLoad(): boolean {
 }
 
 export async function maybeSetAppConfig(): Promise<AppliedAppConfig | null> {
+  loadDeploymentNotebookTrust(undefined)
   if (typeof window === 'undefined' || !window.localStorage) {
     return null
   }
@@ -831,9 +842,22 @@ export async function maybeSetAppConfig(): Promise<AppliedAppConfig | null> {
   })
 
   try {
-    const applied = await setAppConfig(undefined, {
-      preserveLocalConfiguration,
-    })
+    const url = getDefaultAppConfigUrl()
+    const response = await fetchAppConfig(url)
+    const config = parseAppConfig(await response.text())
+    const applied = applyAppConfig(config, url, { preserveLocalConfiguration })
+    // Only this startup fetch establishes provenance. The public config APIs
+    // accept caller-supplied URLs and source labels, including this exact URL.
+    if (!response.redirected && response.url === url && isRecord(config)) {
+      try {
+        loadDeploymentNotebookTrust(config.notebookTrust)
+      } catch (error) {
+        applied.warnings.push(String(error))
+        appLogger.warn('Ignoring invalid notebook trust defaults', {
+          attrs: { scope: 'config.app', error: String(error) },
+        })
+      }
+    }
     appLogger.info('App config loaded.', {
       attrs: {
         scope: 'config.app',
