@@ -61,3 +61,62 @@ it('validates an entire profile edit before saving any rule and normalizes domai
     folderIds: ['parent'],
   })
 })
+
+it('shows deployment rules separately and opts out without saving profile edits', async () => {
+  const { loadDeploymentNotebookTrust } = await import(
+    '../../lib/deploymentNotebookTrust'
+  )
+  const { managedNotebookTrust, saveProfileNotebookPolicy } = await import(
+    '../../lib/sharedNotebookTrust'
+  )
+  const { driveLinkCoordinator } = await import(
+    '../../lib/driveLinkCoordinator'
+  )
+  const recheck = vi
+    .spyOn(driveLinkCoordinator, 'recheckTrust')
+    .mockResolvedValue()
+  vi.stubGlobal('runmeDesktop', {
+    getNotebookTrustPolicy: () => ({ folderIds: ['sidecar'] }),
+  })
+  saveProfileNotebookPolicy({
+    ...loadProfileNotebookPolicy(),
+    folderIds: ['personal'],
+  })
+  loadDeploymentNotebookTrust({
+    folderIds: ['reports'],
+    ownerDomains: ['example.org'],
+  })
+  try {
+    const view = render(<DriveTrustSettings />)
+    const checkbox = () =>
+      screen.getByRole('checkbox', {
+        name: 'Use deployment trust defaults',
+      }) as HTMLInputElement
+    expect(checkbox().checked).toBe(true)
+    expect(screen.getByText('Folder IDs: reports')).toBeTruthy()
+    expect(screen.getByText('Owner domains: example.org')).toBeTruthy()
+    expect(screen.getByText('Sidecar (read-only): sidecar')).toBeTruthy()
+    fireEvent.change(
+      screen.getByLabelText('Trusted folder IDs (including descendants)'),
+      { target: { value: 'draft' } }
+    )
+    fireEvent.click(checkbox())
+    expect(recheck).toHaveBeenCalledOnce()
+    expect(loadProfileNotebookPolicy().folderIds).toEqual(['personal'])
+    expect(managedNotebookTrust()).toMatchObject({
+      folderIds: ['sidecar'],
+      ownerDomains: [],
+    })
+    view.unmount()
+    render(<DriveTrustSettings />)
+    expect(checkbox().checked).toBe(false)
+    fireEvent.click(checkbox())
+    expect(managedNotebookTrust()).toMatchObject({
+      folderIds: ['sidecar', 'reports'],
+      ownerDomains: ['example.org'],
+    })
+  } finally {
+    recheck.mockRestore()
+    loadDeploymentNotebookTrust(undefined)
+  }
+})

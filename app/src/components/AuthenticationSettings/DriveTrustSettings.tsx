@@ -1,8 +1,13 @@
 import { useState } from 'react'
+import {
+  deploymentNotebookTrust,
+  deploymentTrustEnabled,
+  setDeploymentTrustEnabled,
+} from '../../lib/deploymentNotebookTrust'
 import { driveLinkCoordinator } from '../../lib/driveLinkCoordinator'
 import {
   loadProfileNotebookPolicy,
-  managedNotebookTrust,
+  desktopNotebookTrust,
   saveProfileNotebookPolicy,
 } from '../../lib/sharedNotebookTrust'
 
@@ -26,9 +31,25 @@ function readFields() {
 
 export function DriveTrustSettings() {
   const [fields, setFields] = useState(readFields)
-  const [managed] = useState(managedNotebookTrust)
+  const [managed] = useState(desktopNotebookTrust)
+  const defaults = deploymentNotebookTrust()
+  const [enabled, setEnabled] = useState(deploymentTrustEnabled)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  // Apply immediately without saving (or discarding) any pending profile edits.
+  const toggleDefaults = async (checked: boolean) => {
+    setNotice('')
+    setError('')
+    try {
+      setDeploymentTrustEnabled(checked)
+      setEnabled(checked)
+      await driveLinkCoordinator.recheckTrust()
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Could not update notebook trust.'
+      )
+    }
+  }
   const save = async () => {
     setNotice('')
     setError('')
@@ -60,6 +81,32 @@ export function DriveTrustSettings() {
         owner in that exact domain, not subdomains. These rules do not grant
         Drive access.
       </p>
+      {defaults && (
+        <fieldset className="space-y-1 rounded-nb-sm border border-nb-border p-2 text-xs">
+          <label className="flex items-center gap-2 font-semibold">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => void toggleDefaults(e.target.checked)}
+            />
+            Use deployment trust defaults
+          </label>
+          {defaults.ownerDomains.length > 0 && (
+            <p className="break-all">
+              Owner domains: {defaults.ownerDomains.join(', ')}
+            </p>
+          )}
+          {defaults.folderIds.length > 0 && (
+            <p className="break-all">
+              Folder IDs: {defaults.folderIds.join(', ')}
+            </p>
+          )}
+          <p className="text-nb-text-muted">
+            Applies immediately in this browser. Personal and sidecar rules
+            still apply.
+          </p>
+        </fieldset>
+      )}
       {keys.map((key) => (
         <div key={key}>
           <label className="block text-xs font-semibold text-nb-text-muted">
