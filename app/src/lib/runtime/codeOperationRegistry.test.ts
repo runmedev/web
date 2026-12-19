@@ -526,6 +526,20 @@ describe('operation history recovery', () => {
     expect(execute).toHaveBeenCalledTimes(1)
   })
 
+  it('allows cancellation from the acceptance callback before execution starts', async () => {
+    const { registry, request, execute } = scenario()
+    let cancellation: ReturnType<typeof registry.cancel> | undefined
+    const result = await registry.start({
+      ...request,
+      onAccepted: (operationId) => {
+        cancellation = registry.cancel({ operationId })
+      },
+    })
+    expect(result.status).toBe('cancelled')
+    expect((await cancellation)?.status).toBe('cancelled')
+    expect(execute).not.toHaveBeenCalled()
+  })
+
   it('keeps temporary calls local and retries the session claim on demand', async () => {
     const { getSessionId, storage, request, registry, execute } = scenario()
     getSessionId.mockRejectedValueOnce(new Error('unavailable'))

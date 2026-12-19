@@ -367,18 +367,6 @@ export class CodeOperationRegistry {
     this.records.set(operationId, record)
     if (idempotencyKey) this.byKey.set(idempotencyKey, operationId)
     this.outputEvents.set(operationId, [])
-    try {
-      input.onAccepted?.(operationId)
-    } catch (error) {
-      appLogger.error('ExecuteCode acceptance callback failed', {
-        attrs: {
-          scope: 'webmcp.execute_code.operation',
-          operationId,
-          error: String(error),
-        },
-      })
-    }
-
     let resolveCompletion = () => {}
     const completion = new Promise<void>((resolve) => {
       resolveCompletion = resolve
@@ -395,6 +383,19 @@ export class CodeOperationRegistry {
       cancelRequested: false,
     }
     this.live.set(operationId, live)
+    // A synchronous cancellation from onAccepted must see the control handle.
+    try {
+      input.onAccepted?.(operationId)
+    } catch (error) {
+      appLogger.error('ExecuteCode acceptance callback failed', {
+        attrs: {
+          scope: 'webmcp.execute_code.operation',
+          operationId,
+          error: String(error),
+        },
+      })
+    }
+
     void this.run(record, code, live)
 
     const completed = await completesWithin(completion, waitTimeoutMs)
