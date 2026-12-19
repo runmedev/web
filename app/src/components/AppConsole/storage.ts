@@ -3,9 +3,10 @@ import Dexie, { type Table } from "dexie";
 import { boundedStorage, boundedTransaction } from "../../lib/boundedStorage";
 import { getClaimedSessionId } from "../../lib/tabIdentity";
 import { registerReleaseDatabase } from "../../releases/databases";
-import type {
-  PersistedConsoleCellRow,
-  PersistedConsoleSessionRow,
+import {
+  CONSOLE_PAGE_SIZE,
+  type PersistedConsoleCellRow,
+  type PersistedConsoleSessionRow,
 } from "./model";
 
 export type LoadedConsoleSession = {
@@ -18,7 +19,16 @@ export interface AppConsoleStorageLike {
     now?: string,
     signal?: AbortSignal
   ): Promise<PersistedConsoleSessionRow>;
-  loadLatestSession(signal?: AbortSignal): Promise<LoadedConsoleSession | null>;
+  loadLatestSession(
+    signal?: AbortSignal,
+    limit?: number
+  ): Promise<LoadedConsoleSession | null>;
+  loadOlderCells(
+    session: PersistedConsoleSessionRow,
+    beforeIndex: number,
+    limit: number,
+    signal?: AbortSignal
+  ): Promise<PersistedConsoleCellRow[]>;
   saveCells(
     rows: PersistedConsoleCellRow[],
     signal?: AbortSignal
@@ -67,11 +77,14 @@ class AppConsoleDatabase extends Dexie implements AppConsoleStorageLike {
     return session;
   }
 
+  /** Read only the newest page. A background recorder needs just the last
+   * cell to keep the draft and allocate the next index. */
   async loadLatestSession(
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    limit = CONSOLE_PAGE_SIZE
   ): Promise<LoadedConsoleSession | null> {
     const id = `tab:${await boundedStorage("console.session-claim", () => getClaimedSessionId(), signal)}`;
-    let session = await boundedTransaction(
+    const session = await boundedTransaction(
       this,
       "r",
       ["sessions"],
@@ -79,61 +92,107 @@ class AppConsoleDatabase extends Dexie implements AppConsoleStorageLike {
       () => this.sessions.get(id),
       signal
     );
-    if (!session) {
-      // Copy a legacy global console once per tab. Retain its original rows;
-      // two tabs must never overwrite each other's unsent console drafts.
-      const legacy = await boundedTransaction(
+    if (session) {
+      const cells = await this.loadOlderCells(session, Infinity, limit, signal);
+      return { session, cells };
+    }
+
+    const legacy = await this.findLegacySession(signal);
+    if (!legacy) return null;
+
+    // Copy only the tail under fresh IDs. Keep the legacy rows intact and
+    // reference the immutable older prefix for on-demand paging.
+    const original = await this.loadOlderCells(legacy, Infinity, limit, signal);
+    const migrated: PersistedConsoleSessionRow = {
+      ...legacy,
+      id,
+      legacyPrefix: original.length
+        ? { sessionId: legacy.id, beforeIndex: original[0].index }
+        : undefined,
+    };
+    const cells = original.map((cell) => ({
+      ...cell,
+      id: crypto.randomUUID(),
+      sessionId: id,
+    }));
+    await boundedTransaction(
+      this,
+      "rw",
+      ["sessions", "cells"],
+      "migrate-history",
+      async () => {
+        await this.sessions.put(migrated);
+        await this.cells.bulkPut(cells);
+      },
+      signal
+    );
+    return { session: migrated, cells };
+  }
+
+  /** The pre-tab app used a single global console with a UUID or an
+   * app-console-session-<date> ID. Skip all modern sessions via the primary
+   * index. In case multiple old sessions exist, keep the latest as before. */
+  private async findLegacySession(signal?: AbortSignal) {
+    let latest: PersistedConsoleSessionRow | undefined;
+    let after = "";
+    for (;;) {
+      const page = await boundedTransaction(
         this,
         "r",
         ["sessions"],
         "find-legacy-session",
         () =>
           this.sessions
-            .orderBy("updatedAt")
-            .reverse()
-            .filter((row) => !row.id.startsWith("tab:"))
-            .first(),
+            .where("id")
+            .between(after, "tab:", false, false)
+            .limit(CONSOLE_PAGE_SIZE)
+            .toArray(),
         signal
       );
-      if (!legacy) return null;
-      const original = await boundedTransaction(
-        this,
-        "r",
-        ["cells"],
-        "read-legacy-cells",
-        () => this.cells.where("sessionId").equals(legacy.id).sortBy("index"),
-        signal
-      );
-      session = { ...legacy, id };
-      const cells = original.map((cell) => ({
-        ...cell,
-        id: crypto.randomUUID(),
-        sessionId: id,
-      }));
-      await boundedTransaction(
-        this,
-        "rw",
-        ["sessions", "cells"],
-        "migrate-history",
-        async () => {
-          await this.sessions.put(session!);
-          await this.cells.bulkPut(cells);
-        },
-        signal
-      );
+      for (const row of page) {
+        if (!latest || row.updatedAt >= latest.updatedAt) latest = row;
+      }
+      if (page.length < CONSOLE_PAGE_SIZE) return latest;
+      after = page[page.length - 1].id;
     }
-    if (!session) {
-      return null;
-    }
-    const cells = await boundedTransaction(
+  }
+
+  /** Use an exclusive index cursor so concurrent appends cannot shift pages. */
+  async loadOlderCells(
+    session: PersistedConsoleSessionRow,
+    beforeIndex: number,
+    limit: number,
+    signal?: AbortSignal
+  ): Promise<PersistedConsoleCellRow[]> {
+    const pageSize = Math.min(limit, CONSOLE_PAGE_SIZE);
+    const read = (id: string, end: number, size: number) =>
+      this.cells
+        .where("[sessionId+index]")
+        .between([id, 0], [id, end])
+        .reverse()
+        .limit(size)
+        .toArray();
+    return boundedTransaction(
       this,
       "r",
       ["cells"],
       "read-cells",
-      () => this.cells.where("sessionId").equals(session!.id).sortBy("index"),
+      async () => {
+        const rows = await read(session.id, beforeIndex, pageSize);
+        const prefix = session.legacyPrefix;
+        if (prefix && rows.length < pageSize) {
+          rows.push(
+            ...(await read(
+              prefix.sessionId,
+              Math.min(beforeIndex, prefix.beforeIndex),
+              pageSize - rows.length
+            ))
+          );
+        }
+        return rows.reverse();
+      },
       signal
     );
-    return { session, cells };
   }
 
   async saveCells(

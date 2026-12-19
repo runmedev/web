@@ -2,15 +2,16 @@ import {
   assertReleaseWritable,
   registerUpgradeBlocker,
 } from '../../releases/runtime'
-import { boundedStorage } from '../boundedStorage'
+import { STORAGE_WAIT_MS, boundedStorage } from '../boundedStorage'
 import { appLogger } from '../logging/runtime'
-import { getClaimedSessionId } from '../tabIdentity'
+import { getClaimedSessionId, hasSessionLock } from '../tabIdentity'
 import type {
   CodeModeExecutionHooks,
   CodeModeExecutor,
 } from './codeModeExecutor'
 import {
   type CodeOperationStorageLike,
+  OUTPUT_PAGE_EVENTS,
   codeOperationStorage,
 } from './codeOperationStorage'
 import {
@@ -37,6 +38,11 @@ const OUTPUT_EVENT_CHUNK_BYTES = MIN_EXECUTE_CODE_POLL_BYTES
 const DEFAULT_POLL_AFTER_MS = 1_000
 const CANCEL_GRACE_MS = 1_000
 
+export type OperationHistoryIssue = {
+  stage: 'session-claim' | 'history' | 'reserve'
+  errorName: string
+}
+
 type SettledCallback = (operation: ExecuteCodeOperation) => void
 
 type StartOptions = StartExecuteCodeOperationInput & {
@@ -52,6 +58,8 @@ type LiveOperation = {
   version: number
   waiters: Set<() => void>
   persistChain: Promise<void>
+  pendingOutput?: ExecuteCodeOutputEvent[]
+  outputDeadline?: number
   hooks?: CodeModeExecutionHooks
   onSettled?: SettledCallback
   cancelRequested: boolean
@@ -61,6 +69,7 @@ type RegistryOptions = {
   executor: CodeModeExecutor
   storage?: CodeOperationStorageLike
   getSessionId?: () => Promise<string>
+  ownsSession?: () => boolean
   now?: () => Date
   createId?: () => string
   maxOutputBytes?: number
@@ -191,14 +200,19 @@ export class CodeOperationRegistry {
   private readonly records = new Map<string, ExecuteCodeOperationRecord>()
   private readonly outputEvents = new Map<string, ExecuteCodeOutputEvent[]>()
   private readonly live = new Map<string, LiveOperation>()
-  private readonly idempotencyReservations = new Map<string, Promise<void>>()
-  private initialization: Promise<string> | null = null
-  private persistenceEnabled = true
+  private readonly byKey = new Map<string, string>()
+  private readonly memoryOnly = new Set<string>()
+  private readonly ownsSession: () => boolean
+  private sessionId?: string
+  private claim?: Promise<string>
+  private issue: OperationHistoryIssue | null = null
+  private readonly historyListeners = new Set<() => void>()
 
   constructor(options: RegistryOptions) {
     this.executor = options.executor
     this.storage = options.storage ?? codeOperationStorage
     this.getSessionId = options.getSessionId ?? getClaimedSessionId
+    this.ownsSession = options.ownsSession ?? hasSessionLock
     this.now = options.now ?? (() => new Date())
     this.createId = options.createId ?? createOperationId
     this.maxOutputBytes =
@@ -216,46 +230,47 @@ export class CodeOperationRegistry {
     )
   }
 
-  async start(input: StartOptions): Promise<ExecuteCodeOperation> {
-    assertReleaseWritable()
-    const sessionId = await this.ensureInitialized()
-    assertReleaseWritable()
-    const idempotencyKey = normalizeIdempotencyKey(input.idempotencyKey)
-    if (idempotencyKey) {
-      const reservationKey = `${sessionId}\u0000${idempotencyKey}`
-      const pendingReservation =
-        this.idempotencyReservations.get(reservationKey)
-      if (pendingReservation) {
-        await pendingReservation
-      }
-      let release = () => {}
-      const reservation = new Promise<void>((resolve) => {
-        release = resolve
-      })
-      this.idempotencyReservations.set(reservationKey, reservation)
-      try {
-        return await this.startOperation(
-          input,
-          sessionId,
-          idempotencyKey,
-          release
-        )
-      } finally {
-        release()
-        if (this.idempotencyReservations.get(reservationKey) === reservation) {
-          this.idempotencyReservations.delete(reservationKey)
-        }
-      }
+  readonly subscribeHistory = (listener: () => void) => {
+    this.historyListeners.add(listener)
+    return () => {
+      this.historyListeners.delete(listener)
     }
-    return this.startOperation(input, sessionId)
   }
 
-  private async startOperation(
-    input: StartOptions,
-    sessionId: string,
-    idempotencyKey?: string,
-    onPrepared?: () => void
-  ): Promise<ExecuteCodeOperation> {
+  readonly getHistoryIssue = () => this.issue
+
+  /** A successful read cannot clear a write failure. Only a new durable
+   * reservation proves that the registry can accept new keyed work again. */
+  readonly checkHistory = async (): Promise<boolean> => {
+    let stage: OperationHistoryIssue['stage'] = 'session-claim'
+    try {
+      await this.claimSession()
+      stage = 'history'
+      await this.storageCall('check-history', (signal) =>
+        this.storage.checkHistory(signal)
+      )
+      this.assertOwner()
+      if (this.issue?.stage !== 'reserve') this.setIssue(null)
+      return true
+    } catch (error) {
+      this.reportFailure(stage, error)
+      return false
+    }
+  }
+
+  async start(input: StartOptions): Promise<ExecuteCodeOperation> {
+    assertReleaseWritable()
+    const idempotencyKey = normalizeIdempotencyKey(input.idempotencyKey)
+    let sessionId: string | undefined
+    try {
+      sessionId = await this.claimSession()
+    } catch (error) {
+      if (idempotencyKey) {
+        this.reportFailure('session-claim', error)
+        throw this.unavailable('session-claim')
+      }
+    }
+    assertReleaseWritable()
     const code =
       typeof input.code === 'string' ? input.code : String(input.code)
     const waitTimeoutMs = clampInteger(
@@ -275,26 +290,24 @@ export class CodeOperationRegistry {
     const codeHash = await hashString(JSON.stringify({ code, maxRuntimeMs }))
 
     if (idempotencyKey) {
-      const existing = await this.findByIdempotencyKey(
-        sessionId,
-        idempotencyKey
-      )
-      if (existing) {
-        if (existing.codeHash !== codeHash) {
-          throw new Error(
-            `IDEMPOTENCY_CONFLICT: ${idempotencyKey} was already used for different ExecuteCode input.`
-          )
-        }
-        onPrepared?.()
-        return this.snapshot(existing, { waitExpired: false })
+      if (!this.ownsSession()) {
+        this.reportFailure(
+          'session-claim',
+          new DOMException('Lost session ownership.', 'InvalidStateError')
+        )
+        throw this.unavailable('session-claim')
       }
+      const known = this.byKey.get(idempotencyKey)
+      if (known) return this.reuse(this.records.get(known)!, codeHash)
     }
 
     const createdAt = this.now().toISOString()
     const operationId = this.createId()
     const record: ExecuteCodeOperationRecord = {
       id: operationId,
-      sessionId,
+      // Temporary operations never access a durable session, even after the
+      // original claim recovers. Their local control handles remain usable.
+      sessionId: sessionId ?? 'temporary',
       status: 'queued',
       createdAt,
       updatedAt: createdAt,
@@ -311,20 +324,49 @@ export class CodeOperationRegistry {
       droppedOutputBytes: 0,
       outputTruncated: false,
     }
-    this.records.set(operationId, record)
-    this.outputEvents.set(operationId, [])
-    await this.persistRecord(record)
-    if (idempotencyKey && !this.persistenceEnabled) {
-      record.status = 'failed'
-      record.completedAt = this.now().toISOString()
-      record.error = {
-        code: 'IDEMPOTENCY_UNAVAILABLE',
-        message:
-          'The operation could not be durably recorded. Execution was not started.',
+    if (sessionId) {
+      let existing: ExecuteCodeOperationRecord | null = null
+      try {
+        this.assertOwner()
+        const started = performance.now()
+        existing = await this.storageCall('reserve', (signal) =>
+          this.storage.reserve(record, signal)
+        )
+        // A blocked event loop may deliver a commit before a due timer.
+        if (performance.now() - started >= STORAGE_WAIT_MS) {
+          throw new DOMException('Late reservation.', 'TimeoutError')
+        }
+        this.assertOwner()
+        if (
+          existing &&
+          (existing.sessionId !== sessionId ||
+            existing.idempotencyKey !== idempotencyKey)
+        ) {
+          throw new DOMException('Unexpected reservation.', 'InvalidStateError')
+        }
+        if (idempotencyKey && (!existing || this.issue?.stage !== 'reserve'))
+          this.setIssue(null)
+      } catch (error) {
+        if (idempotencyKey) {
+          this.reportFailure('reserve', error)
+          throw this.unavailable('reserve')
+        }
+        this.memoryOnly.add(operationId)
       }
-      onPrepared?.()
-      return this.snapshot(record, { waitExpired: false })
+      if (existing) {
+        // A racing caller may already have advanced the operation in memory.
+        return this.reuse(this.records.get(existing.id) ?? existing, codeHash)
+      }
+    } else {
+      this.memoryOnly.add(operationId)
     }
+
+    // Publish the ID only after a confirmed commit. An uncertain write cannot
+    // poison the in-memory key cache or authorize a late execution.
+    assertReleaseWritable()
+    this.records.set(operationId, record)
+    if (idempotencyKey) this.byKey.set(idempotencyKey, operationId)
+    this.outputEvents.set(operationId, [])
     try {
       input.onAccepted?.(operationId)
     } catch (error) {
@@ -354,10 +396,9 @@ export class CodeOperationRegistry {
     }
     this.live.set(operationId, live)
     void this.run(record, code, live)
-    onPrepared?.()
 
     const completed = await completesWithin(completion, waitTimeoutMs)
-    const latest = await this.requireOperation(operationId, sessionId)
+    const latest = await this.requireOperation(operationId)
     if (completed || isExecuteCodeOperationTerminal(latest.status)) {
       return this.snapshot(latest, { waitExpired: false })
     }
@@ -372,7 +413,6 @@ export class CodeOperationRegistry {
   async get(
     input: GetExecuteCodeOperationInput
   ): Promise<ExecuteCodeOperation> {
-    const sessionId = await this.ensureInitialized()
     const operationId = String(input.operationId ?? '').trim()
     const afterSequence = clampInteger(
       input.afterSequence,
@@ -386,7 +426,7 @@ export class CodeOperationRegistry {
       0,
       MAX_EXECUTE_CODE_POLL_WAIT_MS
     )
-    let record = await this.requireOperation(operationId, sessionId)
+    let record = await this.requireOperation(operationId)
 
     if (
       waitMs > 0 &&
@@ -394,7 +434,7 @@ export class CodeOperationRegistry {
       record.outputSequence <= afterSequence
     ) {
       await this.waitForChange(operationId, waitMs)
-      record = await this.requireOperation(operationId, sessionId)
+      record = await this.requireOperation(operationId)
     }
 
     return this.snapshot(record, {
@@ -407,9 +447,8 @@ export class CodeOperationRegistry {
   async cancel(
     input: CancelExecuteCodeOperationInput
   ): Promise<ExecuteCodeOperation> {
-    const sessionId = await this.ensureInitialized()
     const operationId = String(input.operationId ?? '').trim()
-    let record = await this.requireOperation(operationId, sessionId)
+    let record = await this.requireOperation(operationId)
     if (isExecuteCodeOperationTerminal(record.status)) {
       return this.snapshot(record, {
         waitExpired: false,
@@ -420,16 +459,12 @@ export class CodeOperationRegistry {
 
     const live = this.live.get(operationId)
     if (!live) {
-      record = await this.updateRecord(operationId, {
-        status: 'interrupted',
-        completedAt: this.now().toISOString(),
-        error: {
-          code: 'CONTROL_HANDLE_LOST',
-          message: 'The live ExecuteCode control handle is unavailable.',
-          downstreamMayContinue: true,
-        },
+      // Completion may have won between the lookup and this cancellation.
+      return this.snapshot(await this.requireOperation(operationId), {
+        waitExpired: false,
+        afterSequence: input.afterSequence,
+        maxBytes: input.maxBytes,
       })
-      return this.snapshot(record, { waitExpired: false })
     }
 
     live.cancelRequested = true
@@ -438,7 +473,7 @@ export class CodeOperationRegistry {
     live.abortController.abort(new DOMException('Cancelled', 'AbortError'))
     await this.updateRecord(operationId, { status: 'cancel_requested' })
     await completesWithin(live.completion, CANCEL_GRACE_MS)
-    record = await this.requireOperation(operationId, sessionId)
+    record = await this.requireOperation(operationId)
     return this.snapshot(record, {
       waitExpired: false,
       afterSequence: input.afterSequence,
@@ -463,6 +498,24 @@ export class CodeOperationRegistry {
         startedAt: this.now().toISOString(),
       })
       live.abortController.signal.throwIfAborted()
+      // A pagehide can relinquish ownership during the running-state write.
+      // Keep the committed reservation, but never launch after losing its lock.
+      if (record.idempotencyKey && !this.ownsSession()) {
+        this.reportFailure(
+          'session-claim',
+          new DOMException('Lost session ownership.', 'InvalidStateError')
+        )
+        await this.updateRecord(operationId, {
+          status: 'interrupted',
+          completedAt: this.now().toISOString(),
+          error: {
+            code: 'IDEMPOTENCY_UNAVAILABLE',
+            message:
+              'Runme lost session ownership before execution. Check the saved request before retrying.',
+          },
+        })
+        return
+      }
       const result = await this.executor.execute({
         code,
         source: 'webmcp',
@@ -587,9 +640,12 @@ export class CodeOperationRegistry {
       const events = this.outputEvents.get(operationId) ?? []
       events.push(event)
       this.outputEvents.set(operationId, events)
-      this.queuePersistence(operationId, () =>
-        this.storage.appendOutputEvent(event)
-      )
+      if (
+        !this.memoryOnly.has(operationId) &&
+        !record.outputPersistenceFailed
+      ) {
+        this.queueOutput(live, event)
+      }
     }
     const dropped = retained.totalBytes - retained.retainedBytes
     if (dropped > 0) {
@@ -600,10 +656,9 @@ export class CodeOperationRegistry {
       }
     }
     record.updatedAt = this.now().toISOString()
+    // Counters are saved with the next status transition. Streaming text
+    // should contend only with other output, never with a reservation.
     this.records.set(operationId, { ...record })
-    this.queuePersistence(operationId, () =>
-      this.storage.putOperation({ ...record })
-    )
     this.notify(operationId)
   }
 
@@ -627,7 +682,10 @@ export class CodeOperationRegistry {
     )
     return {
       operationId: record.id,
-      persistence: this.persistenceEnabled ? 'indexeddb' : 'memory',
+      persistence:
+        this.memoryOnly.has(record.id) || record.outputPersistenceFailed
+          ? 'memory'
+          : 'indexeddb',
       status: record.status,
       createdAt: record.createdAt,
       ...(record.startedAt ? { startedAt: record.startedAt } : {}),
@@ -650,19 +708,50 @@ export class CodeOperationRegistry {
     afterSequence: number,
     maxBytes: number
   ): Promise<ExecuteCodeOutputPage> {
-    let events = this.outputEvents.get(record.id)
-    if (!events) {
-      events = this.persistenceEnabled
-        ? await this.storageCall('read-output', () =>
-            this.storage.getOutputEvents(record.id)
-          )
-        : []
-      this.outputEvents.set(record.id, events)
+    const events = this.outputEvents.get(record.id)
+    let available: ExecuteCodeOutputEvent[]
+    if (events) {
+      // Truncation can leave gaps in sequence numbers. Seek to the requested
+      // page without walking every preceding event on each poll.
+      let lo = 0
+      let hi = events.length
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        if (events[mid].sequence <= afterSequence) lo = mid + 1
+        else hi = mid
+      }
+      available = events.slice(lo, lo + OUTPUT_PAGE_EVENTS + 1)
+    } else if (
+      record.outputSequence <= afterSequence &&
+      record.status !== 'interrupted'
+    ) {
+      available = []
+    } else {
+      this.assertOwner()
+      try {
+        available = await this.storageCall('read-output', () =>
+          this.storage.getOutputEvents(record.id, afterSequence)
+        )
+      } catch {
+        this.assertOwner()
+        // The reservation and result are still known. Keep this cursor
+        // retryable without resubmitting the operation or skipping output.
+        return {
+          events: [],
+          nextSequence: afterSequence,
+          latestSequence: Math.max(record.outputSequence, afterSequence),
+          hasMore: false,
+          unavailable: true,
+          truncated: true,
+          droppedBytes: record.droppedOutputBytes,
+        }
+      }
+      this.assertOwner()
     }
-    const available = events.filter((event) => event.sequence > afterSequence)
     const selected: ExecuteCodeOutputEvent[] = []
     let selectedBytes = 0
     for (const event of available) {
+      if (selected.length === OUTPUT_PAGE_EVENTS) break
       const eventBytes = new TextEncoder().encode(event.text).length
       if (selected.length > 0 && selectedBytes + eventBytes > maxBytes) {
         break
@@ -670,118 +759,145 @@ export class CodeOperationRegistry {
       selected.push(event)
       selectedBytes += eventBytes
     }
-    const nextSequence =
-      selected.at(-1)?.sequence ??
-      (available.length === 0 ? record.outputSequence : afterSequence)
+    // An interrupted command may have persisted output since its last
+    // lifecycle update. Never rewind a poll cursor to those stale counters.
+    const lastKnown =
+      record.status === 'interrupted'
+        ? Math.max(afterSequence, record.outputSequence)
+        : record.outputSequence
+    const nextSequence = selected.at(-1)?.sequence ?? lastKnown
     return {
       events: selected,
       nextSequence,
-      latestSequence: record.outputSequence,
+      latestSequence: Math.max(
+        nextSequence,
+        record.outputSequence,
+        available.at(-1)?.sequence ?? 0
+      ),
       hasMore: selected.length < available.length,
-      truncated: record.outputTruncated,
+      truncated:
+        record.outputTruncated || (!events && !!record.outputPersistenceFailed),
       droppedBytes: record.droppedOutputBytes,
     }
   }
 
-  /** Optional persistence must not hold acceptance, output, or cancellation
-   * indefinitely. A failure disables further writes for this registry lifetime. */
-  private async storageCall<T>(
+  private storageCall<T>(
     stage: string,
-    task: () => Promise<T>
+    task: (signal: AbortSignal) => Promise<T>
   ): Promise<T> {
-    try {
-      return await boundedStorage(`execute-code.${stage}`, task)
-    } catch (error) {
-      this.persistenceEnabled = false
-      throw error
-    }
+    return boundedStorage(`execute-code.${stage}`, task)
   }
 
-  private async ensureInitialized(): Promise<string> {
-    if (!this.initialization) {
-      this.initialization = (async () => {
-        let sessionId: string
-        try {
-          sessionId = await boundedStorage('execute-code.session-claim', () =>
-            this.getSessionId()
-          )
-        } catch {
-          // Never read or write another tab's durable records without its claim.
-          this.persistenceEnabled = false
-          return `temporary:${crypto.randomUUID()}`
-        }
-        try {
-          await this.storageCall('initialize', () =>
-            this.storage.initialize(sessionId)
-          )
-        } catch (error) {
-          this.persistenceEnabled = false
-          appLogger.error('ExecuteCode operation persistence unavailable', {
-            attrs: {
-              scope: 'webmcp.execute_code.operation',
-              sessionId,
-              error: String(error),
-            },
-          })
-        }
-        return sessionId
-      })()
-    }
-    return this.initialization
-  }
-
-  private async findByIdempotencyKey(
-    sessionId: string,
-    idempotencyKey: string
-  ): Promise<ExecuteCodeOperationRecord | null> {
-    const inMemory = Array.from(this.records.values()).find(
-      (record) =>
-        record.sessionId === sessionId &&
-        record.idempotencyKey === idempotencyKey
+  private setIssue(issue: OperationHistoryIssue | null): void {
+    if (
+      this.issue?.stage === issue?.stage &&
+      this.issue?.errorName === issue?.errorName
     )
-    if (inMemory) {
-      return inMemory
+      return
+    if (!issue) {
+      appLogger.info('ExecuteCode operation history recovered', {
+        attrs: {
+          scope: 'webmcp.execute_code.operation',
+          stage: this.issue?.stage,
+        },
+      })
     }
-    if (!this.persistenceEnabled) {
+    this.issue = issue
+    this.historyListeners.forEach((listener) => listener())
+  }
+
+  private reportFailure(
+    stage: OperationHistoryIssue['stage'],
+    error: unknown
+  ): void {
+    if (this.issue?.stage === 'reserve' && stage !== 'reserve') return
+    this.setIssue({
+      stage,
+      errorName:
+        error instanceof DOMException || error instanceof Error
+          ? error.name
+          : 'Error',
+    })
+  }
+
+  private unavailable(stage: OperationHistoryIssue['stage']): Error {
+    return new Error(
+      `IDEMPOTENCY_UNAVAILABLE: Saved operations cannot be checked or reserved (${stage}). Execution was not started. A previous attempt may have run. Retry only with the same key.`
+    )
+  }
+
+  private assertOwner(): void {
+    if (!this.ownsSession())
+      throw new DOMException('Lost session ownership.', 'InvalidStateError')
+  }
+
+  /** Share an in-flight claim, but do not cache failures or temporary IDs. */
+  private async claimSession(): Promise<string> {
+    if (!this.sessionId) {
+      this.claim ??= this.storageCall('session-claim', () =>
+        this.getSessionId()
+      ).finally(() => {
+        this.claim = undefined
+      })
+      const id = await this.claim
+      if (!id)
+        throw new DOMException('Missing session identity.', 'InvalidStateError')
+      this.assertOwner()
+      this.sessionId = id
+    }
+    this.assertOwner()
+    return this.sessionId
+  }
+
+  /** Derive status for just this operation. An old or uncertain reservation
+   * never becomes an unused key, even when its result expires. Do not rewrite
+   * another execution's status just because this registry lacks its handle. */
+  private project(
+    record: ExecuteCodeOperationRecord
+  ): ExecuteCodeOperationRecord {
+    if (this.live.has(record.id)) return record
+    const now = this.now().toISOString()
+    if (!isExecuteCodeOperationTerminal(record.status)) {
+      return {
+        ...record,
+        status: 'interrupted',
+        error: {
+          code: 'PAGE_RELOADED',
+          message: 'The original ExecuteCode control handle is unavailable.',
+          downstreamMayContinue: true,
+        },
+      }
+    }
+    return record.expiresAt <= now ? { ...record, status: 'expired' } : record
+  }
+
+  private reuse(
+    record: ExecuteCodeOperationRecord,
+    codeHash: string
+  ): Promise<ExecuteCodeOperation> {
+    if (record.codeHash !== codeHash) {
       throw new Error(
-        'IDEMPOTENCY_UNAVAILABLE: Saved operations cannot be checked. Execution was not started; do not retry with a different key.'
+        'IDEMPOTENCY_CONFLICT: This key was already used for different ExecuteCode input.'
       )
     }
-    const stored = await this.storageCall('find-idempotency-key', () =>
-      this.storage.findByIdempotencyKey(sessionId, idempotencyKey)
-    )
-    if (stored) {
-      this.records.set(stored.id, stored)
-    }
-    return stored
+    return this.snapshot(this.project(record), { waitExpired: false })
   }
 
   private async requireOperation(
-    operationId: string,
-    sessionId: string
+    operationId: string
   ): Promise<ExecuteCodeOperationRecord> {
-    if (!operationId) {
-      throw new Error('operationId is required.')
-    }
-    let record = this.records.get(operationId) ?? null
-    if (!record && this.persistenceEnabled) {
-      record = await this.storageCall('get-operation', () =>
-        this.storage.getOperation(operationId)
-      )
-      if (record) {
-        this.records.set(operationId, record)
-      }
-    }
+    if (!operationId) throw new Error('operationId is required.')
+    const local = this.records.get(operationId)
+    if (local) return this.project(local)
+    const sessionId = await this.claimSession()
+    const record = await this.storageCall('get-operation', () =>
+      this.storage.getOperation(operationId)
+    )
+    this.assertOwner()
     if (!record || record.sessionId !== sessionId) {
       throw new Error(`ExecuteCode operation not found: ${operationId}`)
     }
-    if (
-      record.status !== 'expired' &&
-      record.expiresAt <= this.now().toISOString()
-    ) {
-      record = await this.updateRecord(operationId, { status: 'expired' })
-    }
-    return record
+    return this.project(record)
   }
 
   private async updateRecord(
@@ -798,62 +914,66 @@ export class CodeOperationRegistry {
       updatedAt: this.now().toISOString(),
     }
     this.records.set(operationId, next)
-    await this.persistRecord(next)
+    const live = this.live.get(operationId)
+    if (live && !this.memoryOnly.has(operationId)) {
+      // Once execution stops, bound the total time draining pending output.
+      // Otherwise each batch could consume the entire deadline independently.
+      if (next.status !== 'running') {
+        live.outputDeadline ??= performance.now() + STORAGE_WAIT_MS
+      }
+      live.persistChain = live.persistChain.then(async () => {
+        if (this.memoryOnly.has(operationId)) return
+        try {
+          this.assertOwner()
+          await this.storageCall('put-operation', (signal) =>
+            this.storage.putOperation({ ...next }, signal)
+          )
+        } catch {
+          this.memoryOnly.add(operationId)
+        }
+      })
+      await live.persistChain
+    }
     this.notify(operationId)
     return next
   }
 
-  private async persistRecord(
-    record: ExecuteCodeOperationRecord
-  ): Promise<void> {
-    if (!this.persistenceEnabled) {
-      return
-    }
-    const live = this.live.get(record.id)
-    if (live) {
-      this.queuePersistence(record.id, () => this.storage.putOperation(record))
-      await live.persistChain
-      return
-    }
-    try {
-      await this.storageCall('put-operation', () =>
-        this.storage.putOperation(record)
-      )
-    } catch (error) {
-      this.persistenceEnabled = false
-      appLogger.error('Failed to persist ExecuteCode operation', {
-        attrs: {
-          scope: 'webmcp.execute_code.operation',
-          operationId: record.id,
-          error: String(error),
-        },
-      })
-    }
-  }
-
-  private queuePersistence(
-    operationId: string,
-    task: () => Promise<void>
+  /** Coalesce a burst into bounded transactions. A lost output batch affects
+   * only this operation, and never authorizes replay of its reservation. */
+  private queueOutput(
+    live: LiveOperation,
+    event: ExecuteCodeOutputEvent
   ): void {
-    const live = this.live.get(operationId)
-    if (!live || !this.persistenceEnabled) {
-      return
+    if (!live.pendingOutput) {
+      const batch: ExecuteCodeOutputEvent[] = []
+      live.pendingOutput = batch
+      live.persistChain = live.persistChain.then(async () => {
+        if (live.pendingOutput === batch) live.pendingOutput = undefined
+        const record = this.records.get(event.operationId)!
+        if (this.memoryOnly.has(record.id) || record.outputPersistenceFailed)
+          return
+        try {
+          this.assertOwner()
+          const remaining =
+            live.outputDeadline === undefined
+              ? STORAGE_WAIT_MS
+              : live.outputDeadline - performance.now()
+          if (remaining <= 0)
+            throw new DOMException('Output drain timed out.', 'TimeoutError')
+          await boundedStorage(
+            'execute-code.persist-output',
+            (signal) => this.storage.appendOutputEvents(batch, signal),
+            undefined,
+            remaining
+          )
+        } catch {
+          this.records.get(event.operationId)!.outputPersistenceFailed = true
+        }
+      })
     }
-    live.persistChain = live.persistChain
-      .then(() => {
-        if (!this.persistenceEnabled) return
-        return this.storageCall('persist-output', task)
-      })
-      .catch((error) => {
-        this.persistenceEnabled = false
-        appLogger.error('Failed to persist ExecuteCode output', {
-          attrs: {
-            scope: 'webmcp.execute_code.operation',
-            operationId,
-            error: String(error),
-          },
-        })
-      })
+    live.pendingOutput.push(event)
+    if (live.pendingOutput.length >= OUTPUT_PAGE_EVENTS)
+      live.pendingOutput = undefined
   }
 
   private notify(operationId: string): void {

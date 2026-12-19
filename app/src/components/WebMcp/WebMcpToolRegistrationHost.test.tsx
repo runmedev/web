@@ -12,6 +12,7 @@ const {
   mountDriveFolderMock,
   startGoogleDriveOAuthMock,
   appConsoleDataMock,
+  recordConsoleMock,
   appLoggerMock,
 } = vi.hoisted(() => ({
   executeMock: vi.fn(),
@@ -22,9 +23,10 @@ const {
   searchDriveFilesMock: vi.fn(),
   mountDriveFolderMock: vi.fn(),
   startGoogleDriveOAuthMock: vi.fn(),
+  recordConsoleMock: vi.fn((update: () => void) => update()),
   appConsoleDataMock: {
     hydrate: vi.fn(),
-    queueHistoryUpdate: (update: () => void) => update(),
+    queueHistoryUpdate: (update: () => void) => recordConsoleMock(update),
     startExternalExecution: vi.fn(),
     appendStdout: vi.fn(),
     appendStderr: vi.fn(),
@@ -50,6 +52,8 @@ vi.mock('../../lib/runtime/useCodeOperationRegistry', () => ({
     get: getOperationMock,
     cancel: cancelOperationMock,
     waitForIdle: async () => {},
+    subscribeHistory: () => () => {},
+    getHistoryIssue: () => null,
   }),
 }))
 
@@ -179,6 +183,7 @@ describe('WebMcpToolRegistrationHost', () => {
       mode: 'popup',
       accessToken: 'access-token',
     })
+    recordConsoleMock.mockClear()
     appConsoleDataMock.hydrate.mockReset()
     appConsoleDataMock.hydrate.mockImplementation(() => new Promise(() => {}))
     appConsoleDataMock.startExternalExecution.mockReset()
@@ -266,6 +271,29 @@ describe('WebMcpToolRegistrationHost', () => {
     } finally {
       delete (window as Window & { runmeDesktop?: DesktopBridge }).runmeDesktop
     }
+  })
+
+  it('does not cancel an existing operation when its retry is aborted', async () => {
+    const registerTool = vi.fn()
+    Object.defineProperty(document, 'modelContext', {
+      configurable: true,
+      value: { registerTool },
+    })
+    render(<WebMcpToolRegistrationHost />)
+    const [tool] = registerTool.mock.calls.find(
+      ([tool]) => tool.name === 'ExecuteCode'
+    )!
+    const controller = new AbortController()
+    startOperationMock.mockImplementationOnce(async () => {
+      controller.abort()
+      return { operationId: 'existing', status: 'running' }
+    })
+    await tool.execute(
+      { code: '1', idempotencyKey: 'retry' },
+      { signal: controller.signal }
+    )
+    expect(cancelOperationMock).not.toHaveBeenCalled()
+    expect(recordConsoleMock).not.toHaveBeenCalled()
   })
 
   it('skips registration when modelContext is unavailable', () => {
@@ -431,7 +459,7 @@ describe('WebMcpToolRegistrationHost', () => {
         timeoutMs: 30_000,
       })
     ).resolves.toContain('"operationId":"exec-1"')
-    expect(appConsoleDataMock.hydrate).toHaveBeenCalledTimes(1)
+    expect(appConsoleDataMock.hydrate).not.toHaveBeenCalled()
     expect(appConsoleDataMock.startExternalExecution).toHaveBeenCalledWith(
       "console.log('hello')"
     )
@@ -761,6 +789,8 @@ describe('WebMcpToolRegistrationHost', () => {
       })
     ).rejects.toThrow('boom')
 
+    expect(appConsoleDataMock.hydrate).not.toHaveBeenCalled()
+    expect(recordConsoleMock).not.toHaveBeenCalled()
     expect(appConsoleDataMock.startExternalExecution).not.toHaveBeenCalled()
     expect(appConsoleDataMock.failExecution).not.toHaveBeenCalled()
   })
@@ -855,7 +885,10 @@ describe('WebMcpToolRegistrationHost', () => {
           fileName: 'demo.ipynb',
           idempotencyKey: 'create-demo-notebook',
         },
-        { requestUserInteraction: async (callback) => callback() }
+        {
+          requestUserInteraction: async (callback: () => Promise<unknown>) =>
+            callback(),
+        }
       )
     ).rejects.toThrow('retry createDriveNotebook with the same idempotencyKey')
   })

@@ -4730,7 +4730,7 @@ function renderWorkspaceDocument({
   }
 
   if (isAppConsoleUri(document.uri)) {
-    return <AppConsole showHeader={false} />
+    return <AppConsole showHeader={false} selected={isSelected} />
   }
 
   if (isLogsUri(document.uri)) {

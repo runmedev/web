@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf'
+import type { OnMount } from '@monaco-editor/react'
 import { ChevronDownIcon, ChevronUpIcon } from '@heroicons/react/20/solid'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -135,11 +136,12 @@ function OutputGroups({ outputs }: { outputs: parser_pb.CellOutput[] }) {
 
 export default function AppConsole({
   showHeader = true,
+  selected = true,
 }: {
+  selected?: boolean
   showHeader?: boolean
 }) {
   const appConsoleData = getAppConsoleData()
-  const { cells, hydrated, loadError } = useAppConsoleSnapshot()
   const { ensureAccessToken } = useGoogleAuth()
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') {
@@ -156,7 +158,11 @@ export default function AppConsole({
     }
   })
 
-  const draftEditorRef = useRef<any>(null)
+  const isBodyHidden = showHeader && collapsed
+  const { cells, hydrated, loadError, hasOlder, loadingOlder, olderError } =
+    useAppConsoleSnapshot(selected && !isBodyHidden)
+  const olderAnchor = useRef<number | null>(null)
+  const draftEditorRef = useRef<Parameters<OnMount>[0] | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const [historyBrowseState, setHistoryBrowseState] = useState<{
     index: number | null
@@ -319,11 +325,18 @@ export default function AppConsole({
     if (!body || typeof body.scrollTo !== 'function') {
       return
     }
+    if (olderAnchor.current !== null) {
+      // Preserve the reader's position when prepending older rows.
+      if (loadingOlder) return
+      body.scrollTop = body.scrollHeight - olderAnchor.current
+      olderAnchor.current = null
+      return
+    }
     body.scrollTo({
       top: body.scrollHeight,
       behavior: 'smooth',
     })
-  }, [cells])
+  }, [cells, loadingOlder])
 
   const setCurrentSource = useCallback(
     (source: string, clearHistoryBrowse = true) => {
@@ -498,6 +511,7 @@ export default function AppConsole({
     addItem,
     appConsoleData,
     deleteRunner,
+    ensureAccessToken,
     ensureFilesystemStore,
     getItems,
     getNotebookData,
@@ -516,8 +530,8 @@ export default function AppConsole({
     updateRunner,
   ])
 
-  const registerDraftEditor = useCallback(
-    (editor: any, monaco: any) => {
+  const registerDraftEditor = useCallback<OnMount>(
+    (editor, monaco) => {
       draftEditorRef.current = editor
       if (!monaco?.KeyMod || !monaco?.KeyCode) {
         return
@@ -535,8 +549,6 @@ export default function AppConsole({
     },
     [browseHistory, executeCurrentCell]
   )
-
-  const isBodyHidden = showHeader && collapsed
 
   return (
     <div
@@ -582,6 +594,28 @@ export default function AppConsole({
               {loadError}
             </div>
           ) : null}
+          {hasOlder && (
+            <button
+              type="button"
+              className="shrink-0 self-center rounded border border-white/20 px-3 py-1 text-xs text-slate-200 hover:bg-white/10 disabled:opacity-60"
+              disabled={loadingOlder}
+              onClick={() => {
+                const body = bodyRef.current
+                if (body)
+                  olderAnchor.current = body.scrollHeight - body.scrollTop
+                void appConsoleData.loadOlder()
+              }}
+            >
+              {loadingOlder
+                ? 'Loading earlier commands…'
+                : 'Load earlier commands'}
+            </button>
+          )}
+          {olderError && (
+            <p role="alert" className="text-xs text-amber-100">
+              {olderError}
+            </p>
+          )}
           {cells.map((cell) => {
             const isCurrent = currentCell?.id === cell.id
             const isEditable = isCurrent && cell.status === 'draft'
