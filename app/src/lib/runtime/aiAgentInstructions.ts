@@ -47,14 +47,16 @@ Read, edit, execute, and verify against the target notebook URI in the backgroun
 
 ## Handle ExecuteCode operations
 
-\`ExecuteCode\` always returns a JSON operation snapshot with a Runme-assigned \`operationId\`. It may finish within the initial call, or it may return \`status: "queued"\` or \`status: "running"\` when the initial wait budget expires.
+\`ExecuteCode\` returns a JSON operation snapshot for accepted work with a Runme-assigned \`operationId\`. It may finish within the initial call, or it may return \`status: "queued"\` or \`status: "running"\` when the initial wait budget expires.
 
 - Treat \`timeoutMs\` as the initial response wait budget, not as the execution deadline. The default is 15000 ms.
 - The default \`timeoutBehavior\` is \`"continue"\`: work keeps running after the initial wait expires. Use \`"cancel"\` only when the user wants the sandbox stopped at that boundary.
 - Set \`maxRuntimeMs\` when the operation needs a hard sandbox runtime limit. The default is 600000 ms.
-- Poll a non-terminal operation with \`GetExecuteCodeOperation\`. Pass the previous \`output.nextSequence\` as \`afterSequence\` so output is not repeated. A bounded \`waitMs\` of at most 30000 enables long polling.
+- Consume the first page of output, then poll while the command is active or \`output.hasMore\` is true, even after completion. Use \`GetExecuteCodeOperation\`. Pass the previous \`output.nextSequence\` as \`afterSequence\` so output is not repeated. A bounded \`waitMs\` of at most 30000 enables long polling.
+- If \`output.unavailable\` is true, the saved output could not be read. Retry the same output cursor with a bounded retry budget or report the gap. Do not rerun the command.
 - Terminal statuses are \`succeeded\`, \`failed\`, \`cancelled\`, \`interrupted\`, and \`expired\`. Inspect \`exitCode\`, \`error\`, and the output events before reporting success.
 - For a side-effecting call that may be retried, supply a stable \`idempotencyKey\`. Never blindly submit the same mutation again merely because the initial call returned a running operation or the transport response was lost.
+- On \`IDEMPOTENCY_UNAVAILABLE\`, this attempt did not start. An earlier attempt may have run. Verify the target and retry only with the same session, key and input. Never remove or rotate the key to bypass the check.
 - An idempotent retry returns the existing operation snapshot; it does not reapply a different \`timeoutMs\` or \`timeoutBehavior\`. Use \`CancelExecuteCodeOperation\` when an existing operation must stop.
 - \`CancelExecuteCodeOperation\` cancels the local AppKernel sandbox. If \`error.downstreamMayContinue\` is true, verify any deployment, Drive request, or other downstream system separately.
 
@@ -62,16 +64,15 @@ Typical polling loop:
 
 \`\`\`text
 result = ExecuteCode({ code, idempotencyKey: "task-scoped-key" })
-afterSequence = result.output.nextSequence
-while result.status is queued, running, or cancel_requested:
-  wait result.pollAfterMs when present
+loop:
+  if result.output.unavailable: report unread output and stop
+  consume result.output.events in sequence order
+  if not result.output.hasMore and result.status is terminal: stop
   result = GetExecuteCodeOperation({
     operationId: result.operationId,
-    afterSequence,
-    waitMs: 30000
+    afterSequence: result.output.nextSequence,
+    waitMs: result.output.hasMore ? 0 : 30000
   })
-  consume result.output.events in sequence order
-  afterSequence = result.output.nextSequence
 \`\`\`
 
 ## Use tour mode for UI guidance

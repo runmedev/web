@@ -39,6 +39,8 @@ describe('readInstructionsForAIAgents', () => {
     expect(instructions).toContain('`timeoutBehavior` is `"continue"`')
     expect(instructions).toContain('`maxRuntimeMs`')
     expect(instructions).toContain('`output.nextSequence`')
+    expect(instructions).toContain('`output.hasMore`')
+    expect(instructions).toContain('`IDEMPOTENCY_UNAVAILABLE`')
     expect(instructions).toContain('`idempotencyKey`')
     expect(instructions).toContain('Never blindly submit the same mutation')
     expect(instructions).toContain(

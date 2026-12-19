@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { OperationHistoryWarning } from './OperationHistoryWarning'
 
 import {
   getDesktopToolContext,
@@ -243,10 +244,8 @@ export default function WebMcpToolRegistrationHost() {
                   new DOMException('ExecuteCode was cancelled.', 'AbortError')
                 )
               }
-              // Restore history in the background; it must not gate acceptance
-              // or the operation's execution timeout. The model preserves live
-              // cells if history is still unavailable when execution starts.
-              void appConsoleData.hydrate()
+              // Only accepted operations queue console recording. The queue
+              // restores the draft independently of the execution deadline.
               const result = await codeOperationRegistry.start({
                 code,
                 ...(typeof input?.timeoutMs === 'number'
@@ -309,12 +308,14 @@ export default function WebMcpToolRegistrationHost() {
                   }),
               })
               if (signal?.aborted) {
-                acceptedOperationId ??= result.operationId
+                // A retry may return someone else’s live operation. Only the
+                // original onAccepted callback grants this request cancellation.
                 cancelAcceptedOperation()
                 await cancellationPromise
               }
               return JSON.stringify(result)
             } catch (error) {
+              if (!acceptedOperationId) throw error
               updateConsole(() => {
                 const execution = executionState.current
                 if (execution) {
@@ -624,5 +625,5 @@ export default function WebMcpToolRegistrationHost() {
     }
   }, [appConsoleData, codeOperationRegistry])
 
-  return null
+  return <OperationHistoryWarning registry={codeOperationRegistry} />
 }

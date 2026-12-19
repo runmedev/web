@@ -128,7 +128,7 @@ The response has this shape:
 }
 ```
 
-Poll non-terminal work with `GetExecuteCodeOperation`. Pass the prior
+Read the initial output, then poll with `GetExecuteCodeOperation`. Pass the prior
 `output.nextSequence` as `afterSequence` to receive only new output, and use a
 bounded `waitMs` of at most 30 seconds for long polling:
 
@@ -144,13 +144,17 @@ bounded `waitMs` of at most 30 seconds for long polling:
 `maxBytes` is bounded from 16384 to 262144 bytes because output is stored and
 retrieved in UTF-8-safe 16 KiB chunks. It defaults to 65536 bytes.
 
-Consume `output.events` in sequence order and repeat until the status is one of
-`succeeded`, `failed`, `cancelled`, `interrupted`, or `expired`. Use
-`CancelExecuteCodeOperation` for explicit cancellation. Results and bounded
-stdout/stderr events are stored in IndexedDB for 24 hours so a caller can poll
-after the initial tool call returns. A page reload marks a previously active
-operation `interrupted`, because Runme can recover its record but not the live
-sandbox control handle.
+Consume `output.events` in sequence order. Each page contains up to 128 events.
+While `output.hasMore` is true, request the next page with `waitMs: 0` even
+after the command finishes. Stop polling when there are no more pages and the
+status is `succeeded`, `failed`, `cancelled`, `interrupted`, or `expired`.
+If `output.unavailable` is true, retry the same cursor with a bounded retry
+budget or report the missing output. Do not resubmit the original command.
+Use `CancelExecuteCodeOperation` for explicit cancellation.
+
+Saved results expire after 24 hours. An interrupted command can still have
+downstream effects. If `persistence` is `memory`, copy the result before
+reloading. Part or all of it may be unavailable after reload.
 
 Use a stable `idempotencyKey` for side-effecting work that might be retried.
 Runme assigns the operation ID and returns the original operation for a retry
@@ -160,6 +164,13 @@ a mutation merely because the initial response returned `running` or was lost.
 An idempotent retry returns the existing snapshot immediately and does not
 reapply a different `timeoutMs` or `timeoutBehavior`; use
 `CancelExecuteCodeOperation` to stop the existing operation.
+
+If Runme returns `IDEMPOTENCY_UNAVAILABLE`, this attempt did not start.
+An earlier attempt might have run. Verify the target and preserve the original
+session, key and input. The next request checks storage again. Never drop or
+rotate a key to get around a failed check. **Check again** reads saved history
+without running code. **Refresh Runme**, where available, checks that this tab
+can preserve its work before reloading. Neither action retries your command.
 
 Browser tab control is exclusive: one controller session can control one tab
 at a time. Concurrent sessions should target different Runme tabs.

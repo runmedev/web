@@ -56,6 +56,8 @@ export type ExecuteCodeOperationRecord = {
   retainedOutputBytes: number
   droppedOutputBytes: number
   outputTruncated: boolean
+  /** A stored result can outlive a failed output batch. */
+  outputPersistenceFailed?: boolean
 }
 
 export type ExecuteCodeOutputPage = {
@@ -63,6 +65,8 @@ export type ExecuteCodeOutputPage = {
   nextSequence: number
   latestSequence: number
   hasMore: boolean
+  /** Retry GetExecuteCodeOperation with the same cursor if a read failed. */
+  unavailable?: boolean
   truncated: boolean
   droppedBytes: number
 }
