@@ -48,7 +48,12 @@ import {
   SelectorTimeline,
   type FeedDraft,
 } from './SelectorFeeds'
-import { feedUri, useSavedFeeds } from '../../lib/agentFeed/savedFeeds'
+import {
+  feedUri,
+  personalFeeds,
+  isPersonalFeedUri,
+  useSavedFeeds,
+} from '../../lib/agentFeed/savedFeeds'
 import { RssIcon } from '@heroicons/react/24/outline'
 import { useSidePanel } from '../../contexts/SidePanelContext'
 import { useGoogleAuth } from '../../contexts/GoogleAuthContext'
@@ -89,8 +94,6 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
       outlet && (isSavedFeedUri(outlet.uri) || isThreadUri(outlet.uri))
         ? outlet.uri
         : ''
-  const feeds = useSavedFeeds(),
-    feed = feeds.find((f) => feedUri(f.id) === uri)
   const [feedDrafts, setFeedDrafts] = useState<Record<string, FeedDraft>>({})
   const feedDraft: FeedDraft = feedDrafts[uri] ?? {
     text: '',
@@ -115,6 +118,13 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
   const scope =
     connection?.scope ??
     (cached?.context === context ? cached.scope : undefined)
+  // Cached identity can select history, but only a live grant can author a post.
+  const personal = personalFeeds(
+    connection?.grant.email ??
+      (cached?.context === context ? cached.email : undefined)
+  )
+  const feeds = [...personal, ...useSavedFeeds()]
+  const feed = feeds.find((f) => feedUri(f.id) === uri)
   function cache(source: CachedSource | null) {
     rememberSource(source)
     setCached(source)
@@ -249,6 +259,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
       active: selected || !!outlet,
       uri,
       scope,
+      personal,
       prepareNamed: (target, text) => {
         if (!connection || target !== uri || !feed || publishing.current)
           throw new Error('Open a connected, idle feed first.')
@@ -758,6 +769,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
               <SelectorTimeline
                 key={(scope ?? '') + uri}
                 feed={feed}
+                postingAs={connection?.grant.email}
                 scope={scope}
                 offline={!connection}
                 draft={feedDraft}
@@ -766,6 +778,18 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
                 send={() => void sendNamed()}
                 busy={sending}
               />
+            ) : isPersonalFeedUri(uri) ? (
+              <p className="p-5">
+                {scope
+                  ? 'This account has no compatible mention handle.'
+                  : 'Connect your feed to see this personal view.'}{' '}
+                <button
+                  className="underline"
+                  onClick={() => showFeed('settings')}
+                >
+                  Open feed settings
+                </button>
+              </p>
             ) : (
               <p className="p-5">
                 This saved feed is no longer available in this browser.

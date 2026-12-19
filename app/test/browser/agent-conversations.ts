@@ -37,6 +37,18 @@ const deliveries = [
   first,
   event({ text: 'Other environment' }, { ...attrs, environment: 'staging' }),
   event({ text: 'Body-only lookalike', ...attrs }, {}),
+  event(
+    {
+      text: 'Can you review @fixture.example.org?',
+      author: 'alex@example.org',
+    },
+    {
+      protocol: 'aisre-agent-v1',
+      sender: 'olympus-aisre-ui',
+      author: 'alex@example.org',
+      'mention/fixture.example.org': 'true',
+    }
+  ),
 ]
 let subscriptions = 0,
   email = 'fixture@example.org'
@@ -84,6 +96,7 @@ try {
       const tagged = published.length === 0
       assert.deepEqual(m.attributes, {
         sender: 'olympus-aisre-ui',
+        author: email,
         request_id: data.request_id,
         protocol: 'aisre-agent-v1',
         direction: 'request',
@@ -92,18 +105,21 @@ try {
           ? {
               'mention.aisre/devinfra': 'true',
               'mention/alert-handler': 'true',
+              'mention/alex.example.org': 'true',
             }
           : {}),
       })
       assert.equal(data.reply_to, 'olympus-aisre-ui')
+      assert.equal(data.author, email)
       assert.match(data.request_id, /^[a-f0-9-]{36}$/)
       assert.equal(
         data.text,
         tagged
-          ? '@aisre/devinfra @alert-handler status?\nLine two'
+          ? '@aisre/devinfra @alert-handler status?\nLine two @alex.example.org'
           : 'General update'
       )
       published.push(data)
+      deliveries.push(event(data, m.attributes))
       return { messageIds: ['published-' + published.length] }
     }
   )
@@ -241,6 +257,23 @@ try {
   await feed.getByText('Database pressure').waitFor()
   assert.equal(await feed.locator('article').count(), 1)
   assert.equal((await call('ReadAgentFeed', { id: saved.id })).length, 1)
+  const personal = await call('ListAgentFeeds')
+  assert.ok(personal.some((f: any) => f.id === 'my-posts'))
+  assert.ok(!JSON.stringify(personal).includes(email))
+  await call('OpenAgentFeed', { id: 'mentions' })
+  await feed
+    .getByText('mention/fixture.example.org=true', { exact: true })
+    .waitFor()
+  const person = feed.getByRole('button', {
+    name: '@alex.example.org',
+    exact: true,
+  })
+  await person.waitFor()
+  assert.equal((await call('ReadAgentFeed', { id: 'mentions' })).length, 1)
+  await person.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Add To Feeds' }).click()
+  await feed.getByText('author="alex@example.org"', { exact: true }).waitFor()
+  await person.waitFor()
   const other = await call('CreateAgentFeed', {
     name: 'All environments',
     selector: 'event.type/alert,quiet!=true',
@@ -265,7 +298,17 @@ try {
   assert.equal(await feed.getByLabel('Request type').count(), 0)
   await message.press('End')
   await message.press('Shift+Enter')
-  await message.pressSequentially('Line two')
+  await feed.getByText(/Posting as fixture@example.org/).waitFor()
+  await message.pressSequentially('Line two @al')
+  await feed
+    .getByRole('button', { name: /@alex.example.org alex@example.org/ })
+    .waitFor()
+  await message.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  assert.ok((await message.inputValue()).endsWith('Line two @alex.example.org'))
+  await feed
+    .getByText('To: @aisre/devinfra, @alert-handler, @alex.example.org')
+    .waitFor()
   assert.equal(published.length, 0)
   await message.press('Enter')
   assert.equal(published.length, 0)
@@ -282,6 +325,24 @@ try {
   assert.equal(published.length, 2)
   assert.notEqual(published[0].request_id, published[1].request_id)
   assert.equal(await message.inputValue(), '')
+  await sidebar.getByRole('button', { name: /^My Posts/ }).click()
+  await feed.getByText('General update', { exact: true }).waitFor()
+  assert.equal(
+    await feed
+      .getByRole('button', { name: '@fixture.example.org', exact: true })
+      .count(),
+    2
+  )
+  assert.deepEqual(
+    (await call('ReadAgentFeed', { id: 'my-posts' })).map((p: any) => p.author),
+    [email, email]
+  )
+  const output =
+    process.env.FEED_TEST_OUTPUT || 'test/browser/test-output/agent-feeds'
+  await mkdir(output, { recursive: true })
+  await page.screenshot({ path: output + '/authors.png' })
+  await call('OpenAgentFeed', { id: saved.id })
+  await title.waitFor()
 
   deliveries.push(
     ...Array.from({ length: 16 }, (_, i) =>
@@ -297,9 +358,6 @@ try {
   deliveries.push(event({ text: 'Newest match' }))
   await feed.getByText('Newest match').waitFor()
   assert.equal(await pane.evaluate((el) => el.scrollTop), 0)
-  const output =
-    process.env.FEED_TEST_OUTPUT || 'test/browser/test-output/agent-feeds'
-  await mkdir(output, { recursive: true })
   await page.screenshot({ path: output + '/feeds.png' })
   deliveries.push(
     event(
@@ -364,6 +422,8 @@ try {
   await feed.getByText('Database pressure').waitFor()
   await feed.getByRole('img', { name: 'On-call chart' }).waitFor()
   await feed.getByText(/Showing cached messages/).waitFor()
+  assert.equal((await call('ReadAgentFeed', { id: 'my-posts' })).length, 2)
+  assert.equal(await feed.getByText(/Posting as/).count(), 0)
   assert.equal(subscriptions, beforeReload)
   await feed.getByRole('form', { name: 'Compose message' }).waitFor()
   assert.ok(
@@ -415,6 +475,22 @@ try {
   await call('OpenAgentFeed', { id: saved.id })
   await feed.getByText(/No matching messages/).waitFor()
   assert.equal((await call('ReadAgentFeed', { id: saved.id })).length, 0)
+  await call('OpenAgentFeed', { id: 'my-posts' })
+  await feed
+    .getByText('author="different@example.org"', { exact: true })
+    .waitFor()
+  await feed.getByText(/Posting as different@example.org/).waitFor()
+  assert.equal((await call('ReadAgentFeed', { id: 'my-posts' })).length, 0)
+  await call('OpenAgentFeed', { id: 'mentions' })
+  await feed
+    .getByText('mention/different.example.org=true', { exact: true })
+    .waitFor()
+  await message.fill('@al')
+  assert.equal(
+    await feed.getByRole('list', { name: 'People to mention' }).count(),
+    0
+  )
+  assert.equal(published.length, 2)
   console.log(
     'PASS: saved selector feeds, actual envelope labels, overlap, newest-first, named compose, isolated history and restored tabs. No real Pub/Sub traffic.'
   )
