@@ -521,7 +521,7 @@ describe("DriveNotebookStore", () => {
         expect(url.searchParams.get("orderBy")).toBe("name");
         expect(url.searchParams.get("pageSize")).toBe("1000");
         expect(url.searchParams.get("fields")).toBe(
-          "nextPageToken,files(id,name,mimeType,resourceKey)"
+          "nextPageToken,incompleteSearch,files(id,name,mimeType,resourceKey,createdTime,properties)"
         );
         expect(
           new Headers(init?.headers).get("X-Goog-Drive-Resource-Keys")
@@ -536,6 +536,8 @@ describe("DriveNotebookStore", () => {
                   name: "oncall_guide.json",
                   mimeType: "application/json",
                   resourceKey: "file-key",
+                  properties: { collection: "health" },
+                  createdTime: "2026-12-04T12:00:00Z",
                 },
               ],
             }
@@ -551,6 +553,10 @@ describe("DriveNotebookStore", () => {
       "https://drive.google.com/drive/folders/folder123?resourcekey=folder-key"
     );
 
+    expect(result.find((item) => item.name === "oncall_guide.json")?.driveCollection).toEqual({
+      label: "health",
+      createdTime: "2026-12-04T12:00:00Z",
+    });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(
       new URL(String(fetchMock.mock.calls[0][0])).searchParams.get("pageToken")

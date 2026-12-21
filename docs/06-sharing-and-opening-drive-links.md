@@ -53,6 +53,11 @@ explorer once coordination completes.
 
 ## Share-link actions
 
+To link to a specific page, click the chain icon beside its name in **Outline**,
+or right-click its page tab and choose **Copy link to page**. The link opens
+that page even after you rename or reorder it. A local-only notebook link
+requires access to the same local notebook.
+
 The explorer can copy share links for remote items that retain a `remoteUri`.
 For a Drive-backed `.ipynb` notebook, open the notebook tab's context menu and
 choose **Copy Google Colab Link** to copy a link that opens the same Drive file
@@ -108,3 +113,51 @@ the user wants to switch to the opened notebook, call
   coordination progress before concluding the feature is broken.
 - Prefer `await notebooks.markdownLink(reference)` when replacing
   `local://file/...` text in Markdown with a title and Runme share URL.
+
+## Trust and diagnose a shared notebook
+
+In **Authentication → Notebook trust**, configure Shared Drive IDs, folder IDs, owner
+emails or owner domains. A matching rule lets a notebook open without individual
+review. Folder grants include nested folders. An owner domain trusts every
+Drive-reported owner in that exact domain, not subdomains or lookalike names. This setting
+belongs to the browser profile. Sidecar-configured drives appear separately
+and cannot be removed in the UI. Saving rechecks matching pending reviews.
+Removing an ID does not remove an already imported local copy or an explicit
+individual approval. Only trust drives whose contributors you trust.
+
+### Set defaults for a web deployment
+
+Serve an optional block in `/configs/app-configs.yaml` on the app's origin.
+
+```yaml
+notebookTrust:
+  ownerDomains: ["example.org"]
+  folderIds: ["FOLDER_ID"]
+```
+
+Either rule can match. Use a folder whose contributors you trust. A Shared Drive
+root includes the entire drive. Drive omits individual owners on Shared Drives,
+so the owner rule only covers My Drive files. Neither rule grants Drive access.
+
+Runme reads these defaults at startup from the direct response at that path.
+Redirects, manual imports, inline YAML and custom Drive endpoints cannot supply
+deployment grants. An invalid entry disables the entire block. Removing the
+block takes effect on reload. Matches do not create personal approvals.
+
+Clear **Use deployment trust defaults** in **Authentication → Notebook trust**
+to opt out in this browser. This leaves personal rules, sidecar rules, previous
+approvals and existing local copies intact.
+
+### Review a link that still prompts
+
+For a developer's My Drive file, Google does not supply a Shared Drive ID.
+Use **Trust This Document And Open** in the shared link status tab, or configure
+an [exact file and owner pin in the sidecar](22-desktop-runtime.md#configure-unattended-notebook-trust).
+Sharing the file with a service account grants access, not provenance.
+
+WebMCP `notebooks.open` and `notebooks.show` return `opened: null` until
+there is an actual local notebook. Inspect `code`, `message`, `stage`, and
+`intentId`. Poll only for `DRIVE_LINK_QUEUED`. A trust review needs a decision;
+an authentication failure needs credentials; a Drive 403/404 needs an access
+or existence check, not a new trust grant. Use the intent ID to find the same
+event in Runme logs or desktop sidecar stderr.

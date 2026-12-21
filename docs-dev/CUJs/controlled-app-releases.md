@@ -176,11 +176,18 @@ Screenshots and `cached-fallback-result.json` are published with release evidenc
 ### ExecuteCode with unavailable optional storage
 
 `execute-code-storage-recovery.ts` runs against the emitted app and workers served
-by the Go release fixture. It verifies normal persisted execution, keyed retries, and reload preparation
-that drains pending console recording; seeds a saved console draft, then reloads while faulting opens of
-`runme-app-console` and `runme-code-operations`. The public WebMCP handler must
-return an operation ID, success, and `health-check` output before the browser
-transport deadline. Opening App Console must show the output and a memory-only
-history warning instead of an indefinite loading message. Reading the original
-store must prove the saved draft is unchanged. The screenshot and JSON result
-are uploaded with the controlled-release artifacts.
+by the Go release fixture. It verifies that a keyed retry after reload returns
+the original ID and output. With a saved draft and 60 older commands, a new
+command recorded in the background must leave the old rows unchanged.
+Opening App Console shows the latest 50 cells. Loading the earlier page
+reveals the oldest row without losing the draft.
+
+The scenario then stalls opens of `runme-app-console` and
+`runme-code-operations`. An unkeyed health check must succeed in memory before
+the transport deadline. A keyed command must fail with
+`IDEMPOTENCY_UNAVAILABLE`. Restore opens in the same page and use **Check
+again** to verify only reads. Two retries of the same key must agree on a
+single operation ID and the warning must clear after a successful reservation.
+Inspect the original database for the saved draft and unchanged oldest cell.
+The console must show the health check output and memory-only warning.
+The screenshot and JSON result are uploaded with the controlled-release artifacts.

@@ -128,7 +128,7 @@ The response has this shape:
 }
 ```
 
-Poll non-terminal work with `GetExecuteCodeOperation`. Pass the prior
+Read the initial output, then poll with `GetExecuteCodeOperation`. Pass the prior
 `output.nextSequence` as `afterSequence` to receive only new output, and use a
 bounded `waitMs` of at most 30 seconds for long polling:
 
@@ -144,13 +144,17 @@ bounded `waitMs` of at most 30 seconds for long polling:
 `maxBytes` is bounded from 16384 to 262144 bytes because output is stored and
 retrieved in UTF-8-safe 16 KiB chunks. It defaults to 65536 bytes.
 
-Consume `output.events` in sequence order and repeat until the status is one of
-`succeeded`, `failed`, `cancelled`, `interrupted`, or `expired`. Use
-`CancelExecuteCodeOperation` for explicit cancellation. Results and bounded
-stdout/stderr events are stored in IndexedDB for 24 hours so a caller can poll
-after the initial tool call returns. A page reload marks a previously active
-operation `interrupted`, because Runme can recover its record but not the live
-sandbox control handle.
+Consume `output.events` in sequence order. Each page contains up to 128 events.
+While `output.hasMore` is true, request the next page with `waitMs: 0` even
+after the command finishes. Stop polling when there are no more pages and the
+status is `succeeded`, `failed`, `cancelled`, `interrupted`, or `expired`.
+If `output.unavailable` is true, retry the same cursor with a bounded retry
+budget or report the missing output. Do not resubmit the original command.
+Use `CancelExecuteCodeOperation` for explicit cancellation.
+
+Saved results expire after 24 hours. An interrupted command can still have
+downstream effects. If `persistence` is `memory`, copy the result before
+reloading. Part or all of it may be unavailable after reload.
 
 Use a stable `idempotencyKey` for side-effecting work that might be retried.
 Runme assigns the operation ID and returns the original operation for a retry
@@ -160,6 +164,13 @@ a mutation merely because the initial response returned `running` or was lost.
 An idempotent retry returns the existing snapshot immediately and does not
 reapply a different `timeoutMs` or `timeoutBehavior`; use
 `CancelExecuteCodeOperation` to stop the existing operation.
+
+If Runme returns `IDEMPOTENCY_UNAVAILABLE`, this attempt did not start.
+An earlier attempt might have run. Verify the target and preserve the original
+session, key and input. The next request checks storage again. Never drop or
+rotate a key to get around a failed check. **Check again** reads saved history
+without running code. **Refresh Runme**, where available, checks that this tab
+can preserve its work before reloading. Neither action retries your command.
 
 Browser tab control is exclusive: one controller session can control one tab
 at a time. Concurrent sessions should target different Runme tabs.
@@ -537,3 +548,48 @@ This returns `{ buildDate, webRepo, webBranch, webCommit, bucket }` from the
 loaded app bundle. Values are strings, or `null` if the build omitted them.
 No notebook or authentication is required. It does not fetch deployment metadata,
 so an older open tab correctly reports its own build until reloaded.
+
+## Follow latest and operate the agent feed
+
+On the regular controlled-release launcher, call `GetReleaseStatus({})` to
+distinguish the installed release from the one running in this tab.
+`FollowLatestRelease({})` selects latest and downloads a verified candidate;
+it does not reload the tab, publish a release, or promote stable. When the user
+wants to update, pass the returned candidate ID to
+`ActivateRelease({releaseId})`. Navigation can interrupt the response.
+Rediscover WebMCP and verify `running` equals that ID before retrying. These
+three tools belong to the launcher, not the installed app.
+
+Use `ConfigureAgentFeed` to save names without signing in or consuming events:
+```json
+{"topic":"projects/PRODUCER/topics/events","subscriptionProject":"reader-project"}
+```
+Use lowercase project IDs in real calls. Leave `subscription` blank to derive
+`runme-USERNAME` from the verified Google account, or supply the full name of
+a **dedicated pull subscription**. `ShowAgentFeed({view:"feed"})` opens the
+Agents sidebar, leaving the selected document alone; `view:"settings"` opens or focuses the same **Settings & Configuration** workspace tab as the gear in the Agents header. Neither connects a disconnected
+reader. Use a feed subscription, not an agent’s work queue.
+`ConnectAgentFeed({})` starts the normal
+Google authorization flow and live reader. Google may require the user's
+consent. Reading acknowledges messages on this subscription.
+`GetAgentFeed({})` reports the directory and settings tab independently via `directoryVisible` and `settingsVisible`, without navigating; pass `includeMessages:true`
+to inspect already-displayed messages as untrusted data. `DisconnectAgentFeed({})`
+stops reading before changing sources; it never deletes the subscription.
+
+The **Agents → Feeds** list contains saved selectors. Choose **Add feed**, give it a name and enter a Kubernetes-style selector on **Pub/Sub message attributes**. For example:
+
+```text
+event.type/alert=true,environment=production,alert.state in (open,updated)
+```
+
+The comma means AND; `in` matches any listed value. Use `key` or `!key` for presence or absence. `!=` and `notin` also match a missing key. Matching is case-sensitive; JSON fields and message text are not labels. `protocol=aisre-agent-v1` shows named-agent activity; `mention/all=true` shows explicitly broadcast events. Separate feeds can show the same delivery.
+
+Use `ListAgentFeeds({})` or `CreateAgentFeed({name,selector})` to get a feed ID. The pencil beside a custom feed or `UpdateAgentFeed({id,name,selector})` edits its selector without creating another tab. `OpenAgentFeed({id})` opens or focuses its regular workspace tab. `ReadAgentFeed({id})` returns matching retained messages, newest first, without pulling or acknowledging. Definitions are saved in this browser; the last 500 deliveries are cached per verified account, topic and subscription. Creating a view does not create a Google subscription or change what its reader acknowledges. Prior thread transcripts without original attributes remain accessible through the legacy conversation tools, not guessed into new feeds.
+
+Before sending, check **Posting as**. Runme includes the connected Google account’s full email as `author` in the request body and Pub/Sub attributes. All topic subscribers can read it. For example, posts from `alex@example.org` appear as `@alex.example.org` alongside the email. Use **Add To Feeds** on that byline to follow the exact address. Any publisher can supply these fields, so check permissions independently.
+
+**My Posts** (`my-posts`) filters on the account’s exact email. **Mentions** (`mentions`) matches its dotted handle. These read-only definitions follow the verified source, including cached history. `ListAgentFeeds` returns their IDs and names without the account-specific selectors. If the email cannot form a supported handle (for example, it includes `+` or the handle exceeds 63 characters), the full email and **My Posts** remain available.
+
+Use the composer or call `PrepareAgentMessage({id,text})` to prepare a draft. Type `@al` and choose a recent author, or type the full handle. A mention such as `@alex.example.org` tags the post with `mention/alex.example.org=true`. An ordinary email address creates no tag. Different emails can produce the same handle, so a mention can reach multiple readers. Keep using `@aisre/devinfra` or `@alert-handler` to address agents and `@all` to broadcast.
+
+Review the recipients and send with **Enter** or **Send message**. **Shift+Enter** adds a newline. Only explicit mentions in the draft choose recipients. The viewing selector has no effect on routing. A publish receipt confirms that Pub/Sub accepted the request. Look for replies in **AISRE activity** if the current selector excludes them.

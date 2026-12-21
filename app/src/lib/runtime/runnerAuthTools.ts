@@ -104,13 +104,16 @@ export function runnerAuthTools() {
       name: 'configureGoogleWorkloadIdentity',
       title: 'Configure Google Workload Identity',
       description:
-        'Select unattended Drive authentication using a configured runner or the desktop GKE metadata provider. Returns status only, never a Google token.',
+        'Select unattended Drive authentication using a configured runner or a configured desktop workload provider. Returns status only, never a Google token.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
         properties: {
           authFlow: { const: 'workload_identity' },
-          provider: { type: 'string', enum: ['runner', 'gke_metadata'] },
+          provider: {
+            type: 'string',
+            enum: ['runner', 'gke_metadata', 'desktop_external_account'],
+          },
           runnerName: textField,
           expectedServiceAccountEmail: textField,
           scopes: {
@@ -124,13 +127,17 @@ export function runnerAuthTools() {
             minimum: 60,
             maximum: 3600,
             description:
-              'Runner provider only; gke_metadata uses the metadata server expiry.',
+              'Runner provider only; desktop providers determine expiry.',
           },
         },
         allOf: [
           {
             if: {
-              properties: { provider: { const: 'gke_metadata' } },
+              properties: {
+                provider: {
+                  enum: ['gke_metadata', 'desktop_external_account'],
+                },
+              },
               required: ['provider'],
             },
             then: { not: { required: ['lifetimeSeconds'] } },

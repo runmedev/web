@@ -144,3 +144,29 @@ it('rejects direct lifetime and non-desktop use clearly without alternate creden
     'requires Runme Desktop'
   )
 })
+
+it('requests federated credentials from the desktop without a runner or browser fetch', async () => {
+  const mint = vi.fn(async () => result())
+  desktopWindow.runmeDesktop = { googleAccessToken: mint }
+  const network = vi.fn()
+  vi.stubGlobal('fetch', network)
+  configureGoogleWorkloadIdentity({
+    ...config,
+    provider: 'desktop_external_account',
+  })
+  expect(await getWorkloadIdentityAccessToken()).toBe('desktop-google-secret')
+  expect(mint).toHaveBeenCalledWith(
+    expect.objectContaining({
+      externalAccount: true,
+      expectedServiceAccountEmail: config.expectedServiceAccountEmail,
+      scopes: config.scopes,
+    })
+  )
+  expect(network).not.toHaveBeenCalled()
+  expect(getWorkloadIdentityStatus()?.authorizingPrincipal).toBe(
+    'Federated workload identity'
+  )
+  expect(
+    JSON.stringify(localStorage) + JSON.stringify(sessionStorage)
+  ).not.toContain('desktop-google-secret')
+})

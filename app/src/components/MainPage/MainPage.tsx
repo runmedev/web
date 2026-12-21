@@ -1,4 +1,14 @@
 import Actions from '../Actions/Actions'
+import {
+  DriveReportLinkStatus,
+  GoogleReportPreview,
+} from '../DriveCollections/DriveCollections'
+import { isAgentDocumentUri } from '../../lib/agentFeed/conversations'
+import {
+  WORKSPACE_DOCUMENT_FOCUS_EVENT,
+  type WorkspaceDocumentFocusEventDetail,
+} from '../../lib/workspaceDocuments/workspaceDocumentController'
+import { useDriveCollection } from '../../lib/useDriveCollection'
 import { SidePanelContent, SidePanelToolbar } from '../SidePanel/SidePanel'
 import { useSidePanel } from '../../contexts/SidePanelContext'
 import { CommentsPanelProvider } from '../../contexts/CommentsPanelContext'
@@ -22,6 +32,22 @@ const TOOLBAR_WIDTH = 48 // ~12 tailwind units (12 * 4px)
 
 export default function MainPage() {
   const { getCurrentDoc } = useCurrentDoc()
+  const collection = useDriveCollection()
+  const { nativeReport, showCollectionScreen, leaveReport } = collection
+  useEffect(() => {
+    if (!nativeReport && !showCollectionScreen) return
+    const onFocus = (event: Event) => {
+      if (
+        isAgentDocumentUri(
+          (event as CustomEvent<WorkspaceDocumentFocusEventDetail>).detail?.uri
+        )
+      )
+        leaveReport()
+    }
+    window.addEventListener(WORKSPACE_DOCUMENT_FOCUS_EVENT, onFocus)
+    return () =>
+      window.removeEventListener(WORKSPACE_DOCUMENT_FOCUS_EVENT, onFocus)
+  }, [nativeReport, showCollectionScreen, leaveReport])
   const recovery = useSyncExternalStore(
     storageRecovery.subscribe,
     storageRecovery.getSnapshot,
@@ -65,7 +91,7 @@ export default function MainPage() {
               width: sidePanelVisible ? SIDE_PANEL_WIDTH : 0,
             }}
           >
-            <SidePanelContent />
+            <SidePanelContent reportNavigation={collection} />
           </div>
           <div
             id="content-area"
@@ -81,7 +107,31 @@ export default function MainPage() {
               inert={restarting}
               className="flex-1 min-h-0 overflow-hidden rounded-nb-md border border-nb-border-strong bg-white"
             >
-              <Actions />
+              {/* Keep notebook tabs mounted while previewing a native report. */}
+              <div
+                id="workspace-actions"
+                className={
+                  collection.nativeReport || collection.showCollectionScreen
+                    ? 'hidden'
+                    : 'h-full'
+                }
+              >
+                <Actions />
+              </div>
+              {collection.showCollectionScreen && (
+                <DriveReportLinkStatus collection={collection} />
+              )}
+              {collection.nativeReport && (
+                <GoogleReportPreview
+                  key={JSON.stringify([
+                    collection.identity,
+                    collection.nativeReport.uri,
+                  ])}
+                  drive={collection.drive}
+                  report={collection.nativeReport}
+                  onClose={collection.leaveReport}
+                />
+              )}
             </div>
           </div>
         </div>

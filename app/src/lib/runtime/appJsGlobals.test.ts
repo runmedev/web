@@ -8,9 +8,29 @@ import { explorerSync } from '../explorerSync'
 import { GoogleClientManager } from '../googleClientManager'
 import { dismissTour, tourGuideStore } from '../tourGuide'
 import { tourUiController } from '../tourUiController'
+import { WORKSPACE_DOCUMENT_FOCUS_EVENT } from '../workspaceDocuments/workspaceDocumentController'
+import { notebookPageUri } from '../workspaceDocuments/workspaceDocumentTypes'
 import { appState } from './AppState'
 import { createAppJsGlobals } from './appJsGlobals'
 import type { NotebookDataLike, RunmeConsoleApi } from './runmeConsole'
+
+it('persists the Explorer file filter across runtime instances', () => {
+  const key = 'runme/explorer/show-only-runme-files'
+  window.localStorage.removeItem(key)
+  try {
+    const globals = createAppJsGlobals({ runme: createRunme() })
+    expect(globals.explorer.getShowOnlyRunmeFiles()).toBe(true)
+    expect(globals.explorer.setShowOnlyRunmeFiles(false)).toBe(false)
+    const next = createAppJsGlobals({ runme: createRunme() })
+    expect(next.explorer.getShowOnlyRunmeFiles()).toBe(false)
+    expect(() =>
+      next.explorer.setShowOnlyRunmeFiles('false' as unknown as boolean)
+    ).toThrow('expects a boolean')
+    expect(next.explorer.getShowOnlyRunmeFiles()).toBe(false)
+  } finally {
+    window.localStorage.removeItem(key)
+  }
+})
 
 vi.mock('@excalidraw/excalidraw', () => ({
   CaptureUpdateAction: { NEVER: 'never' },
@@ -215,6 +235,28 @@ describe('createAppJsGlobals notebook reference helpers', () => {
     expect(info.opened).toBe('local://file/opened')
   })
 
+  it('preserves a page reference when sharing and only selects its tab on visible navigation', async () => {
+    const uri = 'local://file/mirror'
+    const reference = '[Recovery](https://web.runme.dev/?doc=fs%3A%2F%2Fmount%2Fnotes&page=recovery)'
+    const globals = createAppJsGlobals({
+      runme: createRunme(),
+      openNotebook: async () => uri,
+      focusNotebook: vi.fn(),
+    })
+    const focus = vi.fn()
+    window.addEventListener(WORKSPACE_DOCUMENT_FOCUS_EVENT, focus)
+    try {
+      const info = await globals.notebooks.open(reference)
+      expect(info.shareUrl).toContain('&page=recovery')
+      expect(info.markdownLink).toContain('&page=recovery)')
+      expect(focus).not.toHaveBeenCalled()
+      await globals.notebooks.show(reference)
+      expect(focus.mock.calls[0][0].detail.uri).toBe(notebookPageUri(uri, 'recovery'))
+    } finally {
+      window.removeEventListener(WORKSPACE_DOCUMENT_FOCUS_EVENT, focus)
+    }
+  })
+
   it('returns the imported local URI after opening a Drive reference', async () => {
     const first = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({
       id: 'local://file/imported',
@@ -228,8 +270,16 @@ describe('createAppJsGlobals notebook reference helpers', () => {
       },
     } as any)
     const enqueue = vi
-      .spyOn(driveLinkCoordinator, 'enqueue')
-      .mockResolvedValue(undefined)
+      .spyOn(driveLinkCoordinator, 'openWithStatus')
+      .mockResolvedValue({
+        status: 'opened',
+        localUri: 'local://file/imported',
+        code: 'DRIVE_LINK_OPENED',
+        intentId: 'test',
+        fileId: 'test-file',
+        stage: 'open',
+        message: 'Import completed.',
+      })
     const focused = vi.fn()
     const globals = createAppJsGlobals({
       runme: createRunme(),
@@ -261,7 +311,15 @@ describe('createAppJsGlobals notebook reference helpers', () => {
         })),
       },
     } as any)
-    vi.spyOn(driveLinkCoordinator, 'enqueue').mockResolvedValue(undefined)
+    vi.spyOn(driveLinkCoordinator, 'openWithStatus').mockResolvedValue({
+      status: 'opened',
+      localUri: 'local://file/imported',
+      code: 'DRIVE_LINK_OPENED',
+      intentId: 'test',
+      fileId: 'test-file',
+      stage: 'open',
+      message: 'Import completed.',
+    })
     const focused = vi.fn()
     const globals = createAppJsGlobals({
       runme: createRunme(),
@@ -277,6 +335,33 @@ describe('createAppJsGlobals notebook reference helpers', () => {
       opened: 'local://file/imported',
       focused: 'local://file/imported',
     })
+  })
+
+  it('returns a blocked import without claiming an opened URI and explains a subsequent read', async () => {
+    const reference = 'https://drive.google.com/file/d/file-1/view'
+    const blocked = {
+      status: 'awaiting_review',
+      code: 'DRIVE_LINK_MY_DRIVE_REVIEW',
+      intentId: 'attempt-1',
+      fileId: 'file-1',
+      stage: 'trust',
+      message: 'Review the file.',
+    } as const
+    vi.spyOn(driveLinkCoordinator, 'openWithStatus').mockResolvedValue(blocked)
+    vi.spyOn(driveLinkCoordinator, 'getDiagnosticForFile').mockReturnValue(
+      blocked
+    )
+    const globals = createAppJsGlobals({
+      runme: createRunme(),
+      resolveNotebook: () => null,
+    })
+    expect(await globals.notebooks.open(reference)).toMatchObject({
+      ...blocked,
+      opened: null,
+    })
+    await expect(globals.notebooks.get({ uri: reference })).rejects.toThrow(
+      /DRIVE_LINK_MY_DRIVE_REVIEW.*attempt-1.*Review the file/
+    )
   })
 
   it('focuses an already-open notebook separately from opening it', async () => {

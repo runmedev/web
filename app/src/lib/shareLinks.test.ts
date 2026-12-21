@@ -16,6 +16,7 @@ import {
   normalizeNotebookReferenceUri,
   parseNotebookCellFragment,
   parseNotebookShareLink,
+  parsePastedNotebookReference,
 } from './shareLinks'
 
 describe('buildGoogleColabNotebookUrl', () => {
@@ -137,6 +138,23 @@ describe('notebook cell links', () => {
 })
 
 describe('parseNotebookShareLink', () => {
+  it('round-trips a page ID in plain, Markdown and encoded links', () => {
+    const uri = 'https://drive.google.com/file/d/report/view?resourcekey=a&x=b'
+    const pageId = 'review + notes'
+    const url = buildNotebookShareUrl(uri, pageId)
+    expect(parseNotebookShareLink(url)).toEqual({
+      notebookUri: uri,
+      pageId,
+      cellRefId: null,
+    })
+    for (const link of [url, `[Review](${url})`, encodeURIComponent(url)]) {
+      expect(parsePastedNotebookReference(link)).toEqual({
+        notebookUri: uri,
+        pageId,
+      })
+    }
+  })
+
   it('extracts the notebook and cell targets from a Runme share link', () => {
     expect(
       parseNotebookShareLink(

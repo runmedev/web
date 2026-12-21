@@ -95,8 +95,14 @@ import {
   type ConflictDocumentRef,
   createDefaultConflictDocStorage,
 } from './conflictDocs'
-import { UnconfirmedDerivedCopyError, ensureDerivedCopy } from './derivedCopy'
 import {
+  UnconfirmedDerivedCopyError,
+  confirmedCopyId,
+  ensureDerivedCopy,
+} from './derivedCopy'
+import {
+  MARKDOWN_SOURCE_PROPERTY,
+  DERIVED_COPY_SOURCE_PROPERTY,
   type DriveComment,
   DriveNotebookStore,
   type DriveRevision,
@@ -139,7 +145,7 @@ import {
   type IpynbShadowStorage,
   createDefaultIpynbShadowStorage,
 } from './ipynbShadows'
-import { NotebookStoreItem, NotebookStoreItemType } from './notebook'
+import { NotebookStoreItem, NotebookStoreItemType, type DriveCollectionMembership } from './notebook'
 import {
   type OperationLogRef,
   type OperationLogSnapshot,
@@ -230,7 +236,7 @@ export interface LocalFileRecord {
     /** Set after sync so callers already waiting on the same lock reuse it. */
     completedAt?: string
   }
-  /** Remote Drive URI of the Markdown sidecar (e.g. *.index.md) if present. */
+  /** Cached Markdown URI. Only Drive properties authorize writes. */
   markdownUri?: string
   /** Derived Colab copy identity and last export outcome; source option lives in the journal. */
   ipynbExportUri?: string
@@ -239,7 +245,7 @@ export interface LocalFileRecord {
   ipynbExportPendingClaim?: string
   ipynbExportError?: string
   ipynbExportedAt?: string
-  /** Stable idempotency key for creating the Markdown sidecar. */
+  /** Legacy private creation key. It cannot establish source ownership. */
   markdownCreateOperationId?: string
   /**
    * Checksum returned by the most recent Drive sync. Empty string means the
@@ -420,6 +426,8 @@ export interface LocalFolderRecord {
    * ordering stable and allows quick traversal when rendering the notebook tree.
    */
   children: string[]
+  /** Drive labels and creation times from the same listing as folder membership. */
+  childCollections?: Record<string, DriveCollectionMembership>
   /**
    * Children attached by a direct Drive create but not yet observed in a Drive
    * folder listing. A stale eventual-consistency response must not remove them.
@@ -1344,7 +1352,7 @@ export class LocalNotebooks extends Dexie {
       ) {
         throw new DriveSnapshotChangedError(remoteUri)
       }
-      await this.initializeUploadedDriveNotebook(
+      await this.initializeDriveMirror(
         localUri,
         create(parser_pb.NotebookSchema, { cells: [] }),
         initialDocument,
@@ -1354,7 +1362,7 @@ export class LocalNotebooks extends Dexie {
     }
 
     const decoded = decodeNotebookFile(content, name)
-    await this.initializeUploadedDriveNotebook(
+    await this.initializeDriveMirror(
       localUri,
       decoded.notebook,
       content,
@@ -1656,6 +1664,24 @@ export class LocalNotebooks extends Dexie {
     upstreamContent: string,
     upstreamVersion: UpstreamVersion = {}
   ): Promise<boolean> {
+    const initialized = await this.initializeDriveMirror(
+      localUri,
+      notebook,
+      upstreamContent,
+      upstreamVersion
+    )
+    // Only the client that uploaded the notebook should publish its exports.
+    if (initialized) this.enqueueMarkdownSync(localUri)
+    return initialized
+  }
+
+  /** Materialize a validated snapshot locally without scheduling remote writes. */
+  private async initializeDriveMirror(
+    localUri: string,
+    notebook: parser_pb.Notebook,
+    upstreamContent: string,
+    upstreamVersion: UpstreamVersion
+  ): Promise<boolean> {
     return this.driveSyncCoordinator.runExclusive(localUri, async () => {
       const record = await this.getFileRecord(localUri)
       if (!record) {
@@ -1766,7 +1792,6 @@ export class LocalNotebooks extends Dexie {
         decoded.ipynbPreservation
       )
       this.notifySync(localUri)
-      this.enqueueMarkdownSync(localUri)
       return true
     })
   }
@@ -1833,7 +1858,8 @@ export class LocalNotebooks extends Dexie {
 
   private async mutateFolderChildren(
     folderId: string,
-    mutate: (children: string[]) => string[]
+    mutate: (children: string[]) => string[],
+    addedCollection?: { uri: string; membership: DriveCollectionMembership }
   ): Promise<void> {
     const initial = await this.folders.get(folderId)
     if (!initial) {
@@ -1848,6 +1874,14 @@ export class LocalNotebooks extends Dexie {
         throw new Error(`Local folder record not found for ${folderId}`)
       }
       const nextChildren = mutate([...current.children])
+      const childCollections = { ...current.childCollections }
+      if (addedCollection) childCollections[addedCollection.uri] = addedCollection.membership
+      if (current.childCollections || addedCollection) {
+        const memberUris = new Set(nextChildren)
+        for (const child of Object.keys(childCollections)) {
+          if (!memberUris.has(child)) delete childCollections[child]
+        }
+      }
       const nextProvisionalChildren = (
         current.provisionalChildren ?? []
       ).filter((childUri) => nextChildren.includes(childUri))
@@ -1859,6 +1893,7 @@ export class LocalNotebooks extends Dexie {
       )
       await this.folders.update(folderId, {
         children: nextChildren,
+        ...(current.childCollections || addedCollection ? { childCollections } : {}),
         provisionalChildren: nextProvisionalChildren,
         provisionalChildrenAttachedAt: nextProvisionalChildrenAttachedAt,
         lastSynced: nowIsoString(),
@@ -1962,6 +1997,7 @@ export class LocalNotebooks extends Dexie {
       throw error
     }
     const childUris: string[] = []
+    const childCollections: Record<string, DriveCollectionMembership> = {}
 
     for (const item of items) {
       if (item.type === NotebookStoreItemType.File) {
@@ -1969,6 +2005,7 @@ export class LocalNotebooks extends Dexie {
           mimeType: item.mimeType,
         })
         childUris.push(localUri)
+        if (item.driveCollection) childCollections[localUri] = item.driveCollection
         if (recursive && isFilesystemUri(remoteUri)) this.enqueueSync(localUri, true)
       } else if (item.type === NotebookStoreItemType.Folder) {
         const localFolderUri = recursive
@@ -2026,6 +2063,7 @@ export class LocalNotebooks extends Dexie {
     await this.folders.update(folderId, {
       name: resolvedName,
       children: childUris,
+      childCollections,
       provisionalChildren,
       provisionalChildrenAttachedAt,
     })
@@ -2309,6 +2347,7 @@ export class LocalNotebooks extends Dexie {
         name: record.name,
         type: NotebookStoreItemType.Folder,
         children: [...record.children],
+        ...(record.childCollections ? { childCollections: record.childCollections } : {}),
         remoteUri: publicRemoteUri(record),
         parents: parentFolder ? [parentFolder.id] : [],
       }
@@ -5049,56 +5088,34 @@ export class LocalNotebooks extends Dexie {
       destinationFolder.remoteId
     )
 
-    let clearMarkdownUri = false
-    if (file?.markdownUri) {
-      if (isDriveUri(file.markdownUri)) {
-        try {
-          await this.driveStore.move(
-            file.markdownUri,
-            sourceParent.remoteId,
-            destinationFolder.remoteId
-          )
-        } catch (error) {
-          clearMarkdownUri = true
-          appLogger.warn(
-            'Failed to move notebook markdown sidecar; it will be recreated after the notebook move',
-            {
-              attrs: {
-                scope: 'storage.drive.move',
-                code: 'DRIVE_MARKDOWN_SIDECAR_MOVE_FAILED',
-                localUri: uri,
-                markdownUri: file.markdownUri,
-                error: String(error),
-              },
-            }
-          )
-        }
-      } else {
-        clearMarkdownUri = true
-      }
-    }
-    if (clearMarkdownUri) {
-      await this.updateFile(uri, { markdownUri: undefined })
-    }
-
-    await this.mutateFolderChildren(sourceParent.id, (children) =>
-      children.filter((childUri) => childUri !== uri)
-    )
-    await this.mutateFolderChildren(destinationFolder.id, (children) =>
-      children.includes(uri) ? children : [...children, uri]
-    )
-
-    if (file?.operationLogRef) this.enqueueIpynbSync(uri)
-    if (clearMarkdownUri && file) {
+    // A cached URI may belong to a previous source. Move only a confirmed,
+    // verified index, even when this profile has never seen it before.
+    if (file) {
       try {
-        await this.syncMarkdownFile(uri)
+        const claim = await this.driveStore.getDerivedCopyClaim(
+          item.remoteId,
+          'markdown'
+        )
+        const targetId = confirmedCopyId(item.remoteId, claim)
+        if (targetId) {
+          const target = await this.driveStore.getDerivedCopyTarget(
+            driveFileUrl(targetId),
+            item.remoteId,
+            'markdown'
+          )
+          if (target?.parents?.[0] === sourceParent.remoteId)
+            await this.driveStore.move(
+              target.uri,
+              sourceParent.remoteId,
+              destinationFolder.remoteId
+            )
+        }
       } catch (error) {
         appLogger.warn(
-          'Failed to recreate notebook markdown sidecar after move',
+          'Failed to move Markdown index. The next sync will retry placement.',
           {
             attrs: {
               scope: 'storage.drive.move',
-              code: 'DRIVE_MARKDOWN_SIDECAR_RECREATE_FAILED',
               localUri: uri,
               error: String(error),
             },
@@ -5107,6 +5124,17 @@ export class LocalNotebooks extends Dexie {
       }
     }
 
+    await this.mutateFolderChildren(sourceParent.id, (children) =>
+      children.filter((childUri) => childUri !== uri)
+    )
+    const membership = sourceParent.childCollections?.[uri]
+    await this.mutateFolderChildren(
+      destinationFolder.id,
+      (children) => (children.includes(uri) ? children : [...children, uri]),
+      membership ? { uri, membership } : undefined
+    )
+
+    if (file?.operationLogRef) this.enqueueIpynbSync(uri)
     return {
       uri,
       name: item.name,
@@ -5204,40 +5232,14 @@ export class LocalNotebooks extends Dexie {
       return
     }
 
-    let markdownUri = record.markdownUri
-
-    if (!markdownUri) {
-      const metadata = await driveStore.getMetadata(record.remoteId)
-      const parentUri = metadata?.parents?.[0]
-      const name = metadata?.name ?? 'notebook'
-
-      if (!parentUri) {
-        console.warn('Cannot create markdown sidecar without parent folder', {
-          remoteId: record.remoteId,
-        })
-        return
-      }
-
-      const baseName = name.replace(/\.[^.]+$/, '')
-      const markdownName = `${baseName}.index.md`
-      const createOperationId = record.markdownCreateOperationId ?? uuidv4()
-      if (!record.markdownCreateOperationId) {
-        await this.updateFile(localUri, {
-          markdownCreateOperationId: createOperationId,
-        })
-      }
-      const existingFile = await driveStore.findByCreateOperation(
-        parentUri,
-        createOperationId
-      )
-      const markdownFile =
-        existingFile ??
-        (await driveStore.create(parentUri, markdownName, {
-          createOperationId,
-        }))
-      markdownUri = markdownFile.uri
-      await this.updateFile(localUri, { markdownUri })
-    }
+    if (record.conflict) return
+    const source = record.remoteId
+    const metadata = await driveStore.getMetadata(source)
+    const parentUri = metadata?.parents?.[0]
+    if (!parentUri)
+      throw new Error('Markdown index requires a Drive parent folder.')
+    const name =
+      (metadata.name || record.name).replace(/\.[^.]+$/, '') + '.index.md'
 
     let markdownContent: string
     try {
@@ -5257,15 +5259,58 @@ export class LocalNotebooks extends Dexie {
       throw error
     }
 
-    try {
-      await driveStore.saveContent(
-        markdownUri,
-        markdownContent,
-        'text/markdown'
+    // Discovery can take several seconds. A move or relink during that
+    // window must not publish bytes into a folder with outdated permissions.
+    const checkSource = async () => {
+      const current = await driveStore.getMetadata(source)
+      const latest = await this.files.get(localUri)
+      if (
+        current?.parents?.[0] !== parentUri ||
+        current?.name !== metadata.name ||
+        latest?.remoteId !== source ||
+        latest.conflict ||
+        latest.md5Checksum !== record.md5Checksum
       )
-    } catch (error) {
-      throw error
+        throw new Error(
+          'Source changed during Markdown export. Retry Drive sync.'
+        )
     }
+    const target = await ensureDerivedCopy(
+      driveStore,
+      source,
+      parentUri,
+      name,
+      async () => {
+        await checkSource()
+        return markdownContent
+      },
+      'markdown'
+    )
+    if (!target) return
+    const version = await driveStore.getVersionMetadata(target.uri)
+    const sourceId = parseDriveItem(source).id
+    await checkSource()
+    const claim = await driveStore.getDerivedCopyClaim(source, 'markdown')
+    if (
+      version?.properties?.[MARKDOWN_SOURCE_PROPERTY] !== sourceId ||
+      version.properties[DERIVED_COPY_SOURCE_PROPERTY] !== undefined ||
+      !version.version ||
+      confirmedCopyId(source, claim) !== parseDriveItem(target.uri).id
+    )
+      throw new Error('Markdown index ownership changed. Retry Drive sync.')
+
+    const saved = await driveStore.saveContentAfterVersionCheck(
+      target.uri,
+      markdownContent,
+      'text/markdown',
+      { checksum: version.md5Checksum, version: version.version },
+      { name, parentUri, previousParentUri: target.parents?.[0] }
+    )
+    if (!saved) throw new Error('Markdown index changed. Retry Drive sync.')
+    await this.updateFile(localUri, {
+      markdownUri: target.uri,
+      markdownCreateOperationId: undefined,
+    })
   }
 
   /**

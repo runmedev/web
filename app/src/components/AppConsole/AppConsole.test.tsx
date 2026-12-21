@@ -173,7 +173,7 @@ vi.mock('./storage', () => ({
         updatedAt: new Date().toISOString(),
       }
     },
-    async loadLatestSession() {
+    async loadLatestSession(_signal?: AbortSignal, limit = 50) {
       if (storedCells.length === 0) {
         return null
       }
@@ -183,11 +183,16 @@ vi.mock('./storage', () => ({
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         },
-        cells: storedCells,
+        cells: storedCells.slice(-limit),
       }
     },
+    async loadOlderCells(_: unknown, before: number, limit: number) {
+      return storedCells.filter((cell) => cell.index < before).slice(-limit)
+    },
     async saveCells(rows: PersistedConsoleCellRow[]) {
-      storedCells = rows.map((row) => ({ ...row }))
+      const byId = new Map(storedCells.map((row) => [row.id, row]))
+      for (const row of rows) byId.set(row.id, { ...row })
+      storedCells = Array.from(byId.values()).sort((a, b) => a.index - b.index)
     },
     async touchSession(sessionId: string) {
       touchedSessions.push(sessionId)
@@ -196,7 +201,7 @@ vi.mock('./storage', () => ({
 }))
 
 vi.mock('../Actions/Editor', () => ({
-  default: ({
+  default: function MockEditor({
     id,
     value,
     readOnly,
@@ -209,8 +214,8 @@ vi.mock('../Actions/Editor', () => ({
     readOnly?: boolean
     ariaLabel?: string
     onChange: (value: string) => void
-    onMount?: (editor: any, monaco: any) => void
-  }) => {
+    onMount?: (editor: unknown, monaco: unknown) => void
+  }) {
     const commandsRef = useRef(new Map<number, () => void>())
 
     const editorRef = useMemo(
@@ -326,6 +331,35 @@ describe('AppConsole', () => {
     currentDocMocks.notebookDataByUri.clear()
     currentDocMocks.setCurrentDoc.mockClear()
     runmeConsoleMocks.createRunmeConsoleApi.mockClear()
+  })
+
+  it('waits until selected to hydrate and pages back without changing the draft', async () => {
+    storedCells = Array.from({ length: 65 }, (_, i) => ({
+      id: `id-${i}`,
+      sessionId: storedSessionId,
+      index: i + 1,
+      status: i === 64 ? 'draft' : 'success',
+      source: i === 64 ? 'unsent' : `command-${i}`,
+      outputs: [],
+      updatedAt: '2026-10-01T00:00:00Z',
+    }))
+    const consoleData = getAppConsoleData()
+    const hydrate = vi.spyOn(consoleData, 'hydrate')
+    const view = render(<AppConsole selected={false} showHeader={false} />)
+    expect(hydrate).not.toHaveBeenCalled()
+    view.rerender(<AppConsole selected showHeader={false} />)
+    const earlier = await screen.findByRole('button', {
+      name: 'Load earlier commands',
+    })
+    expect(screen.getAllByTestId('app-console-cell')).toHaveLength(50)
+    expect(screen.queryByText('command-0')).toBeNull()
+    expect(currentInput().value).toBe('unsent')
+    fireEvent.change(currentInput(), { target: { value: 'in progress' } })
+    fireEvent.click(earlier)
+    expect(await screen.findByText('command-0')).toBeTruthy()
+    expect(screen.getAllByTestId('app-console-cell')).toHaveLength(65)
+    expect(screen.queryByText('Load earlier commands')).toBeNull()
+    expect(currentInput().value).toBe('in progress')
   })
 
   it('runs draft cells append-only and creates a new draft', async () => {

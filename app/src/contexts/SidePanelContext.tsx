@@ -4,28 +4,28 @@ import {
   useContext,
   useMemo,
   useSyncExternalStore,
-} from "react";
+} from 'react'
 
-import { type PanelKey, tourUiController } from "../lib/tourUiController";
+import { type PanelKey, tourUiController } from '../lib/tourUiController'
 
-export type { PanelKey } from "../lib/tourUiController";
+export type { PanelKey } from '../lib/tourUiController'
 
 interface SidePanelContextValue {
-  activePanel: PanelKey;
-  togglePanel: (panel: Exclude<PanelKey, null>) => void;
-  setPanel: (panel: PanelKey) => void;
+  activePanel: PanelKey
+  togglePanel: (panel: Exclude<PanelKey, null>) => void
+  setPanel: (panel: PanelKey) => void
 }
 
 const SidePanelContext = createContext<SidePanelContextValue | undefined>(
-  undefined,
-);
+  undefined
+)
 
 export function SidePanelProvider({ children }: { children: ReactNode }) {
   const activePanel = useSyncExternalStore(
     tourUiController.subscribe,
     () => tourUiController.getSnapshot().activePanel,
-    () => tourUiController.getSnapshot().activePanel,
-  );
+    () => tourUiController.getSnapshot().activePanel
+  )
 
   const value = useMemo(
     () => ({
@@ -33,20 +33,20 @@ export function SidePanelProvider({ children }: { children: ReactNode }) {
       togglePanel: tourUiController.toggleActivePanel,
       setPanel: tourUiController.setActivePanel,
     }),
-    [activePanel],
-  );
+    [activePanel]
+  )
 
   return (
     <SidePanelContext.Provider value={value}>
       {children}
     </SidePanelContext.Provider>
-  );
+  )
 }
 
 export function useSidePanel() {
-  const ctx = useContext(SidePanelContext);
+  const ctx = useContext(SidePanelContext)
   if (!ctx) {
-    throw new Error("useSidePanel must be used within a SidePanelProvider");
+    throw new Error('useSidePanel must be used within a SidePanelProvider')
   }
-  return ctx;
+  return ctx
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { act, render, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getBrowserAdapter } from '../browserAdapter.client'
@@ -149,6 +149,34 @@ describe('GoogleAuthProvider implicit redirect flow', () => {
       expect(document.scripts.length).toBe(scripts)
     }
   )
+
+  it('makes a stored access token available to children on mount', async () => {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        token: 'test-access-token',
+        expiresAt: Date.now() + 30 * 60 * 1000,
+      })
+    )
+    const onToken = vi.fn()
+
+    function RequestTokenOnMount() {
+      const { ensureAccessToken } = useGoogleAuth()
+      useLayoutEffect(() => {
+        onToken(ensureAccessToken({ interactive: false }))
+      }, [ensureAccessToken])
+      return null
+    }
+
+    render(
+      <GoogleAuthProvider>
+        <RequestTokenOnMount />
+      </GoogleAuthProvider>
+    )
+
+    expect(onToken).toHaveBeenCalled()
+    await expect(onToken.mock.calls[0][0]).resolves.toBe('test-access-token')
+  })
 
   it('starts implicit redirect flow when authFlow=implicit and authUxMode=redirect', async () => {
     googleClientManager.setOAuthClient({

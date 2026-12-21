@@ -4,7 +4,11 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { driveLinkCoordinator } from '../../lib/driveLinkCoordinator'
 import { getNotebookDataController } from '../../lib/notebookDataController'
 import { appState } from '../../lib/runtime/AppState'
-import { normalizeNotebookReferenceUri } from '../../lib/shareLinks'
+import { openLinkedNotebookPage } from '../../lib/openLinkedNotebookPage'
+import {
+  normalizeNotebookReferenceUri,
+  parsePastedNotebookReference,
+} from '../../lib/shareLinks'
 import {
   driveFileUrl,
   isDriveItemUri,
@@ -19,9 +23,12 @@ import {
 } from '../../lib/explorerNotebookSearch'
 
 async function openLink(text: string) {
-  const uri = normalizeNotebookReferenceUri(text)
+  const { notebookUri: uri, pageId } = parsePastedNotebookReference(text)
   if (uri.startsWith('local://file/') || uri.startsWith('fs://')) {
-    await appState.openNotebook(uri)
+    if (pageId) {
+      const localUri = await appState.loadNotebook(uri)
+      openLinkedNotebookPage(localUri, pageId)
+    } else await appState.openNotebook(uri)
     return
   }
   if (isDriveItemUri(uri)) {
@@ -40,10 +47,11 @@ async function openLink(text: string) {
         const existing = openTabs.find((tab) => tab.uri === mirror?.id)
         if (existing) {
           await appState.focusNotebook(existing.uri)
+          openLinkedNotebookPage(existing.uri, pageId)
           return
         }
       }
-      await driveLinkCoordinator.enqueue(remoteUri)
+      await driveLinkCoordinator.enqueue(remoteUri, 'manual', { pageId })
       return
     }
   }

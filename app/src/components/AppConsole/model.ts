@@ -15,7 +15,11 @@ export type ConsoleCell = {
   outputs: parser_pb.CellOutput[];
 };
 
+export const CONSOLE_PAGE_SIZE = 50;
+
 export type PersistedConsoleSessionRow = {
+  /** Immutable prefix of a pre-tab console. Each tab owns its editable tail. */
+  legacyPrefix?: { sessionId: string; beforeIndex: number };
   id: string;
   createdAt: string;
   updatedAt: string;
@@ -112,6 +116,7 @@ export function appendRecoveryNote(
 export function coerceRestoredCells(
   rows: PersistedConsoleCellRow[],
   now: string,
+  olderPage = false,
 ): { cells: ConsoleCell[]; mutated: boolean } {
   let mutated = false;
   const sorted = [...rows].sort((left, right) => left.index - right.index);
@@ -146,13 +151,15 @@ export function coerceRestoredCells(
   });
 
   const draftCells = cells.filter((cell) => cell.status === "draft");
-  if (draftCells.length === 0) {
+  if (!olderPage && draftCells.length === 0) {
     mutated = true;
     const nextIndex = cells.length > 0 ? cells[cells.length - 1].index + 1 : 1;
     cells.push(createDraftCell(nextIndex));
-  } else if (draftCells.length > 1) {
+  } else if (draftCells.length > (olderPage ? 0 : 1)) {
     mutated = true;
-    const latestDraftId = draftCells[draftCells.length - 1].id;
+    // The editable draft belongs to the latest page. Never replace a live
+    // draft with an older one when the user requests more history.
+    const latestDraftId = olderPage ? undefined : draftCells[draftCells.length - 1].id;
     for (let i = 0; i < cells.length; i += 1) {
       if (cells[i].status === "draft" && cells[i].id !== latestDraftId) {
         cells[i] = {

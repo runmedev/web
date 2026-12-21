@@ -558,3 +558,123 @@ describe('appConfig OIDC Google shorthand', () => {
     expect(result.warnings).toEqual([])
   })
 })
+
+it('applies deployment feed defaults without overwriting a personal override or starting a reader', async () => {
+  const { applyAppConfig } = await import('./appConfig')
+  const { readFeedSettings } = await import('./agentFeed/controls')
+  const { CONFIG_KEY } = await import('./agentFeed/pubsub')
+  const config = {
+    topic:
+      'projects/olympus-executor-prod-449501/topics/olympus-executor-events',
+    subscription: 'projects/olympus-dev-449501/subscriptions/runme-${USER}',
+  }
+  localStorage.removeItem(CONFIG_KEY)
+  try {
+    expect(applyAppConfig({ feeds: config }, 'inline://feeds').feeds).toEqual(
+      config
+    )
+    expect(readFeedSettings()).toEqual(config)
+    expect(localStorage.getItem(CONFIG_KEY)).toBeNull()
+    const other = { topic: 'projects/other/topics/other', subscription: '' }
+    localStorage.setItem(CONFIG_KEY, JSON.stringify(other))
+    applyAppConfig({ feeds: config }, 'inline://feeds')
+    expect(readFeedSettings()).toEqual(other)
+  } finally {
+    localStorage.removeItem(CONFIG_KEY)
+    applyAppConfig({}, 'inline://clear')
+  }
+})
+
+describe('deployment notebook trust', () => {
+  const url = window.location.origin + '/configs/app-configs.yaml'
+  const rules =
+    'notebookTrust: {ownerDomains: [Example.org, example.org], folderIds: [team]}'
+  const serve = (body: string, source = url, redirected = false) => {
+    vi.stubGlobal('fetch', async () =>
+      Object.defineProperties(new Response(body), {
+        url: { value: source },
+        redirected: { value: redirected },
+      })
+    )
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('only trusts the direct startup response, even when a caller supplies its URL', async () => {
+    const config = await loadModules()
+    const { managedNotebookTrust } = await import('./sharedNotebookTrust')
+    serve(rules)
+    config.setAppConfigFromYaml(rules, url)
+    await config.setAppConfig(url)
+    await config.setAppConfig('https://other.example/config')
+    expect(managedNotebookTrust().folderIds).toEqual([])
+    serve(rules, url, true)
+    await config.maybeSetAppConfig()
+    expect(managedNotebookTrust().ownerDomains).toEqual([])
+    serve(rules, 'https://other.example/config')
+    await config.maybeSetAppConfig()
+    expect(managedNotebookTrust().folderIds).toEqual([])
+    serve(rules)
+    await config.maybeSetAppConfig()
+    config.setAppConfigFromYaml('notebookTrust: {folderIds: [injected]}', url)
+    expect(managedNotebookTrust()).toMatchObject({
+      folderIds: ['team'],
+      ownerDomains: ['example.org'],
+    })
+    serve('{}')
+    await config.maybeSetAppConfig()
+    expect(managedNotebookTrust()).toMatchObject({
+      folderIds: [],
+      ownerDomains: [],
+    })
+    serve(rules)
+    await config.maybeSetAppConfig()
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    await config.maybeSetAppConfig()
+    expect(managedNotebookTrust().folderIds).toEqual([])
+  })
+
+  it.each([
+    'false',
+    '[]',
+    'null',
+    '{ownerDomains: example.org}',
+    '{ownerDomains: [example.org, null]}',
+    '{folderIds: [team, 123]}',
+    '{folderIds: [team], ownerDomains: ["*.example.org"]}',
+    '{ownerDomains: [example.org], folderIds: [root]}',
+    '{ownerDomains: [example.org], folderIds: ["https://drive.google.com/drive/folders/x"]}',
+    '{folderIds: [team], ownerDomain: example.org}',
+  ])(
+    'rejects the whole block and preserves unrelated config for %s',
+    async (value) => {
+      const { maybeSetAppConfig } = await loadModules()
+      const { managedNotebookTrust } = await import('./sharedNotebookTrust')
+      serve('googleDrive: {clientID: client}\nnotebookTrust: ' + value)
+      const applied = await maybeSetAppConfig()
+      expect(applied?.googleOAuth?.clientId).toBe('client')
+      expect(applied?.warnings.length).toBeGreaterThan(0)
+      expect(managedNotebookTrust()).toMatchObject({
+        folderIds: [],
+        ownerDomains: [],
+      })
+    }
+  )
+
+  it('does not use deployment trust with a substituted Drive server', async () => {
+    const config = await loadModules()
+    const { managedNotebookTrust } = await import('./sharedNotebookTrust')
+    serve(rules)
+    await config.maybeSetAppConfig()
+    expect(managedNotebookTrust().folderIds).toEqual(['team'])
+    config.setAppConfigFromYaml(
+      'googleDrive: {baseUrl: "https://other.example"}'
+    )
+    expect(managedNotebookTrust()).toMatchObject({
+      folderIds: [],
+      ownerDomains: [],
+    })
+  })
+})

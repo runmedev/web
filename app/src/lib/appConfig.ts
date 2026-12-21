@@ -9,7 +9,10 @@ import type {
 import { OIDC_STORAGE_KEY, oidcConfigManager } from '../auth/oidcConfig'
 import { configureGoogleWorkloadIdentity } from '../auth/workloadIdentity'
 import { agentEndpointManager } from './agentEndpointManager'
+import { applyFeedDefaults } from './agentFeed/defaults'
+import type { FeedConfig } from './agentFeed/pubsub'
 import { getOidcCallbackUrl } from './appBase'
+import { loadDeploymentNotebookTrust } from './deploymentNotebookTrust'
 import {
   type ExternalServices,
   configureExternalServices,
@@ -87,6 +90,7 @@ export interface AgentRuntimeConfig {
 }
 
 export interface RuntimeAppConfig {
+  feeds?: FeedConfig
   externalServices: ExternalServices
   agent: AgentRuntimeConfig
   oidc: OidcRuntimeConfig
@@ -99,6 +103,7 @@ export type AppliedAppConfig = {
   googleOAuth?: GoogleOAuthClientConfig
   agentEndpoint?: string
   defaultRunnerEndpoint?: string
+  feeds?: FeedConfig
   warnings: string[]
 }
 
@@ -418,6 +423,27 @@ export class RuntimeAppConfigSchema {
       analytics: external?.analytics === true,
       remoteContent: external?.remoteContent === true,
     }
+    if (root.feeds !== undefined) {
+      const feeds = asRecord(root.feeds)
+      if (
+        !feeds ||
+        typeof feeds.topic !== 'string' ||
+        (feeds.subscription !== undefined &&
+          typeof feeds.subscription !== 'string') ||
+        (feeds.subscriptionProject !== undefined &&
+          typeof feeds.subscriptionProject !== 'string')
+      )
+        throw new Error(
+          'Expected feeds.topic and optional feeds.subscription and feeds.subscriptionProject resource names.'
+        )
+      parsed.feeds = {
+        topic: feeds.topic,
+        subscription: pickString(feeds, ['subscription']),
+        ...(feeds.subscriptionProject
+          ? { subscriptionProject: pickString(feeds, ['subscriptionProject']) }
+          : {}),
+      }
+    }
     const agent = asRecord(root.agent)
     const oidc = asRecord(root.oidc)
     const oidcGeneric = asRecord(oidc?.generic)
@@ -508,7 +534,12 @@ export class RuntimeAppConfigSchema {
                 authFlow: 'workload_identity' as const,
                 runnerName: pickString(drive, ['runnerName']),
                 ...(drive.provider !== undefined
-                  ? { provider: drive.provider as 'runner' | 'gke_metadata' }
+                  ? {
+                      provider: drive.provider as
+                        | 'runner'
+                        | 'gke_metadata'
+                        | 'desktop_external_account',
+                    }
                   : {}),
                 expectedServiceAccountEmail: pickString(drive, [
                   'expectedServiceAccountEmail',
@@ -557,6 +588,7 @@ export function applyAppConfig(
   const hasLocalDriveRuntimeBaseUrl = Boolean(getGoogleDriveBaseUrl())
 
   const parsed = RuntimeAppConfigSchema.fromUnknown(rawConfig)
+  applyFeedDefaults(parsed.feeds)
   configureExternalServices(parsed.externalServices)
   const hasOidcBlock = isRecord(rawConfig.oidc)
   const rawOidc = asRecord(rawConfig.oidc)
@@ -711,6 +743,7 @@ export function applyAppConfig(
 
   return {
     url,
+    ...(parsed.feeds ? { feeds: parsed.feeds } : {}),
     oidc,
     googleOAuth,
     agentEndpoint,
@@ -724,6 +757,12 @@ export async function setAppConfig(
   options?: AppConfigApplyOptions
 ): Promise<AppliedAppConfig> {
   const resolvedUrl = normalizeString(url) ?? getDefaultAppConfigUrl()
+  const response = await fetchAppConfig(resolvedUrl)
+  return setAppConfigFromYaml(await response.text(), resolvedUrl, options)
+}
+
+/** Fetch the raw response so startup can verify the actual config source. */
+async function fetchAppConfig(resolvedUrl: string) {
   const response = await fetch(resolvedUrl, {
     cache: 'no-store',
     signal: AbortSignal.timeout(5000),
@@ -733,8 +772,7 @@ export async function setAppConfig(
       `Failed to fetch app config (${response.status} ${response.statusText})`
     )
   }
-  const text = await response.text()
-  return setAppConfigFromYaml(text, resolvedUrl, options)
+  return response
 }
 
 export function setAppConfigFromYaml(
@@ -742,12 +780,16 @@ export function setAppConfigFromYaml(
   source = 'inline://app-config.yaml',
   options?: AppConfigApplyOptions
 ): AppliedAppConfig {
+  return applyAppConfig(parseAppConfig(yamlText), source, options)
+}
+
+/** Parse both startup and manually supplied YAML with identical validation. */
+function parseAppConfig(yamlText: string): unknown {
   const normalizedYaml = typeof yamlText === 'string' ? yamlText : ''
   if (!normalizedYaml.trim()) {
     throw new Error('App config YAML is empty')
   }
-  const parsed = YAML.parse(normalizedYaml) as unknown
-  return applyAppConfig(parsed, source, options)
+  return YAML.parse(normalizedYaml)
 }
 
 export function isLocalConfigPreferredOnLoad(): boolean {
@@ -786,6 +828,7 @@ export function enableAppConfigOverridesOnLoad(): boolean {
 }
 
 export async function maybeSetAppConfig(): Promise<AppliedAppConfig | null> {
+  loadDeploymentNotebookTrust(undefined)
   if (typeof window === 'undefined' || !window.localStorage) {
     return null
   }
@@ -799,9 +842,22 @@ export async function maybeSetAppConfig(): Promise<AppliedAppConfig | null> {
   })
 
   try {
-    const applied = await setAppConfig(undefined, {
-      preserveLocalConfiguration,
-    })
+    const url = getDefaultAppConfigUrl()
+    const response = await fetchAppConfig(url)
+    const config = parseAppConfig(await response.text())
+    const applied = applyAppConfig(config, url, { preserveLocalConfiguration })
+    // Only this startup fetch establishes provenance. The public config APIs
+    // accept caller-supplied URLs and source labels, including this exact URL.
+    if (!response.redirected && response.url === url && isRecord(config)) {
+      try {
+        loadDeploymentNotebookTrust(config.notebookTrust)
+      } catch (error) {
+        applied.warnings.push(String(error))
+        appLogger.warn('Ignoring invalid notebook trust defaults', {
+          attrs: { scope: 'config.app', error: String(error) },
+        })
+      }
+    }
     appLogger.info('App config loaded.', {
       attrs: {
         scope: 'config.app',

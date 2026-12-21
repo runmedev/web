@@ -704,12 +704,14 @@ function createNotebookUpdateError({
 
 export function createNotebooksApi({
   resolveNotebook,
+  describeMissingNotebook,
   listNotebooks,
   refreshNotebook,
   requestNotebookWriteAccess,
   gradeUpdate,
 }: {
   resolveNotebook: (target?: unknown) => NotebookDataLike | null
+  describeMissingNotebook?: (uri: string) => string | undefined
   listNotebooks?: () => NotebookDataLike[]
   refreshNotebook?: (uri: string) => Promise<unknown>
   requestNotebookWriteAccess?: (uri: string) => Promise<unknown>
@@ -724,7 +726,10 @@ export function createNotebooksApi({
     const uri = resolveNotebookTargetUri(target)
     const resolved = uri ? resolveNotebook(uri) : resolveNotebook()
     if (!resolved) {
-      throw new Error('No notebook found for the requested target.')
+      throw new Error(
+        (uri && describeMissingNotebook?.(uri)) ||
+          'No notebook found for the requested target.'
+      )
     }
     return resolved
   }

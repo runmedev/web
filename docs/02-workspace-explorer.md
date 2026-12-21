@@ -35,6 +35,20 @@ It can show:
 - copy a notebook share link,
 - list the Google Drive revisions of a Drive-backed notebook.
 
+## File visibility
+
+Explorer shows folders and `.runme` files by default. To show the other file
+types Explorer supports, right-click the Explorer heading or empty space, open
+**Options**, and clear **Show only .runme files**. The browser remembers your
+choice across reloads.
+
+The same setting is available in App Console and WebMCP Execute Code.
+
+```js
+await explorer.getShowOnlyRunmeFiles()
+await explorer.setShowOnlyRunmeFiles(false)
+```
+
 ## Canonical App Console entry points
 
 ```js

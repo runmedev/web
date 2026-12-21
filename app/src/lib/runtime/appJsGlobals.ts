@@ -49,9 +49,11 @@ import {
   moveDriveFileToTrash,
   saveNotebookAsDriveCopy,
   searchDriveFiles,
+  setDriveCollection,
   updateDriveFileBytes,
 } from '../driveTransfer'
 import { explorerSync } from '../explorerSync'
+import { getShowOnlyRunmeFiles, setShowOnlyRunmeFiles } from '../explorerOptions'
 import { googleClientManager } from '../googleClientManager'
 import {
   type EmbeddedImageSource,
@@ -74,6 +76,7 @@ import {
 } from '../markdownImport'
 import { createNotebookDiffRuntimeApi } from '../notebookDiff/runtime'
 import { detectNotebookFileFormat } from '../notebookFormat'
+import { openLinkedNotebookPage } from '../openLinkedNotebookPage'
 import { CELL_PAGE, notebookPages } from '../notebookPages'
 import {
   type OutputReferenceStore,
@@ -85,6 +88,7 @@ import {
   buildNotebookShareUrl,
   getNotebookShareTarget,
   normalizeNotebookReferenceUri,
+  parsePastedNotebookReference,
 } from '../shareLinks'
 import { createSuggestionGraderApi } from '../suggestionGraderRuntime'
 import { gradeNotebookUpdate } from '../suggestionGraderUpdate'
@@ -132,6 +136,7 @@ type WorkspaceApi = {
 }
 
 type NotebookReferenceInfo = {
+  pageId?: string
   input?: string
   uri: string
   localUri?: string
@@ -444,12 +449,13 @@ export function createAppJsGlobals({
     }
     return await appState.loadNotebook(uri)
   }
-  const focusNotebookForRuntime = async (uri: string) => {
+  const focusNotebookForRuntime = async (uri: string, pageId?: string) => {
     if (focusNotebook) {
       await focusNotebook(uri)
-      return
+    } else {
+      await appState.focusNotebook(uri)
     }
-    await appState.focusNotebook(uri)
+    openLinkedNotebookPage(uri, pageId)
   }
   const resolveLocalMirrorStore = () => {
     if (!appState.localNotebooks) {
@@ -478,9 +484,19 @@ export function createAppJsGlobals({
   }
 
   const runmeApi = createRunmeApi(runme, sendOutput)
+  const describeMissingNotebook = (uri: string) => {
+    const target = normalizeNotebookReferenceUri(uri)
+    if (!target || !isDriveItemUri(target)) return
+    const result = driveLinkCoordinator.getDiagnosticForFile(
+      parseDriveItem(target).id
+    )
+    if (result && result.status !== 'opened')
+      return `${result.code} (intent ${result.intentId}, stage ${result.stage}): ${result.message}`
+  }
   const notebooksApi = createNotebooksApi({
     resolveNotebook: resolveNotebook ?? (() => runme.getCurrentNotebook()),
     listNotebooks,
+    describeMissingNotebook,
     refreshNotebook,
     requestNotebookWriteAccess,
     gradeUpdate: (before, after) => gradeNotebookUpdate(before, after, signal),
@@ -701,7 +717,7 @@ export function createAppJsGlobals({
       return current.getUri()
     }
     if (typeof reference === 'string') {
-      return normalizeNotebookReferenceUri(reference)
+      return reference
     }
     if (
       typeof reference === 'object' &&
@@ -709,7 +725,7 @@ export function createAppJsGlobals({
       typeof reference.uri === 'string' &&
       reference.uri.trim()
     ) {
-      return normalizeNotebookReferenceUri(reference.uri)
+      return reference.uri
     }
     if (
       typeof reference === 'object' &&
@@ -718,9 +734,7 @@ export function createAppJsGlobals({
       typeof (reference.handle as { uri?: unknown }).uri === 'string' &&
       (reference.handle as { uri: string }).uri.trim()
     ) {
-      return normalizeNotebookReferenceUri(
-        (reference.handle as { uri: string }).uri
-      )
+      return (reference.handle as { uri: string }).uri
     }
     throw new Error(
       'Usage: notebooks.resolve(reference). Reference must be a local URI, Drive URL, Runme share URL, Markdown link, or notebook target.'
@@ -771,7 +785,7 @@ export function createAppJsGlobals({
       const record = await findLocalRecordForRemote(driveUri)
       if (!record) {
         throw new Error(
-          `Drive document ${driveUri} is not mirrored locally. Open it in Runme before using documents.get/update.`
+          describeMissingNotebook(driveUri) ?? `Drive document is not mirrored locally. Open it in Runme before using documents.get/update.`
         )
       }
       return {
@@ -900,7 +914,9 @@ export function createAppJsGlobals({
     reference?: unknown
   ): Promise<NotebookReferenceInfo> => {
     const input = typeof reference === 'string' ? reference : undefined
-    const parsedUri = resolveReferenceInput(reference)
+    const { notebookUri: parsedUri, pageId } = parsePastedNotebookReference(
+      resolveReferenceInput(reference)
+    )
     const driveUri = canonicalizeDriveUri(parsedUri)
     const uri = driveUri ?? parsedUri
     const localStore = appState.localNotebooks
@@ -939,14 +955,15 @@ export function createAppJsGlobals({
       title || deriveTitleFromUri(remoteUri ?? localUri ?? uri)
     return {
       input,
+      ...(pageId ? { pageId } : {}),
       uri,
       localUri,
       remoteUri,
       googleDriveUrl:
         remoteUri && isDriveItemUri(remoteUri) ? remoteUri : undefined,
       shareTarget,
-      shareUrl: buildNotebookShareUrl(shareTarget),
-      markdownLink: buildNotebookMarkdownLink(resolvedTitle, shareTarget),
+      shareUrl: buildNotebookShareUrl(shareTarget, pageId),
+      markdownLink: buildNotebookMarkdownLink(resolvedTitle, shareTarget, pageId),
       title: resolvedTitle,
       name: resolvedTitle,
       source:
@@ -965,10 +982,13 @@ export function createAppJsGlobals({
     options: { focus: boolean } = { focus: false }
   ) => {
     const info = await resolveNotebookReference(reference)
-    if (info.localUri?.startsWith('local://file/')) {
+    if (
+      info.localUri?.startsWith('local://file/') ||
+      info.localUri?.startsWith('fs://')
+    ) {
       const opened = await openNotebookForRuntime(info.localUri)
       if (options.focus) {
-        await focusNotebookForRuntime(opened)
+        await focusNotebookForRuntime(opened, info.pageId)
       }
       return {
         ...info,
@@ -978,24 +998,28 @@ export function createAppJsGlobals({
       }
     }
     if (info.remoteUri && isDriveItemUri(info.remoteUri)) {
-      await driveLinkCoordinator.enqueue(info.remoteUri, 'manual', {
-        focus: options.focus,
-      })
-      const imported = await resolveNotebookReference(info.remoteUri)
-      if (imported.localUri?.startsWith('local://file/')) {
-        if (options.focus) {
-          await focusNotebookForRuntime(imported.localUri)
+      const result = await driveLinkCoordinator.openWithStatus(
+        info.remoteUri,
+        'manual',
+        {
+          focus: options.focus,
+          ...(options.focus && info.pageId ? { pageId: info.pageId } : {}),
         }
-        return {
-          ...imported,
-          opened: imported.localUri,
-          ...(options.focus ? { focused: imported.localUri } : {}),
-        }
+      )
+      if (result.status !== 'opened') {
+        return { ...info, opened: null, ...result }
       }
+      if (!result.localUri?.startsWith('local://file/')) {
+        throw new Error('This Drive reference did not open a notebook file.')
+      }
+      const imported = await resolveNotebookReference(reference)
+      if (options.focus)
+        await focusNotebookForRuntime(result.localUri, info.pageId)
       return {
-        ...info,
-        opened: info.remoteUri,
-        status: 'queued_drive_link_coordination',
+        ...imported,
+        ...result,
+        opened: result.localUri,
+        ...(options.focus ? { focused: result.localUri } : {}),
       }
     }
     throw new Error(
@@ -1010,7 +1034,7 @@ export function createAppJsGlobals({
         `Unable to focus notebook reference ${info.uri}. Call notebooks.open(reference) first and wait for any Drive import to finish.`
       )
     }
-    await focusNotebookForRuntime(info.localUri)
+    await focusNotebookForRuntime(info.localUri, info.pageId)
     return {
       ...info,
       focused: info.localUri,
@@ -1146,7 +1170,7 @@ export function createAppJsGlobals({
         return 'notebooks.show(reference?): Promise<NotebookReferenceInfo & { opened | focused | status }>. Compatibility helper that opens and focuses a notebook. Prefer notebooks.open(reference), then notebooks.focus(reference) only when the user wants visible focus to change.'
       }
       if (topic === 'open') {
-        return 'notebooks.open(reference?): Promise<NotebookReferenceInfo & { opened | status }>. Opens or imports a notebook without changing the visible notebook focus.'
+        return 'notebooks.open(reference?): Promise<NotebookReferenceInfo & { opened | status }>. Opens without changing focus. A blocked Drive import returns opened: null, status, code, stage, message, and intentId; do not read until opened is a local URI.'
       }
       if (topic === 'focus') {
         return 'notebooks.focus(reference?): Promise<NotebookReferenceInfo & { focused }>. Focuses an already-open notebook without loading it. Call notebooks.open(reference) first.'
@@ -1941,6 +1965,8 @@ export function createAppJsGlobals({
       return message
     },
     explorer: {
+      getShowOnlyRunmeFiles,
+      setShowOnlyRunmeFiles,
       sync: () => explorerSync.sync(),
       addFolder: (path?: string) => {
         if (path) {
@@ -2029,6 +2055,8 @@ export function createAppJsGlobals({
           'explorer.renameFolder(uri,name) - Rename a workspace folder programmatically',
           'explorer.listFolders()          - List all workspace folders',
           'explorer.sync()                 - Sync mounted and expanded folder listings',
+          'explorer.getShowOnlyRunmeFiles() - Read the saved .runme-only Explorer preference',
+          'explorer.setShowOnlyRunmeFiles(enabled) - Set and save the Explorer file filter',
           'explorer.help()                 - Show this help',
         ].join('\n')
       },
@@ -2107,6 +2135,7 @@ export function createAppJsGlobals({
         emitLine(sendOutput, `Found ${result.files.length} Drive item(s)`)
         return result
       },
+      setCollection: setDriveCollection,
       create: async (folder: string, name: string) => {
         const id = await createDriveFile(folder, name)
         emitLine(sendOutput, `Created Drive file ${id}`)
@@ -2221,6 +2250,7 @@ export function createAppJsGlobals({
         return [
           'drive.list(folder)            - List Drive items in a folder',
           'drive.search(request)         - Run a Google Drive files.list request with native q/list parameters',
+          'drive.setCollection(fileIdOrUri, labelOrNull) - Set or clear the collection label on a Drive report',
           'drive.authorize(options?)      - Start a fresh Google Drive OAuth flow; options: { mode?, prompt? }',
           'drive.refreshAuth(options?)    - Alias for drive.authorize(options?)',
           'drive.create(folder, name)     - Create a Drive file in folder; returns file id',

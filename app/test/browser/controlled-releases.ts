@@ -1,7 +1,8 @@
-import { notebookDestination } from './mounted-folder-fixture.js'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { type Page, chromium } from 'playwright-core'
+
+import { notebookDestination } from './mounted-folder-fixture.js'
 
 const base = process.env.RUNME_TEST_URL ?? 'http://127.0.0.1:5199'
 const output = 'test/browser/test-output/controlled-releases'
@@ -211,7 +212,8 @@ async function main() {
         const health = await stalled.evaluate(() => {
           const runtime = (window as any).runmeRelease
           const trace = JSON.parse(
-            document.getElementById('runme-startup-diagnostics-log')!.textContent!
+            document.getElementById('runme-startup-diagnostics-log')!
+              .textContent!
           )
           return {
             prepare: typeof runtime.prepare,
@@ -982,9 +984,16 @@ async function main() {
       .click()
     await waitControl(one, (s) => s.candidate?.releaseId === a)
     assert.equal(await active(one), a)
-    await one
-      .getByRole('button', { name: 'Follow latest', exact: true })
-      .click()
+    // The independently updated launcher exposes this even to historical app bundles.
+    const staged = await one.evaluate(async () =>
+      JSON.parse(
+        await (window as any).__releaseTools
+          .get('FollowLatestRelease')
+          .execute({})
+      )
+    )
+    assert.equal(staged.candidate, expected.b)
+    assert.equal(staged.running, a)
     await waitControl(
       one,
       (s) =>

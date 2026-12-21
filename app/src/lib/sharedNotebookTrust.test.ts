@@ -137,3 +137,108 @@ describe('evaluateSharedNotebookTrust', () => {
     ).toBe(false)
   })
 })
+
+it('does not turn an operator grant into permanent document trust', () => {
+  const doc = preflight({ owners: [], driveId: 'drive-A' })
+  const principal = 'agent@project.iam.gserviceaccount.com'
+  const legacy = rememberSharedNotebookTrust(doc, principal, 'trusted_drive')
+  expect(loadSharedNotebookTrustRecords()).not.toContainEqual(legacy)
+  expect(
+    evaluateSharedNotebookTrust({
+      preflight: doc,
+      effectivePrincipal: principal,
+      records: [legacy],
+      trustedDriveIds: [],
+    }).trusted
+  ).toBe(false)
+})
+it('requires exact file and owner metadata for a My Drive pin, not a sharing user, folder or domain', () => {
+  const managedPolicy = {
+    sharedDriveIds: [],
+    myDriveNotebooks: [{ fileId: 'file-1', ownerEmail: 'owner@acme.example' }],
+  }
+  const decide = (
+    doc: SharedNotebookPreflight,
+    principal: string | null = 'agent@p.iam.gserviceaccount.com'
+  ) =>
+    evaluateSharedNotebookTrust({
+      preflight: doc,
+      effectivePrincipal: principal,
+      records: [],
+      managedPolicy,
+    })
+  expect(decide(preflight()).basis).toBe('pinned_my_drive_document')
+  for (const doc of [
+    preflight({ fileId: 'file-2' }),
+    preflight({ driveId: 'other-drive' }),
+    preflight({
+      owners: [],
+      sharingUser: { emailAddress: 'owner@acme.example' },
+    }),
+    preflight({ owners: [{ emailAddress: 'other@acme.example' }] }),
+  ])
+    expect(decide(doc).trusted).toBe(false)
+  expect(decide(preflight(), null).trusted).toBe(false)
+})
+
+it('trusts exact verified owners, domains and folder ancestors, without persisting revocable grants', () => {
+  const rules = {
+    sharedDriveIds: [],
+    folderIds: ['folder1'],
+    ownerEmails: ['person@other.example'],
+    ownerDomains: ['allowed.example'],
+    myDriveNotebooks: [],
+  }
+  const decide = (
+    opts: Partial<SharedNotebookPreflight>,
+    managedPolicy = rules
+  ) =>
+    evaluateSharedNotebookTrust({
+      preflight: preflight(opts),
+      effectivePrincipal: 'agent@p.iam.gserviceaccount.com',
+      managedPolicy,
+      records: [],
+    })
+  for (const [emailAddress, basis] of [
+    ['person@other.example', 'trusted_owner'],
+    ['ANOTHER@ALLOWED.EXAMPLE', 'trusted_owner_domain'],
+  ]) {
+    expect(decide({ owners: [{ emailAddress }] }).basis).toBe(basis)
+  }
+  for (const emailAddress of [
+    'u@notallowed.example',
+    'u@sub.allowed.example',
+    'u@allowed.example.evil',
+    'else@other.example',
+  ])
+    expect(decide({ owners: [{ emailAddress }] }).trusted).toBe(false)
+  expect(
+    decide({ owners: [], sharingUser: { emailAddress: 'u@allowed.example' } })
+      .trusted
+  ).toBe(false)
+  expect(
+    decide({
+      driveId: 'other-drive',
+      owners: [{ emailAddress: 'u@allowed.example' }],
+    }).trusted
+  ).toBe(false)
+  expect(
+    decide({ owners: [], ancestorFolderIds: ['child', 'folder1'] }).basis
+  ).toBe('trusted_folder')
+  expect(decide({ owners: [], driveId: 'folder1' }).basis).toBe(
+    'trusted_folder'
+  )
+  const doc = preflight({ ancestorFolderIds: ['folder1'], owners: [] })
+  const record = rememberSharedNotebookTrust(
+    doc,
+    'viewer@unrelated.example',
+    'trusted_folder'
+  )
+  expect(
+    evaluateSharedNotebookTrust({
+      preflight: doc,
+      effectivePrincipal: 'viewer@unrelated.example',
+      records: [record],
+    }).trusted
+  ).toBe(false)
+})

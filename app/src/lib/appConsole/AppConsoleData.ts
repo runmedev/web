@@ -1,5 +1,7 @@
 import {
+  CONSOLE_PAGE_SIZE,
   type ConsoleCell,
+  type PersistedConsoleSessionRow,
   coerceRestoredCells,
   createDraftCell,
   createResultOutput,
@@ -24,6 +26,9 @@ export type AppConsoleSnapshot = {
   hydrated: boolean;
   loadError: string | null;
   cells: ConsoleCell[];
+  hasOlder: boolean;
+  loadingOlder: boolean;
+  olderError?: string;
 };
 
 export type AppConsoleExecutionHandle = {
@@ -52,7 +57,11 @@ export class AppConsoleData {
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private hydratePromise: Promise<void> | null = null;
   private historyUpdates: Promise<void> = Promise.resolve();
-  private persistenceEnabled = true;
+  private session?: PersistedConsoleSessionRow;
+  private readonly dirty = new Map<string, ConsoleCell>();
+  // The first index in the contiguous page. Older live commands can remain
+  // pinned in memory without preventing paging of the rows between them.
+  private pageStart = 1;
   private hydrationController: AbortController | null = null;
   private persistChain: Promise<void> = Promise.resolve();
   private releaseFrozen = false;
@@ -61,6 +70,8 @@ export class AppConsoleData {
     hydrated: false,
     loadError: null,
     cells: [createDraftCell(1)],
+    hasOlder: false,
+    loadingOlder: false,
   };
 
   constructor(options?: {
@@ -73,6 +84,11 @@ export class AppConsoleData {
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
+    // If an operation started while hidden, show its accumulated text now.
+    if (this.listeners.size === 1) {
+      for (const [id, buffers] of this.outputBuffers)
+        this.showOutput(id, buffers);
+    }
     return () => {
       this.listeners.delete(listener);
     };
@@ -128,6 +144,55 @@ export class AppConsoleData {
     return this.hydratePromise;
   }
 
+  /** The background recorder restores only the tail. Fill the first visible
+   * page if the console is opened after recording has started. */
+  async showHistory(): Promise<void> {
+    await this.hydrate();
+    if (
+      this.listeners.size &&
+      this.snapshotCache.cells.length < CONSOLE_PAGE_SIZE
+    ) {
+      await this.loadOlder(CONSOLE_PAGE_SIZE - this.snapshotCache.cells.length);
+    }
+  }
+
+  /** Older rows are read-only. Merge into the latest snapshot because output
+   * and edits can arrive while this page is loading. */
+  async loadOlder(limit = CONSOLE_PAGE_SIZE): Promise<void> {
+    const { hasOlder, loadingOlder } = this.snapshotCache;
+    if (!this.session || !hasOlder || loadingOlder) return;
+    this.replaceSnapshot({
+      ...this.snapshotCache,
+      loadingOlder: true,
+      olderError: undefined,
+    });
+    try {
+      const rows = await this.storage.loadOlderCells(
+        this.session,
+        this.pageStart,
+        limit
+      );
+      const older = coerceRestoredCells(rows, new Date().toISOString(), true);
+      // Never replace a pinned live command with its stored projection,
+      // which would misreport an in-progress execution as interrupted.
+      const merged = new Map(older.cells.map((cell) => [cell.id, cell]));
+      for (const cell of this.snapshotCache.cells) merged.set(cell.id, cell);
+      this.pageStart = rows[0]?.index ?? this.pageStart;
+      this.replaceSnapshot({
+        ...this.snapshotCache,
+        loadingOlder: false,
+        hasOlder: rows.length === limit && this.pageStart > 1,
+        cells: Array.from(merged.values()).sort((a, b) => a.index - b.index),
+      });
+    } catch {
+      this.replaceSnapshot({
+        ...this.snapshotCache,
+        loadingOlder: false,
+        olderError: "Could not load earlier console history. Try again.",
+      });
+    }
+  }
+
   setDraftSource(source: string): void {
     if (
       !this.snapshotCache.hydrated &&
@@ -139,7 +204,10 @@ export class AppConsoleData {
     this.updateCells((cells) => {
       const draftIndex = this.findDraftIndex(cells);
       if (draftIndex < 0) {
-        return [...cells, createDraftCell(cells.length + 1, source)];
+        return [
+          ...cells,
+          createDraftCell((cells.at(-1)?.index ?? 0) + 1, source),
+        ];
       }
 
       const draft = cells[draftIndex];
@@ -221,19 +289,16 @@ export class AppConsoleData {
       stderr: "",
     });
 
+    // Keep absolute persisted indexes across pages. Inserting a command
+    // before the draft changes only those two rows.
     this.updateCells((cells) => {
-      const draftIndex = this.findDraftIndex(cells);
-      if (draftIndex < 0) {
-        return this.reindexCells([
-          ...cells,
-          runningCell,
-          createDraftCell(cells.length + 2),
-        ]);
-      }
-
-      const next = [...cells];
-      next.splice(draftIndex, 0, runningCell);
-      return this.reindexCells(next);
+      const draft = this.getCurrentDraftCell();
+      const index = draft?.index ?? (cells.at(-1)?.index ?? 0) + 1;
+      return [
+        ...(draft ? cells.slice(0, -1) : cells),
+        { ...runningCell, index },
+        draft ? { ...draft, index: index + 1 } : createDraftCell(index + 1),
+      ];
     });
 
     return {
@@ -328,17 +393,17 @@ export class AppConsoleData {
    * restores before new output is inserted; failed history uses the live model.
    * Reload preparation drains this queue so accepted output is not discarded. */
   queueHistoryUpdate(update: () => void): void {
-    this.historyUpdates = this.historyUpdates
-      .then(() => this.hydrate())
-      .then(update)
-      .catch((error) => {
-        appLogger.error("Failed to record App Console update", {
-          attrs: {
-            scope: "app_console.history",
-            errorName: error instanceof Error ? error.name : "unknown",
-          },
-        });
+    if (!this.snapshotCache.hydrated) {
+      this.historyUpdates = this.historyUpdates.then(() => this.hydrate());
+    }
+    this.historyUpdates = this.historyUpdates.then(update).catch((error) => {
+      appLogger.error("Failed to record App Console update", {
+        attrs: {
+          scope: "app_console.history",
+          errorName: error instanceof Error ? error.name : "unknown",
+        },
       });
+    });
   }
 
   /** History must never gate execution. Preserve the live draft and detach from
@@ -349,7 +414,7 @@ export class AppConsoleData {
 
   private useTemporaryHistory(): void {
     this.hydrationController?.abort();
-    this.persistenceEnabled = false;
+    this.session = undefined;
     if (this.persistTimer) clearTimeout(this.persistTimer);
     this.persistTimer = null;
     this.replaceSnapshot({
@@ -385,7 +450,8 @@ export class AppConsoleData {
 
   private async restoreHistory(signal: AbortSignal): Promise<void> {
     const now = new Date().toISOString();
-    const restored = await this.storage.loadLatestSession(signal);
+    const limit = this.listeners.size ? CONSOLE_PAGE_SIZE : 1;
+    const restored = await this.storage.loadLatestSession(signal, limit);
     signal.throwIfAborted();
     if (!restored) {
       const session = await this.storage.createSession(now, signal);
@@ -393,7 +459,9 @@ export class AppConsoleData {
       const nextCells = this.ensureTrailingDraft(this.snapshotCache.cells);
       await this.persistRows(nextCells, session.id, now, signal);
       signal.throwIfAborted();
+      this.session = session;
       this.replaceSnapshot({
+        ...this.snapshotCache,
         sessionId: session.id,
         hydrated: true,
         loadError: null,
@@ -403,15 +471,18 @@ export class AppConsoleData {
     }
 
     const recovered = coerceRestoredCells(restored.cells, now);
-    // Recovery is an in-memory projection. Save it with the next user edit,
-    // rather than making opening history depend on a repair write.
+    // Project recovery in memory. Reading a page never rewrites history.
 
     signal.throwIfAborted();
+    this.session = restored.session;
+    this.pageStart = recovered.cells[0].index;
     this.replaceSnapshot({
+      ...this.snapshotCache,
       sessionId: restored.session.id,
       hydrated: true,
       loadError: null,
-      cells: this.reindexCells(recovered.cells),
+      cells: recovered.cells,
+      hasOlder: restored.cells.length === limit && this.pageStart > 1,
     });
   }
 
@@ -424,31 +495,21 @@ export class AppConsoleData {
       return;
     }
 
-    const current = this.outputBuffers.get(cellId) ?? {
-      stdout: "",
-      stderr: "",
-    };
-    const nextBuffers: OutputBuffers =
-      kind === "stdout"
-        ? {
-            stdout: `${current.stdout}${chunk}`,
-            stderr: current.stderr,
-          }
-        : {
-            stdout: current.stdout,
-            stderr: `${current.stderr}${chunk}`,
-          };
+    const buffers = this.outputBuffers.get(cellId);
+    if (!buffers) return;
+    buffers[kind] += chunk;
+    // Recording while hidden needs no render snapshots or per-chunk encoding.
+    // Completion saves the final accumulated text even without a subscriber.
+    if (this.listeners.size) this.showOutput(cellId, buffers);
+  }
 
-    this.outputBuffers.set(cellId, nextBuffers);
+  private showOutput(cellId: string, buffers: OutputBuffers): void {
     this.updateCells((cells) =>
       cells.map((cell) =>
         cell.id === cellId
           ? {
               ...cell,
-              outputs: createStdTextOutputs(
-                nextBuffers.stdout,
-                nextBuffers.stderr
-              ),
+              outputs: createStdTextOutputs(buffers.stdout, buffers.stderr),
             }
           : cell
       )
@@ -465,48 +526,25 @@ export class AppConsoleData {
     return cells.findIndex((cell) => cell.status === "draft");
   }
 
-  private reindexCells(cells: ConsoleCell[]): ConsoleCell[] {
-    return cells.map((cell, index) => ({
-      ...cell,
-      index: index + 1,
-    }));
-  }
-
   private ensureTrailingDraft(cells: ConsoleCell[]): ConsoleCell[] {
-    const draftIndex = this.findDraftIndex(cells);
-    if (draftIndex >= 0) {
-      const ordered = this.reindexCells(cells);
-      const draft = ordered[draftIndex];
-      if (draftIndex === ordered.length - 1) {
-        return ordered;
-      }
-
-      const next = [...ordered];
-      next.splice(draftIndex, 1);
-      next.push(draft);
-      return this.reindexCells(next);
-    }
-
-    return this.reindexCells([...cells, createDraftCell(cells.length + 1)]);
+    const last = cells.at(-1);
+    if (last?.status === "draft") return cells;
+    return [...cells, createDraftCell((last?.index ?? 0) + 1)];
   }
 
-  private updateCells(
-    updater: (cells: ConsoleCell[]) => ConsoleCell[],
-    options?: { persist?: boolean }
-  ): void {
-    const nextCells = updater(this.snapshotCache.cells);
-    if (nextCells === this.snapshotCache.cells) {
-      return;
-    }
-
-    this.replaceSnapshot({
-      ...this.snapshotCache,
-      cells: nextCells,
-    });
-
-    if (options?.persist !== false) {
+  /** Edits replace cells in place or append to the tail. Loading an older page
+   * bypasses this method so read-only rows never become dirty. */
+  private updateCells(updater: (cells: ConsoleCell[]) => ConsoleCell[]): void {
+    const previous = this.snapshotCache.cells;
+    const cells = updater(previous);
+    if (cells === previous) return;
+    if (this.session) {
+      cells.forEach((cell, i) => {
+        if (cell !== previous[i]) this.dirty.set(cell.id, cell);
+      });
       this.schedulePersist();
     }
+    this.replaceSnapshot({ ...this.snapshotCache, cells });
   }
 
   private replaceSnapshot(next: AppConsoleSnapshot): void {
@@ -525,17 +563,18 @@ export class AppConsoleData {
   }
 
   private schedulePersist(): void {
-    if (!this.persistenceEnabled || !this.snapshotCache.sessionId) {
-      return;
-    }
-    if (this.persistTimer) {
-      clearTimeout(this.persistTimer);
-    }
+    // Coalesce bursts without indefinitely deferring writes during a stream.
+    if (this.persistTimer) return;
 
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null;
       void this.persist().catch((error) => {
-        console.error("Failed to persist App Console state", error);
+        appLogger.warn("Failed to persist App Console state", {
+          attrs: {
+            scope: "app_console.history",
+            errorName: error instanceof Error ? error.name : "unknown",
+          },
+        });
       });
     }, this.persistDelayMs);
   }
@@ -547,8 +586,7 @@ export class AppConsoleData {
     // A timed-out reload must not freeze the console when hydration resolves late.
     signal?.throwIfAborted();
     if (!this.snapshotCache.hydrated) return;
-    if (!this.persistenceEnabled)
-      throw new Error("App Console drafts cannot be saved");
+    if (!this.session) throw new Error("App Console drafts cannot be saved");
     if (this.snapshotCache.cells.some((cell) => cell.status === "running"))
       throw new Error("App Console is running");
     if (this.persistTimer) clearTimeout(this.persistTimer);
@@ -569,14 +607,48 @@ export class AppConsoleData {
 
   private persist(): Promise<void> {
     const sessionId = this.snapshotCache.sessionId;
-    if (!this.persistenceEnabled || !sessionId) {
-      return Promise.resolve();
-    }
-    const cells = this.snapshotCache.cells;
+    if (!sessionId) return Promise.resolve();
     this.persistChain = this.persistChain
       .catch(() => {})
-      .then(() => this.persistRows(cells, sessionId, new Date().toISOString()));
+      .then(async () => {
+        const pending = Array.from(this.dirty.values());
+        if (!pending.length) return;
+        // Write each moved draft before or alongside the command that takes
+        // its old index, even if a later batch fails or the tab closes.
+        pending.sort((a, b) => b.index - a.index);
+        await this.persistRows(pending, sessionId, new Date().toISOString());
+        // A newer edit may have arrived during the save. Only clear the exact
+        // snapshots we committed. A failed write leaves them dirty for retry.
+        for (const cell of pending) {
+          if (this.dirty.get(cell.id) === cell) this.dirty.delete(cell.id);
+        }
+        this.trimHiddenHistory();
+      });
     return this.persistChain;
+  }
+
+  /** A long-lived headless agent needs only the tail in memory. Keep unsaved
+   * and active rows until the next successful save. */
+  private trimHiddenHistory(): void {
+    const { cells, loadingOlder } = this.snapshotCache;
+    if (
+      this.listeners.size ||
+      loadingOlder ||
+      cells.length <= CONSOLE_PAGE_SIZE
+    )
+      return;
+    const tail = cells.length - CONSOLE_PAGE_SIZE;
+    const keep = cells.filter(
+      (cell, i) =>
+        i >= tail || cell.status === "running" || this.dirty.has(cell.id)
+    );
+    if (keep.length === cells.length) return;
+    this.pageStart = cells[tail].index;
+    this.replaceSnapshot({
+      ...this.snapshotCache,
+      cells: keep,
+      hasOlder: true,
+    });
   }
 
   private async persistRows(
@@ -585,14 +657,16 @@ export class AppConsoleData {
     updatedAt: string,
     signal?: AbortSignal
   ): Promise<void> {
-    await this.storage.saveCells(
-      cells.map((cell) => ({
-        ...cell,
-        sessionId,
-        updatedAt,
-      })),
-      signal
-    );
+    for (let start = 0; start < cells.length; start += CONSOLE_PAGE_SIZE) {
+      await this.storage.saveCells(
+        cells.slice(start, start + CONSOLE_PAGE_SIZE).map((cell) => ({
+          ...cell,
+          sessionId,
+          updatedAt,
+        })),
+        signal
+      );
+    }
     signal?.throwIfAborted();
     await this.storage.touchSession(sessionId, updatedAt, signal);
   }

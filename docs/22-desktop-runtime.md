@@ -228,6 +228,43 @@ folders, or Shared Drive with the selected GSA. OAuth scopes and IAM permissions
 do not grant Drive file access. Use a Shared Drive for creating notebooks because
 service accounts cannot own My Drive files.
 
+## Google Drive from Azure with workload identity federation
+
+Enable Microsoft Entra Workload ID for the pod. The Azure webhook supplies
+`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_FEDERATED_TOKEN_FILE` to
+the Electron container. The file contains a rotating Kubernetes assertion
+for Azure token exchange. Keep it out of the renderer configuration.
+
+Configure a Google workload identity provider to trust the Entra issuer and
+the Azure management token audience. Restrict the provider to the intended
+identity and grant that principal `roles/iam.workloadIdentityUser` on the
+target Google service account. Share the Drive folder with that account.
+
+Set these variables for the Electron process, replacing the sample values.
+The audience identifies the Google provider.
+
+```sh
+export RUNME_GOOGLE_WORKLOAD_AUDIENCE=//iam.googleapis.com/projects/123456/locations/global/workloadIdentityPools/pool/providers/provider
+export RUNME_GOOGLE_SERVICE_ACCOUNT=agent@example.iam.gserviceaccount.com
+export RUNME_GOOGLE_SCOPES=https://www.googleapis.com/auth/drive.readonly
+```
+
+Electron selects `desktop_external_account` automatically. If you supply
+`RUNME_APP_CONFIG`, set `googleDrive.authFlow` to `workload_identity`,
+`googleDrive.provider` to `desktop_external_account`, and specify the same
+`expectedServiceAccountEmail` and a subset of the allowed `scopes`.
+
+The main process uses Azure's WorkloadIdentityCredential to request a token
+for `https://management.azure.com/.default`. Google's IdentityPoolClient
+exchanges that Entra JWT at Google STS and requests a 15-minute Drive token
+from IAM Credentials. Only the scoped Drive token crosses the preload bridge.
+Both SDKs ship in Electron. This flow ignores `GOOGLE_APPLICATION_CREDENTIALS`
+and requires no external executable or service account key.
+
+An incomplete Azure configuration with Drive enabled fails closed. For GKE
+metadata authentication leave the Google workload audience and Azure
+federated token file unset.
+
 ## Package Linux for executor pods
 
 The packager downloads the target Electron distribution; it does not compile
@@ -271,3 +308,33 @@ restart, read/write a shared Drive notebook, refresh credentials after expiry,
 and check denied IAM/Drive permissions fail without interactive fallback.
 The local test suite covers policy, metadata acquisition, expiry, disconnect, transport,
 and registry parity; it cannot certify the pod's IAM, Drive ACLs, or sandbox.
+
+## Configure unattended notebook trust
+
+Pass repeatable flags to the existing sidecar entrypoint:
+
+```sh
+start-headless.sh \
+  --trusted-shared-drive=SHARED_DRIVE_ID_1 \
+  --trusted-folder=FOLDER_ID \
+  --trusted-owner=developer@example.net \
+  --trusted-owner-domain=example.org \
+  --trusted-my-drive-notebook=FILE_ID:developer@example.org
+```
+
+Use the exact Drive ID, not a folder ID, URL or display name. A Shared Drive
+grant covers all notebooks on that drive. A folder rule covers its verified
+descendants (including a Shared Drive root); unresolved ancestry and shortcuts
+do not establish a match. Owner and domain rules compare the owner emails
+returned by Drive, not editors, sharing users or identities embedded in a
+notebook. Domain matching is case-insensitive and exact (no subdomains). Each
+rule is individually sufficient. If an owner email is hidden, it cannot match. For My Drive, pin both the exact file
+ID and owner email reported by Google; an absent or different owner does not
+match. The agent still needs working Drive credentials, file access, download
+permission and verifiable content version. No drives or files are trusted by
+default **through these flags**. Restart the sidecar to change managed grants.
+Removing a grant affects later imports; it does not delete local notebooks.
+
+When an open is blocked, search container stderr for the returned `intentId`.
+The JSON event identifies the import stage, code, file ID, and (if available)
+Shared Drive ID and HTTP status, not the notebook contents or Google error body.

@@ -1,9 +1,13 @@
+import { isAgentDocumentUri } from '../lib/agentFeed/conversations'
+import { tourUiController } from '../lib/tourUiController'
+import { openLinkedNotebookPage } from '../lib/openLinkedNotebookPage'
 import { useEffect } from 'react'
 import { useCurrentDoc } from '../contexts/CurrentDocContext'
 import { useNotebookContext } from '../contexts/NotebookContext'
 import { useNotebookStore } from '../contexts/NotebookStoreContext'
 import { useWorkspaceDocumentContext } from '../contexts/WorkspaceDocumentContext'
 import {
+  AGENT_FEED_DOCUMENT_URI,
   deriveWorkspaceDocumentTitle,
   isAppConsoleUri,
   isDocumentationDocumentUri,
@@ -24,6 +28,7 @@ function isNotebookDocParam(uri: string): boolean {
 function clearDocParam(): void {
   const nextUrl = new URL(window.location.href)
   nextUrl.searchParams.delete('doc')
+  nextUrl.searchParams.delete('page')
   window.history.replaceState(
     null,
     '',
@@ -47,7 +52,14 @@ export function CurrentDocInitializer() {
     if (!docParam) {
       return
     }
+    // Old feed links now reveal the directory without replacing the selected document.
+    if (docParam === AGENT_FEED_DOCUMENT_URI) {
+      tourUiController.setActivePanel('agent-feed')
+      clearDocParam()
+      return
+    }
     if (
+      isAgentDocumentUri(docParam) ||
       isRunnerStatusUri(docParam) ||
       isRunnerKernelsUri(docParam) ||
       isDriveSyncStatusUri(docParam) ||
@@ -95,6 +107,7 @@ export function CurrentDocInitializer() {
           })
           setCurrentDoc(result.localUri)
           clearDocParam()
+          openLinkedNotebookPage(result.localUri, params.get('page'))
         } catch (error) {
           console.error('Failed to open notebook from URL', error)
         }

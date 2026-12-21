@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   DocumentIcon,
   PlusIcon,
+  LinkIcon,
   EllipsisHorizontalIcon,
 } from '@heroicons/react/20/solid'
 import {
@@ -24,6 +25,7 @@ export function NotebookPageTree({
   data,
   open,
   headings,
+  copyLink,
 }: {
   pages: NotebookPage[]
   current?: string
@@ -32,6 +34,7 @@ export function NotebookPageTree({
     'setMetadataProperty' | 'setMetadataProperties'
   > | null
   open: (id: string, name: string) => void
+  copyLink?: (id: string) => void
   headings: (id?: string) => ReactNode
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -186,6 +189,18 @@ export function NotebookPageTree({
                   >
                     <DocumentIcon className="pointer-events-none h-4 w-4 shrink-0 text-nb-text-faint" />
                     <span className="truncate">{name}</span>
+                  </button>
+                )}
+                {id && (
+                  <button
+                    className="icon-btn h-7 w-7 shrink-0 text-nb-text-faint hover:text-nb-accent"
+                    type="button"
+                    disabled={!copyLink}
+                    aria-label={'Copy link to page ' + name}
+                    title="Copy link to page"
+                    onClick={() => copyLink?.(id)}
+                  >
+                    <LinkIcon className="h-4 w-4" />
                   </button>
                 )}
                 {data && (

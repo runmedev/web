@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { OperationHistoryWarning } from './OperationHistoryWarning'
 
 import {
   getDesktopToolContext,
@@ -87,38 +88,16 @@ import { appState } from '../../lib/runtime/AppState'
 import { runnerAuthTools } from '../../lib/runtime/runnerAuthTools'
 import { storageWorkerTools } from '../../lib/runtime/storageWorkerTools'
 
+import { browserModelContext } from '../../lib/runtime/browserModelContext'
+import { agentFeedTools } from '../../lib/agentFeed/tools'
+
 function getModelContext(
   waitForOperations: () => Promise<void>
 ): ModelContextLike | null {
   // Desktop uses the same handlers over IPC, independent of experimental browser APIs.
   const desktopContext = getDesktopToolContext(waitForOperations)
   if (desktopContext) return desktopContext
-  const documentModelContext =
-    typeof document === 'undefined'
-      ? undefined
-      : (
-          document as Document & {
-            modelContext?: Partial<ModelContextLike>
-          }
-        ).modelContext
-  if (typeof documentModelContext?.registerTool === 'function') {
-    return documentModelContext as ModelContextLike
-  }
-
-  // Compatibility fallback for implementations of the earlier WebMCP draft.
-  const navigatorModelContext =
-    typeof navigator === 'undefined'
-      ? undefined
-      : (
-          navigator as Navigator & {
-            modelContext?: Partial<ModelContextLike>
-          }
-        ).modelContext
-  if (typeof navigatorModelContext?.registerTool === 'function') {
-    return navigatorModelContext as ModelContextLike
-  }
-
-  return null
+  return browserModelContext()
 }
 
 function isDriveAuthorizationRequired(error: unknown): boolean {
@@ -194,6 +173,8 @@ export default function WebMcpToolRegistrationHost() {
     }
 
     try {
+      for (const tool of agentFeedTools())
+        registerTool(tool, { signal: registrationController.signal })
       for (const tool of storageWorkerTools())
         registerTool(tool, { signal: registrationController.signal })
       for (const tool of runnerAuthTools())
@@ -263,10 +244,8 @@ export default function WebMcpToolRegistrationHost() {
                   new DOMException('ExecuteCode was cancelled.', 'AbortError')
                 )
               }
-              // Restore history in the background; it must not gate acceptance
-              // or the operation's execution timeout. The model preserves live
-              // cells if history is still unavailable when execution starts.
-              void appConsoleData.hydrate()
+              // Only accepted operations queue console recording. The queue
+              // restores the draft independently of the execution deadline.
               const result = await codeOperationRegistry.start({
                 code,
                 ...(typeof input?.timeoutMs === 'number'
@@ -329,12 +308,14 @@ export default function WebMcpToolRegistrationHost() {
                   }),
               })
               if (signal?.aborted) {
-                acceptedOperationId ??= result.operationId
+                // A retry may return someone else’s live operation. Only the
+                // original onAccepted callback grants this request cancellation.
                 cancelAcceptedOperation()
                 await cancellationPromise
               }
               return JSON.stringify(result)
             } catch (error) {
+              if (!acceptedOperationId) throw error
               updateConsole(() => {
                 const execution = executionState.current
                 if (execution) {
@@ -577,6 +558,7 @@ export default function WebMcpToolRegistrationHost() {
             attrs: {
               scope: 'webmcp',
               toolNames: [
+                ...agentFeedTools().map((tool) => tool.name),
                 ...storageWorkerTools().map((tool) => tool.name),
                 EXECUTE_CODE_TOOL_NAME,
                 GET_EXECUTE_CODE_OPERATION_TOOL_NAME,
@@ -623,6 +605,7 @@ export default function WebMcpToolRegistrationHost() {
         attrs: {
           scope: 'webmcp',
           toolNames: [
+            ...agentFeedTools().map((tool) => tool.name),
             ...storageWorkerTools().map((tool) => tool.name),
             EXECUTE_CODE_TOOL_NAME,
             GET_EXECUTE_CODE_OPERATION_TOOL_NAME,
@@ -642,5 +625,5 @@ export default function WebMcpToolRegistrationHost() {
     }
   }, [appConsoleData, codeOperationRegistry])
 
-  return null
+  return <OperationHistoryWarning registry={codeOperationRegistry} />
 }

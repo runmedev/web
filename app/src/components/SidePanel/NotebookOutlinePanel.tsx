@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo } from 'react'
 
 import { LinkIcon } from '@heroicons/react/20/solid'
 import { useCurrentDoc } from '../../contexts/CurrentDocContext'
 import { useNotebookContext } from '../../contexts/NotebookContext'
-import { useNotebookStore } from '../../contexts/NotebookStoreContext'
+import { copyPageLink, useNotebookShareTarget } from '../notebookPageLink'
 import { appLogger } from '../../lib/logging/runtime'
 import {
   extractNotebookOutline,
@@ -58,7 +58,6 @@ export default function NotebookOutlinePanel() {
   const { getCurrentDoc, setCurrentDoc } = useCurrentDoc()
   const { useNotebookSnapshot, getNotebookData, useNotebookList } =
     useNotebookContext()
-  const { store } = useNotebookStore()
   const currentDocUri = getCurrentDoc()
   const { showDocument } = useWorkspaceDocumentContext()
   const view = parseNotebookPageUri(currentDocUri ?? '')
@@ -83,15 +82,7 @@ export default function NotebookOutlinePanel() {
     if (id) showDocument(uri, { title: name, afterUri: notebookUri })
     setCurrentDoc(uri)
   }
-  const [shareTarget, setShareTarget] = useState<{
-    notebookUri: string
-    targetUri: string | null
-  }>(() => ({
-    notebookUri,
-    targetUri: notebookUri || null,
-  }))
-  const shareTargetUri =
-    shareTarget.notebookUri === notebookUri ? shareTarget.targetUri : null
+  const shareTargetUri = useNotebookShareTarget(notebookUri)
   const entriesByPage = useMemo(() => {
     const result = new Map<string | undefined, NotebookOutlineEntry[]>()
     for (const cell of notebookSnapshot?.notebook.cells ?? []) {
@@ -102,36 +93,6 @@ export default function NotebookOutlinePanel() {
     }
     return result
   }, [notebookSnapshot, pages])
-
-  useEffect(() => {
-    const fallbackUri = notebookUri || null
-    if (!store || !notebookUri.startsWith('local://')) {
-      setShareTarget({ notebookUri, targetUri: fallbackUri })
-      return
-    }
-
-    let cancelled = false
-    setShareTarget({ notebookUri, targetUri: null })
-    void (async () => {
-      try {
-        const metadata = await store.getMetadata(notebookUri)
-        if (!cancelled) {
-          setShareTarget({
-            notebookUri,
-            targetUri: metadata?.remoteUri?.trim() || fallbackUri,
-          })
-        }
-      } catch {
-        if (!cancelled) {
-          setShareTarget({ notebookUri, targetUri: fallbackUri })
-        }
-      }
-    })()
-
-    return () => {
-      cancelled = true
-    }
-  }, [notebookUri, store])
 
   const navigateToEntry = useCallback(
     (entry: NotebookOutlineEntry) => {
@@ -195,6 +156,9 @@ export default function NotebookOutlinePanel() {
           pages={pages}
           current={current}
           data={data}
+          copyLink={
+            shareTargetUri ? (id) => copyPageLink(shareTargetUri, id) : undefined
+          }
           open={openPage}
           headings={(id) => (
             <ul className="space-y-0.5">

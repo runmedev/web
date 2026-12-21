@@ -1,10 +1,18 @@
-/// <reference types="vitest" />
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { clearGoogleDriveRuntime } from '../lib/googleDriveRuntime'
-import { DriveNotebookStore } from './drive'
+import { loadDeploymentNotebookTrust } from '../lib/deploymentNotebookTrust'
+import {
+  clearGoogleDriveRuntime,
+  setGoogleDriveBaseUrl,
+} from '../lib/googleDriveRuntime'
+import {
+  evaluateSharedNotebookTrust,
+  managedNotebookTrust,
+} from '../lib/sharedNotebookTrust'
+import { DriveNotebookStore, fetchSharedNotebookPreflight } from './drive'
 
 afterEach(() => {
+  loadDeploymentNotebookTrust(undefined)
   clearGoogleDriveRuntime()
   vi.restoreAllMocks()
 })
@@ -188,3 +196,49 @@ it('uses current tokens on the default production endpoint without loading any S
   expect(tokens).toEqual(['Bearer first', 'Bearer renewed'])
   expect(document.scripts.length).toBe(scriptCount)
 })
+
+it.each([true, false])(
+  'binds a deployment folder match to the original Drive API (Google = %s)',
+  async (google) => {
+    loadDeploymentNotebookTrust({ folderIds: ['reports'] })
+    const folders = managedNotebookTrust().folderIds
+    if (!google) setGoogleDriveBaseUrl('https://other.example')
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input))
+      expect(url.origin).toBe(
+        google ? 'https://www.googleapis.com' : 'https://other.example'
+      )
+      // Reset the runtime before returning metadata. A custom server cannot
+      // declare itself Google or gain trust from a subsequent settings change.
+      clearGoogleDriveRuntime()
+      const id = url.pathname.split('/').pop()
+      return Response.json(
+        id === 'child'
+          ? {
+              id,
+              mimeType: 'application/vnd.google-apps.folder',
+              parents: ['reports'],
+            }
+          : {
+              id,
+              parents: ['child'],
+              driveId: 'shared',
+              version: '7',
+              fromGoogleDriveApi: true,
+            }
+      )
+    })
+    const { preflight } = await fetchSharedNotebookPreflight(
+      'https://drive.google.com/file/d/file123/view',
+      async () => 'token',
+      folders
+    )
+    expect(preflight.ancestorFolderIds).toContain('reports')
+    expect(
+      evaluateSharedNotebookTrust({
+        preflight,
+        effectivePrincipal: 'reader@example.org',
+      }).trusted
+    ).toBe(google)
+  }
+)
