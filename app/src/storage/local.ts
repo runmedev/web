@@ -4068,11 +4068,11 @@ export class LocalNotebooks extends Dexie {
   }
 
   /** Keep healthy opens local; a missing OPFS file can be restored from Drive. */
-  async load(uri: string): Promise<parser_pb.Notebook> {
-    return this.withMissingOpfsRecovery(uri, () => this.loadInner(uri))
+  async load(uri: string, { strict = false } = {}): Promise<parser_pb.Notebook> {
+    return this.withMissingOpfsRecovery(uri, () => this.loadInner(uri, strict))
   }
 
-  private async loadInner(uri: string): Promise<parser_pb.Notebook> {
+  private async loadInner(uri: string, strict: boolean): Promise<parser_pb.Notebook> {
     await this.recoverLocalInitialization(uri)
     if (!uri.startsWith('local://file/')) {
       throw new Error(
@@ -4140,6 +4140,8 @@ export class LocalNotebooks extends Dexie {
       )
       return notebook
     } catch (error) {
+      // Explicit refresh must preserve the open model on a corrupt mirror.
+      if (strict) throw error
       console.error('Failed to parse notebook from local store', error)
       return create(parser_pb.NotebookSchema, { cells: [] })
     }

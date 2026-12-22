@@ -60,8 +60,12 @@ export function useCodeModeExecutor(options?: {
   mode?: CodeModeRunnerMode
 }): CodeModeExecutor {
   const mode = options?.mode ?? 'sandbox'
-  const { getNotebookData, requestWriteAccess, useNotebookList } =
-    useNotebookContext()
+  const {
+    getNotebookData,
+    refreshNotebook,
+    requestWriteAccess,
+    useNotebookList,
+  } = useNotebookContext()
   const { getCurrentDoc } = useCurrentDoc()
   const viewUri = getCurrentDoc()
   const currentDocUri =
@@ -105,6 +109,7 @@ export function useCodeModeExecutor(options?: {
       createCodeModeExecutor({
         mode,
         resolveNotebook: resolveCodeModeNotebook,
+        refreshNotebook,
         requestNotebookWriteAccess: requestWriteAccess,
         listNotebooks: () => {
           const uris = new Set<string>()
@@ -127,6 +132,6 @@ export function useCodeModeExecutor(options?: {
             )
         },
       }),
-    [mode, requestWriteAccess, resolveCodeModeNotebook]
+    [mode, refreshNotebook, requestWriteAccess, resolveCodeModeNotebook]
   )
 }

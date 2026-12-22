@@ -110,6 +110,7 @@ export function createCodeModeExecutor(options: {
   maxCodeBytes?: number
   resolveNotebook: (target?: unknown) => NotebookDataLike | null
   listNotebooks?: () => NotebookDataLike[]
+  refreshNotebook?: (uri: string) => Promise<void>
   requestNotebookWriteAccess?: (uri: string) => Promise<unknown>
 }): CodeModeExecutor {
   const mode = options.mode ?? 'sandbox'
@@ -160,6 +161,7 @@ export function createCodeModeExecutor(options: {
       const hostNotebooksApi = createHostNotebooksApi({
         resolveNotebook,
         listNotebooks,
+        refreshNotebook: options.refreshNotebook,
         requestNotebookWriteAccess: options.requestNotebookWriteAccess,
       })
       const notebookDiffApi = createNotebookDiffRuntimeApi({
@@ -208,6 +210,7 @@ export function createCodeModeExecutor(options: {
         },
         resolveNotebook,
         listNotebooks,
+        refreshNotebook: options.refreshNotebook,
         requestNotebookWriteAccess: options.requestNotebookWriteAccess,
         opfsApi,
         networkApi,

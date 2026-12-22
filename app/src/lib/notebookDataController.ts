@@ -1,6 +1,7 @@
 import { create } from '@bufbuild/protobuf'
 
 import { parser_pb } from '../contexts/CellContext'
+import { isDriveItemUri } from '../storage/drive'
 import type { LocalNotebooks } from '../storage/local'
 import { tabCheckpointUris } from '../storage/tabRecoveryCheckpoint'
 import {
@@ -520,18 +521,93 @@ export class NotebookDataController {
     return { localUri, entry: failedEntry }
   }
 
+  /** Explicit runtime refresh. Never flush a stale writable model over a newer mirror. */
+  async refreshNotebook(localUri: string): Promise<void> {
+    const entry = this.openNotebooks.find((item) => item.uri === localUri)
+    const data = this.getNotebookData(localUri)
+    const store = this.localNotebooks
+    if (!store || !data || entry?.state !== 'loaded') {
+      throw new Error(`Notebook ${localUri} is not open and loaded.`)
+    }
+    if (
+      data.hasActiveExecutions() ||
+      data.isReleasePending() ||
+      (data.isReviewPending() && !data.isReviewReloadRequired())
+    ) {
+      throw new Error('Cannot refresh a busy notebook.')
+    }
+    if (entry.operationLog || entry.readOnly) {
+      await this.refreshReadOnlyNotebook(localUri)
+      const current = this.openNotebooks.find((item) => item.uri === localUri)
+      if (current?.refreshErrorMessage)
+        throw new Error(current.refreshErrorMessage)
+      return
+    }
+
+    const lease = this.leases.get(localUri)
+    const snapshot = data.getSnapshot()
+    // The editor remains interactive during Drive I/O. Discard the result if
+    // the tab changed, even if an intervening edit already finished autosaving.
+    const checkEditor = () => {
+      if (data.hasUnsavedEdits())
+        throw new Error('Cannot refresh with unsaved edits.')
+      if (
+        !lease ||
+        this.leases.get(localUri) !== lease ||
+        this.getNotebookData(localUri) !== data ||
+        data.getSnapshot() !== snapshot ||
+        data.hasActiveExecutions() ||
+        data.isReadOnly()
+      ) {
+        throw new Error('Notebook or write ownership changed during refresh.')
+      }
+    }
+    checkEditor()
+    if (!lease || !(await lease.isCurrentOwner()))
+      throw new Error('Notebook write ownership lost.')
+    const state = await store.getSyncState(localUri)
+    checkEditor()
+    if (state.status !== 'synced' && state.status !== 'local-only') {
+      throw new Error(
+        `Cannot refresh notebook while sync status is ${state.status}.`
+      )
+    }
+    if (isDriveItemUri(state.remoteId)) {
+      await store.reconcileDriveNotebook(localUri)
+      const after = await store.getSyncState(localUri)
+      if (after.status !== 'synced') {
+        throw new Error(
+          `Cannot refresh notebook while sync status is ${after.status}.`
+        )
+      }
+    }
+    const notebook = await store.load(localUri, { strict: true })
+    if (!(await lease.isCurrentOwner()))
+      throw new Error('Notebook write ownership lost.')
+    checkEditor()
+    data.loadNotebook(notebook, { persist: false })
+  }
+
   async refreshReadOnlyNotebook(localUri: string): Promise<void> {
     const entry = this.openNotebooks.find((item) => item.uri === localUri)
     if (entry?.operationLog && this.localNotebooks) {
       const handle = this.notebooks.get(localUri)
       if (!handle) return
       try {
+        const snapshot = handle.data.getSnapshot()
         await handle.data.flushPendingPersist()
         // Refresh only materializes the shared OPFS journal. Upstream Drive
         // synchronization is an independent action exposed by the tab status
         // control.
         const store =
           await this.localNotebooks.createOperationLogSaveStore(localUri)
+        if (this.notebooks.get(localUri) !== handle) return
+        if (
+          handle.data.getSnapshot() !== snapshot ||
+          handle.data.hasUnsavedEdits()
+        ) {
+          throw new Error('Notebook changed during operation log refresh.')
+        }
         handle.data.loadNotebook(store.initialNotebook, { persist: false })
         handle.data.setNotebookStore(store)
         // Recover an undo whose append committed but whose editor reload failed.
@@ -546,6 +622,7 @@ export class NotebookDataController {
           refreshErrorMessage: undefined,
         })
       } catch (error) {
+        if (this.notebooks.get(localUri) !== handle) return
         this.upsertOpenEntry({
           ...entry,
           refreshErrorMessage: `Could not refresh operation log: ${String(error)}`,

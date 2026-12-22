@@ -197,7 +197,7 @@ export default function AppConsole({
   const {
     getNotebookData,
     openNotebook,
-    refreshReadOnlyNotebook,
+    refreshNotebook,
     requestWriteAccess,
     useNotebookList,
   } = useNotebookContext()
@@ -455,7 +455,7 @@ export default function AppConsole({
         setCurrentDoc(uri)
       },
       resolveNotebook: resolveNotebookData,
-      refreshNotebook: refreshReadOnlyNotebook,
+      refreshNotebook,
       requestNotebookWriteAccess: requestWriteAccess,
       listNotebooks: () =>
         openNotebooks.reduce<NotebookDataLike[]>((items, notebook) => {
@@ -517,7 +517,7 @@ export default function AppConsole({
     getNotebookData,
     openNotebook,
     openNotebooks,
-    refreshReadOnlyNotebook,
+    refreshNotebook,
     requestWriteAccess,
     removeItem,
     resolveNotebookData,
