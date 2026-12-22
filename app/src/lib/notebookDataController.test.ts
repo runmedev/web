@@ -13,7 +13,7 @@ import {
   __resetNotebookDataControllerForTests,
   getNotebookDataController,
 } from './notebookDataController'
-import { SandboxJSKernel } from './runtime/sandboxJsKernel'
+import { useInProcessSandbox } from './runtime/sandboxTestSession'
 import { useCodeModeExecutor } from './runtime/useCodeModeExecutor'
 import type {
   AcquireResult,
@@ -386,22 +386,7 @@ describe('NotebookDataController', () => {
         refreshNotebook: controller.refreshNotebook.bind(controller),
         useNotebookList: () => controller.getOpenNotebooks(),
       } as ReturnType<typeof notebookContext.useNotebookContext>)
-      let document: unknown
-      if (mode === 'sandbox') {
-        // Stand in only for the sandbox iframe. Use the actual host RPC dispatch.
-        vi.spyOn(SandboxJSKernel.prototype, 'run').mockImplementation(
-          async function (this: SandboxJSKernel) {
-            const { bridge } = this as unknown as {
-              bridge: {
-                call(method: string, args: unknown[]): Promise<unknown>
-              }
-            }
-            document = await bridge.call('notebooks.refresh', [
-              { target: { uri } },
-            ])
-          }
-        )
-      }
+      if (mode === 'sandbox') useInProcessSandbox()
       const { result, unmount } = renderHook(() =>
         useCodeModeExecutor({ mode })
       )
@@ -411,7 +396,7 @@ describe('NotebookDataController', () => {
         code: `console.log(JSON.stringify(await notebooks.refresh({target:{uri:"${uri}"}})))`,
       })
       unmount()
-      if (mode === 'browser') document = JSON.parse(execution.output)
+      const document = JSON.parse(execution.output)
       expect(document).toMatchObject({ summary: { readOnly: false, uri } })
       expect(document).toHaveProperty('notebook.cells.length', 18)
       expect(document).toHaveProperty(

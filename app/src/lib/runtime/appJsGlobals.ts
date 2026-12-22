@@ -1,3 +1,4 @@
+import { notebookHelpLines } from './notebookMethods'
 import { create } from '@bufbuild/protobuf'
 import { jwtDecode } from 'jwt-decode'
 
@@ -412,8 +413,8 @@ export function createAppJsGlobals({
   runnerSync?: RunnerSync
   resolveNotebook?: (target?: unknown) => NotebookDataLike | null
   listNotebooks?: () => NotebookDataLike[]
-  refreshNotebook?: (uri: string) => Promise<unknown>
-  requestNotebookWriteAccess?: (uri: string) => Promise<unknown>
+  refreshNotebook: (uri: string) => Promise<unknown>
+  requestNotebookWriteAccess: (uri: string) => Promise<unknown>
   ensureAccessToken?: EnsureAccessToken
   opfsApi?: AppKernelOpfsApi
   networkApi?: AppKernelNetworkApi
@@ -1181,25 +1182,11 @@ export function createAppJsGlobals({
       if (topic === 'markdownLink' || topic === 'link') {
         return 'notebooks.markdownLink(reference?): Promise<string>. Returns [title](shareUrl) Markdown for a local, Drive, share, or Markdown notebook reference.'
       }
-      const base = await notebooksApi.help(topic as any)
-      if (topic) {
-        return base
-      }
+      if (topic) return notebooksApi.help(topic as any)
       return [
-        base,
-        "- notebooks.help('pages'): list, create, rename, reorder, remove, show pages and assign cells",
-        '- notebooks.createLocal(name, options?)',
-        '- notebooks.appendCell({ target?, pageId?, at?, kind, languageId?, value?, metadata?, execute?, reason? })',
-        '- notebooks.embed(source, options?)',
-        '- notebooks.attach(source, { target, folderUri?, mode?, title?, altText?, expectedRevision?, operationId? })',
-        '- notebooks.normalizeLink(text)',
-        '- notebooks.resolve(reference?)',
-        '- notebooks.open(reference?)',
-        '- notebooks.focus(reference?)',
-        '- notebooks.show(reference?)',
-        '- notebooks.outputLink({ target: { uri }, cellId, outputIndex, itemIndex })',
-        '- notebooks.shareUrl(reference?)',
-        '- notebooks.markdownLink(reference?)',
+        'Notebook SDK methods:',
+        ...notebookHelpLines(),
+        "Use notebooks.help('pages') for page management.",
       ].join('\n')
     },
     createLocal: async (

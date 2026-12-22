@@ -120,8 +120,8 @@ vi.mock('../../lib/runtime/runmeConsole', () => ({
   createRunmeConsoleApi: runmeConsoleMocks.createRunmeConsoleApi,
 }))
 
-vi.mock('../../lib/runtime/appJsGlobals', () => ({
-  createAppJsGlobals: () => ({}),
+vi.mock('../../lib/runtime/appKernelRuntime', () => ({
+  createAppKernelRuntime: () => ({ globals: {} }),
 }))
 
 vi.mock('../../storage/fs', () => ({

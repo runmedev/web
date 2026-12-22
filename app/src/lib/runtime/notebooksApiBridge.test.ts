@@ -4,10 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { parser_pb } from '../../runme/client'
 import {
   type NotebooksApiBridgeServer,
-  createHostNotebooksApi,
   createNotebooksApiBridgeServer,
 } from './notebooksApiBridge'
-import type { NotebookDataLike, NotebooksApi } from './runmeConsole'
+import { createNotebooksApi, type NotebookDataLike, type NotebooksApi } from './runmeConsole'
 
 class FakeNotebookData implements NotebookDataLike {
   constructor(
@@ -304,7 +303,7 @@ describe('createNotebooksApiBridgeServer', () => {
       notebook
     )
     const bridgeServer = createNotebooksApiBridgeServer({
-      notebooksApi: createHostNotebooksApi({
+      notebooksApi: createNotebooksApi({
         resolveNotebook: (target?: unknown) =>
           target === undefined || target === 'local://file/bigint'
             ? model

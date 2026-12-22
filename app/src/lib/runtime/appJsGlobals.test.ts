@@ -10,9 +10,29 @@ import { dismissTour, tourGuideStore } from '../tourGuide'
 import { tourUiController } from '../tourUiController'
 import { WORKSPACE_DOCUMENT_FOCUS_EVENT } from '../workspaceDocuments/workspaceDocumentController'
 import { notebookPageUri } from '../workspaceDocuments/workspaceDocumentTypes'
+import { notebookMethodNames } from './notebookMethods'
 import { appState } from './AppState'
-import { createAppJsGlobals } from './appJsGlobals'
+import { detachedNotebookActions, type NotebookActions } from './appKernelRuntime'
+
+import { createAppJsGlobals as createWithActions } from './appJsGlobals'
 import type { NotebookDataLike, RunmeConsoleApi } from './runmeConsole'
+
+function createAppJsGlobals(
+  options: Omit<Parameters<typeof createWithActions>[0], keyof NotebookActions> &
+    Partial<NotebookActions>
+) {
+  return createWithActions({ ...detachedNotebookActions, ...options })
+}
+
+it('publishes every notebook helper in the sandbox and discovery text', async () => {
+  const { notebooks } = createAppJsGlobals({ runme: createRunme() })
+  expect(Object.keys(notebooks).sort()).toEqual([...notebookMethodNames].sort())
+  const help = await notebooks.help()
+  for (const name of notebookMethodNames) {
+    expect(typeof notebooks[name]).toBe('function')
+    expect(help).toContain(`notebooks.${name}(`)
+  }
+})
 
 it('persists the Explorer file filter across runtime instances', () => {
   const key = 'runme/explorer/show-only-runme-files'

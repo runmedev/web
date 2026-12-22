@@ -1,5 +1,6 @@
 import * as d3 from 'd3'
 
+import { notebookHelpLines } from './notebookMethods'
 import { appLogger } from '../logging/runtime'
 
 type KernelHooks = {
@@ -126,11 +127,7 @@ export class JSKernel {
               '- app.runners.delete(name): remove a runner',
               '- app.runners.getDefault(): show default runner',
               '- app.runners.setDefault(name): set default runner',
-              '- notebooks.list(): list known notebooks',
-              '- notebooks.get([target]): get notebook document and handle; omitted target = current UI notebook',
-              '- notebooks.update({ target, operations, ... }): apply notebook mutations',
-              '- notebooks.execute({ target, refIds }): run selected cells',
-              '- notebooks.requestWriteAccess({ target }): cooperatively acquire notebook write access',
+              ...notebookHelpLines(),
               '- help(): show this message',
             ].join('\n') + '\n'
           )),

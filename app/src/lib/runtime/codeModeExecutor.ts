@@ -1,4 +1,3 @@
-import { callAgentsBridge } from '../agents/bridge'
 import {
   createDriveFile,
   listDriveFolderItems,
@@ -9,20 +8,14 @@ import {
 } from '../driveTransfer'
 import { googleClientManager } from '../googleClientManager'
 import { appLogger } from '../logging/runtime'
-import { createNotebookDiffRuntimeApi } from '../notebookDiff/runtime'
-import { getClaimedSessionId } from '../tabIdentity'
 import { appState } from './AppState'
-import { createAppJsGlobals } from './appJsGlobals'
+import { createAppKernelRuntime, type NotebookActions } from './appKernelRuntime'
 import {
   createAppKernelNetworkApi,
   createAppKernelOpfsApi,
 } from './appKernelLowLevelApis'
+import { isExecuteCodeMethod, unhandledMethod } from './sandboxMethods'
 import { JSKernel } from './jsKernel'
-import {
-  type NotebooksApiBridgeServer,
-  createHostNotebooksApi,
-  createNotebooksApiBridgeServer,
-} from './notebooksApiBridge'
 import { type NotebookDataLike, createRunmeConsoleApi } from './runmeConsole'
 import {
   CODE_MODE_SANDBOX_ALLOWED_METHODS,
@@ -103,15 +96,13 @@ export type CodeModeExecutor = {
   }): Promise<{ output: string; exitCode: number }>
 }
 
-export function createCodeModeExecutor(options: {
+export function createCodeModeExecutor(options: NotebookActions & {
   mode?: CodeModeRunnerMode
   timeoutMs?: number
   maxOutputBytes?: number
   maxCodeBytes?: number
   resolveNotebook: (target?: unknown) => NotebookDataLike | null
   listNotebooks?: () => NotebookDataLike[]
-  refreshNotebook?: (uri: string) => Promise<void>
-  requestNotebookWriteAccess?: (uri: string) => Promise<unknown>
 }): CodeModeExecutor {
   const mode = options.mode ?? 'sandbox'
   const defaultTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -158,19 +149,6 @@ export function createCodeModeExecutor(options: {
       })
       const opfsApi = createAppKernelOpfsApi()
       const networkApi = createAppKernelNetworkApi()
-      const hostNotebooksApi = createHostNotebooksApi({
-        resolveNotebook,
-        listNotebooks,
-        refreshNotebook: options.refreshNotebook,
-        requestNotebookWriteAccess: options.requestNotebookWriteAccess,
-      })
-      const notebookDiffApi = createNotebookDiffRuntimeApi({
-        notebooksApi: hostNotebooksApi,
-        resolveLocalNotebooks: () => appState.localNotebooks,
-        resolveDriveNotebookStore: () => appState.driveNotebookStore,
-        resolveNotebook,
-      })
-
       const chunks: string[] = []
       let outputBytes = 0
       let truncated = false
@@ -202,7 +180,7 @@ export function createCodeModeExecutor(options: {
       } else {
         signal?.addEventListener('abort', abortFromCaller, { once: true })
       }
-      const globals = createAppJsGlobals({
+      const runtime = createAppKernelRuntime({
         runme: runmeApi,
         sendOutput: (data) => {
           appendOutput(data)
@@ -216,10 +194,7 @@ export function createCodeModeExecutor(options: {
         networkApi,
         signal: abortController.signal,
       })
-      const notebooksApiBridgeServer = createNotebooksApiBridgeServer({
-        notebooksApi: globals.notebooks as typeof hostNotebooksApi,
-      })
-
+      const { globals } = runtime
       let finalExitCode = 0
       const kernelRun =
         mode === 'sandbox'
@@ -246,9 +221,7 @@ export function createCodeModeExecutor(options: {
                     runmeApi,
                     opfsApi,
                     networkApi,
-                    globals,
-                    notebooksApiBridgeServer,
-                    notebookDiffApi,
+                    runtime,
                   }),
               },
             }).run(normalizedCode, { signal: abortController.signal })
@@ -329,59 +302,45 @@ async function handleSandboxAppKernelBridgeCall({
   runmeApi,
   opfsApi,
   networkApi,
-  globals,
-  notebooksApiBridgeServer,
-  notebookDiffApi,
+  runtime,
 }: {
   method: string
   args: unknown[]
   runmeApi: ReturnType<typeof createRunmeConsoleApi>
   opfsApi: ReturnType<typeof createAppKernelOpfsApi>
   networkApi: ReturnType<typeof createAppKernelNetworkApi>
-  globals: ReturnType<typeof createAppJsGlobals>
-  notebooksApiBridgeServer: NotebooksApiBridgeServer
-  notebookDiffApi: ReturnType<typeof createNotebookDiffRuntimeApi>
+  runtime: ReturnType<typeof createAppKernelRuntime>
 }): Promise<unknown> {
-  const target = args[0]
-  if (method.startsWith('agents.'))
-    return callAgentsBridge(globals.agents, method, args)
+  const { globals, bridge } = runtime
+  if (!isExecuteCodeMethod(method)) return bridge.call(method, args)
   switch (method) {
-    case 'runme.clear':
-      return runmeApi.clear(target)
-    case 'runme.clearOutputs':
-      return runmeApi.clearOutputs(target)
-    case 'runme.runAll':
-      return runmeApi.runAll(target)
-    case 'runme.rerun':
-      return runmeApi.rerun(target)
-    case 'notebooks.help':
-      return globals.notebooks.help(args[0] as string | undefined)
-    case 'runme.help':
-      return runmeApi.help()
-    case 'tour.show':
-      return globals.tour.show(args[0] as any)
-    case 'tour.dismiss':
-      return globals.tour.dismiss()
-    case 'tour.listTargets':
-      return globals.tour.listTargets()
-    case 'tour.getUiSnapshot':
-      return globals.tour.getUiSnapshot()
-    case 'tour.waitForUiChange':
-      return globals.tour.waitForUiChange(args[0] as any)
-    case 'tour.setActivePanel':
-      return globals.tour.setActivePanel(args[0] as any)
-    case 'tour.help':
-      return globals.tour.help()
-    case 'ui.selectRenderedMarkdown':
-      return globals.ui.selectRenderedMarkdown(args[0] as any)
-    case 'ui.openContextMenu':
-      return globals.ui.openContextMenu(args[0] as any)
-    case 'ui.prepareRenderedComment':
-      return globals.ui.prepareRenderedComment(args[0] as any)
-    case 'ui.clearSelection':
-      return globals.ui.clearSelection()
-    case 'ui.help':
-      return globals.ui.help()
+    case 'drive.createNotebook':
+      return globals.drive.createNotebook(
+        String(args[0] ?? ''), String(args[1] ?? ''),
+        args[2] as Parameters<typeof globals.drive.createNotebook>[2]
+      )
+    case 'app.releases.activate':
+      return globals.app.releases.activate(String(args[0] ?? ''))
+    case 'app.releases.check':
+      return globals.app.releases.check(args[0] as Parameters<typeof globals.app.releases.check>[0])
+    case 'app.releases.cached':
+      return globals.app.releases.cached()
+    case 'app.releases.pin':
+      return globals.app.releases.pin()
+    case 'app.releases.status':
+      return globals.app.releases.status()
+    case 'app.releases.get':
+      return globals.app.releases.get()
+    case 'app.releases.upgrade':
+      return globals.app.releases.upgrade()
+    case 'app.releases.retry':
+      return globals.app.releases.retry()
+    case 'app.releases.cancel':
+      return globals.app.releases.cancel()
+    case 'app.releases.prune':
+      return globals.app.releases.prune()
+    case 'app.releases.help':
+      return globals.app.releases.help()
     case 'opfs.exists':
       return opfsApi.exists(String(args[0] ?? ''))
     case 'opfs.readText':
@@ -426,19 +385,6 @@ async function handleSandboxAppKernelBridgeCall({
           responseType?: 'text' | 'bytes' | 'json'
         }) ?? undefined
       )
-    case 'runme.getCurrentNotebook': {
-      const notebook = runmeApi.getCurrentNotebook()
-      if (!notebook) {
-        return null
-      }
-      return {
-        uri: notebook.getUri(),
-        name: notebook.getName(),
-        cellCount: notebook.getNotebook().cells.length,
-      }
-    }
-    case 'app.getVersion':
-      return globals.app.getVersion()
     case 'runme.storageWorkers.list':
       return globals.runme.storageWorkers.list(
         args[0] as Parameters<typeof globals.runme.storageWorkers.list>[0]
@@ -470,10 +416,6 @@ async function handleSandboxAppKernelBridgeCall({
       )
     case 'runme.storageWorkers.help':
       return globals.runme.storageWorkers.help()
-    case 'app.getSessionId':
-      return getClaimedSessionId()
-    case 'app.getSessionID':
-      return getClaimedSessionId()
     case 'runmeRunners.get':
       return globals.runmeRunners.get()
     case 'runmeRunners.update':
@@ -494,13 +436,6 @@ async function handleSandboxAppKernelBridgeCall({
         String(args[0] ?? ''),
         String(args[1] ?? ''),
         (args[2] as { setDefault?: boolean } | undefined) ?? undefined
-      )
-    case 'embed':
-      return globals.embed(
-        args[0] as Parameters<typeof globals.embed>[0],
-        (args[1] as
-          | { target?: unknown; alt?: string; name?: string }
-          | undefined) ?? undefined
       )
     case 'app.startGoogleDriveOAuth':
     case 'drive.authorize':
@@ -613,18 +548,6 @@ async function handleSandboxAppKernelBridgeCall({
     }
     case 'documents.list':
       return globals.documents.list()
-    case 'documents.get':
-      return globals.documents.get(String(args[0] ?? ''))
-    case 'documents.update':
-      return globals.documents.update(
-        String(args[0] ?? ''),
-        String(args[1] ?? ''),
-        (args[2] as {
-          mimeType?: string
-          expectedVersion?: string
-          flush?: boolean
-        }) ?? undefined
-      )
     case 'documentation.list':
       return globals.documentation.list()
     case 'documentation.get':
@@ -670,21 +593,21 @@ async function handleSandboxAppKernelBridgeCall({
     case 'comments.reopen':
       return globals.comments.reopen(args[0] as any)
     case 'notebookDiff.listDriveRevisions':
-      return notebookDiffApi.listDriveRevisions(args[0] as any)
+      return globals.notebookDiff.listDriveRevisions(args[0] as any)
     case 'notebookDiff.diffDriveRevision':
-      return notebookDiffApi.diffDriveRevision(args[0] as any)
+      return globals.notebookDiff.diffDriveRevision(args[0] as any)
     case 'notebookDiff.openDiffTab':
-      return notebookDiffApi.openDiffTab(args[0] as any)
+      return globals.notebookDiff.openDiffTab(args[0] as any)
     case 'notebookDiff.openConflictDiff':
-      return notebookDiffApi.openConflictDiff(args[0] as any)
+      return globals.notebookDiff.openConflictDiff(args[0] as any)
     case 'notebookDiff.listConflictCells':
-      return notebookDiffApi.listConflictCells(args[0] as any)
+      return globals.notebookDiff.listConflictCells(args[0] as any)
     case 'notebookDiff.restoreDeletedCell':
-      return notebookDiffApi.restoreDeletedCell(args[0] as any)
+      return globals.notebookDiff.restoreDeletedCell(args[0] as any)
     case 'notebookDiff.restoreAllDeletedCells':
-      return notebookDiffApi.restoreAllDeletedCells(args[0] as any)
+      return globals.notebookDiff.restoreAllDeletedCells(args[0] as any)
     case 'notebookDiff.help':
-      return notebookDiffApi.help()
+      return globals.notebookDiff.help()
     case 'trainingExamples.extract':
       return globals.trainingExamples.extract(args[0] as any)
     case 'suggestionGrader.getSettings':
@@ -719,24 +642,6 @@ async function handleSandboxAppKernelBridgeCall({
     case 'trainingExamples.help':
       return globals.trainingExamples.help()
     default:
-      if (method === 'notebooks.createLocal') {
-        return (globals.notebooks as any).createLocal(args[0], args[1])
-      }
-      if (method === 'notebooks.appendCell') {
-        return (globals.notebooks as any).appendCell(args[0])
-      }
-      if (method === 'notebooks.embed') {
-        return (globals.notebooks as any).embed(args[0], args[1])
-      }
-      if (method === 'notebooks.attach') {
-        return (globals.notebooks as any).attach(args[0], args[1])
-      }
-      if (method.startsWith('notebooks.')) {
-        return notebooksApiBridgeServer.handleMessage({
-          method,
-          args,
-        })
-      }
-      throw new Error(`Unsupported sandbox AppKernel method: ${method}`)
+      return unhandledMethod(method)
   }
 }
