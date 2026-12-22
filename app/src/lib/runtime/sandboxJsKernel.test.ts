@@ -1409,7 +1409,7 @@ describe('SandboxJSKernel', () => {
   })
 
   it('exposes revisions.create in the sandbox helper and allowlist', () => {
-    const srcDoc = buildSandboxSrcDoc({ enableOpfs: true, enableNet: true })
+    const srcDoc = buildSandboxSrcDoc(new Set(CODE_MODE_SANDBOX_ALLOWED_METHODS))
     expect(srcDoc).toContain('"revisions.create"')
     expect(srcDoc).not.toContain('revisions.checkpoint')
     expect(CODE_MODE_SANDBOX_ALLOWED_METHODS).toContain('revisions.create')
@@ -1698,6 +1698,15 @@ describe('SandboxJSKernel', () => {
 })
 
 describe('generated AppKernel bindings', () => {
+  it('only exposes explicitly granted methods, including within a namespace', () => {
+    const html = buildSandboxSrcDoc(new Set(['opfs.readText', 'app.getVersion']))
+    expect(html).toContain('"opfs.readText"')
+    expect(html).toContain('"app.getVersion"')
+    expect(html).not.toContain('opfs.writeText')
+    expect(html).not.toContain('app.releases')
+    expect(html).not.toContain('notebooks.refresh')
+  })
+
   it.each([
     ['cell', CELL_SANDBOX_ALLOWED_METHODS],
     ['ExecuteCode', CODE_MODE_SANDBOX_ALLOWED_METHODS],
@@ -1732,6 +1741,7 @@ describe('generated AppKernel bindings', () => {
       await kernel.run(
         [
           'help()',
+          'if (notebooks.delete) throw Error("Unsupported delete exposed")',
           ...methods.map(
             (method) =>
               `if (JSON.stringify(await ${method}("x", 2)) !== '["x",2]') throw Error("${method}")`

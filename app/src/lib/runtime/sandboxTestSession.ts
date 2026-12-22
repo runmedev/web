@@ -6,11 +6,7 @@ import { SandboxJSKernel, buildSandboxSrcDoc } from './sandboxJsKernel'
 /** Run the actual iframe bootstrap and RPC protocol without a browser navigation.
  * Only use with trusted test programs. This is not an isolation boundary. */
 export function sandboxTestSession(allowedMethods: string[]) {
-  const html = buildSandboxSrcDoc({
-    enableNet: true,
-    enableOpfs: true,
-    allowedMethods: new Set(allowedMethods),
-  })
+  const html = buildSandboxSrcDoc(new Set(allowedMethods))
   const script = html.split('<script>')[1].split('</script>')[0]
   const { port1, port2 } = new MessageChannel()
   new Function('window', script)({

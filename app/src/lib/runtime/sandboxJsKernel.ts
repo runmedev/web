@@ -67,15 +67,9 @@ export const CELL_SANDBOX_ALLOWED_METHODS = Object.keys(cellMethods)
 export const CODE_MODE_SANDBOX_ALLOWED_METHODS = Object.keys(sandboxMethods)
 
 /** The iframe receives only static, host-selected names and help text. */
-export function buildSandboxSrcDoc(options: {
-  enableOpfs: boolean
-  enableNet: boolean
-  allowedMethods?: ReadonlySet<string>
-}): string {
+export function buildSandboxSrcDoc(allowedMethods: ReadonlySet<string>): string {
   const catalog = Object.entries(sandboxMethods).filter(([name]) =>
-    (!options.allowedMethods || options.allowedMethods.has(name)) &&
-    (!name.startsWith('opfs.') || options.enableOpfs) &&
-    (!name.startsWith('net.') || options.enableNet)
+    allowedMethods.has(name)
   )
   return `<!doctype html>
 <html>
@@ -457,11 +451,7 @@ export class SandboxJSKernel {
     iframe.setAttribute('sandbox', 'allow-scripts')
     iframe.setAttribute('aria-hidden', 'true')
     iframe.style.display = 'none'
-    iframe.srcdoc = buildSandboxSrcDoc({
-      allowedMethods: this.allowedMethods,
-      enableOpfs: true,
-      enableNet: this.allowedMethods.has('net.get'),
-    })
+    iframe.srcdoc = buildSandboxSrcDoc(this.allowedMethods)
 
     await new Promise<void>((resolve, reject) => {
       const timeoutId = setTimeout(() => {

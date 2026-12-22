@@ -9,7 +9,6 @@ export const notebookMethods = {
   list: 'query?',
   get: 'target?',
   update: '{ target, expectedRevision?, operations, grade? }',
-  delete: 'target',
   execute: '{ target, refIds }',
   refresh: '{ target }',
   requestWriteAccess: '{ target }',
