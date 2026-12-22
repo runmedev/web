@@ -4,10 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { parser_pb } from '../../runme/client'
 import {
   type NotebooksApiBridgeServer,
-  createHostNotebooksApi,
   createNotebooksApiBridgeServer,
 } from './notebooksApiBridge'
-import type { NotebookDataLike, NotebooksApi } from './runmeConsole'
+import { createNotebooksApi, type NotebookDataLike, type NotebooksApi } from './runmeConsole'
 
 class FakeNotebookData implements NotebookDataLike {
   constructor(
@@ -137,7 +136,6 @@ function createBridgeServer(
     update: vi.fn(async () => {
       throw new Error('not implemented')
     }),
-    delete: vi.fn(async () => {}),
     execute: vi.fn(async () => {
       throw new Error('not implemented')
     }),
@@ -183,18 +181,27 @@ describe('createNotebooksApiBridgeServer', () => {
     expect(list).toHaveBeenCalledWith({ openOnly: true })
   })
 
-  it('rejects unknown notebook RPC methods', async () => {
-    const bridgeServer = createBridgeServer()
+  it.each(['unknown', 'delete', 'constructor', '__proto__', 'get.call'])(
+    'rejects unregistered RPC notebooks.%s',
+    async (name) => {
+      const method = `notebooks.${name}`
+      await expect(createBridgeServer().handleMessage({ method })).rejects.toThrow(
+        `Unsupported sandbox NotebooksApi method: ${method}`
+      )
+    }
+  )
 
-    await expect(
-      bridgeServer.handleMessage({
-        method: 'notebooks.unknown',
-        args: [],
+  it.each(['update', 'execute'])(
+    'explains the required target when notebooks.%s receives no arguments',
+    async (name) => {
+      const bridge = createNotebooksApiBridgeServer({
+        notebooksApi: createNotebooksApi({ resolveNotebook: () => null }),
       })
-    ).rejects.toThrow(
-      'Unsupported sandbox NotebooksApi method: notebooks.unknown'
-    )
-  })
+      await expect(
+        bridge.handleMessage({ method: `notebooks.${name}` })
+      ).rejects.toThrow(`notebooks.${name} requires an explicit target notebook`)
+    }
+  )
 
   it('delegates notebook reference helper RPCs when provided', async () => {
     const resolve = vi.fn(async () => ({
@@ -304,7 +311,7 @@ describe('createNotebooksApiBridgeServer', () => {
       notebook
     )
     const bridgeServer = createNotebooksApiBridgeServer({
-      notebooksApi: createHostNotebooksApi({
+      notebooksApi: createNotebooksApi({
         resolveNotebook: (target?: unknown) =>
           target === undefined || target === 'local://file/bigint'
             ? model

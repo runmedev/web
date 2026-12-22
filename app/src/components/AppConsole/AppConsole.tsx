@@ -14,7 +14,7 @@ import { useWorkspace } from '../../contexts/WorkspaceContext'
 import { appState } from '../../lib/runtime/AppState'
 import { getAppConsoleData } from '../../lib/appConsole/appConsoleController'
 import { useAppConsoleSnapshot } from '../../lib/appConsole/useAppConsoleSnapshot'
-import { createAppJsGlobals } from '../../lib/runtime/appJsGlobals'
+import { createAppKernelRuntime } from '../../lib/runtime/appKernelRuntime'
 import { JSKernel } from '../../lib/runtime/jsKernel'
 import {
   createRunmeConsoleApi,
@@ -428,7 +428,7 @@ export default function AppConsole({
       draftBuffer: '',
     })
 
-    const globals = createAppJsGlobals({
+    const { globals } = createAppKernelRuntime({
       runme,
       sendOutput: (data) => appConsoleData.appendStdout(execution.cellId, data),
       resolveNotebookStore,

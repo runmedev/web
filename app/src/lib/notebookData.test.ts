@@ -137,6 +137,9 @@ vi.mock("./runtime/sandboxJsKernel", () => ({
           this.hooks.onStdout?.(`${doc?.summary?.name ?? ""}\n`);
           this.hooks.onStdout?.(`${doc?.notebook?.cells?.length ?? 0}\n`);
         }
+        if (source.includes("notebooks.refresh")) {
+          await this.bridge.call("notebooks.refresh", [{ target: { uri: "nb://test" } }]);
+        }
         if (source.includes("notebooks.requestWriteAccess")) {
           const doc = (await this.bridge.call(
             "notebooks.requestWriteAccess",
@@ -1260,7 +1263,7 @@ describe("NotebookData.runCodeCell", () => {
     ["browser", APPKERNEL_RUNNER_NAME],
     ["sandbox", APPKERNEL_SANDBOX_RUNNER_NAME],
   ])(
-    "requests notebook write access inside %s appkernel javascript cells",
+    "requests write access and forwards refresh inside %s appkernel javascript cells",
     async (_runtime, runnerName) => {
       const cell = create(parser_pb.CellSchema, {
         refId: `cell-appkernel-request-write-access-${_runtime}`,
@@ -1271,11 +1274,13 @@ describe("NotebookData.runCodeCell", () => {
           [RunmeMetadataKey.RunnerName]: runnerName,
         },
         value: [
+          'await notebooks.refresh({ target: { uri: "nb://test" } });',
           'const doc = await notebooks.requestWriteAccess({ target: { uri: "nb://test" } });',
           "console.log(doc.summary.name);",
         ].join("\n"),
       });
       const notebook = create(parser_pb.NotebookSchema, { cells: [cell] });
+      const refreshNotebook = vi.fn(async () => undefined);
       const requestNotebookWriteAccess = vi.fn(async () => undefined);
       const model = new NotebookData({
         notebook,
@@ -1283,7 +1288,7 @@ describe("NotebookData.runCodeCell", () => {
         name: "request-write-access.runme.md",
         notebookStore: null,
         loaded: true,
-        requestNotebookWriteAccess,
+        notebookActions: { requestNotebookWriteAccess, refreshNotebook },
       });
 
       model.runCodeCell(cell);
@@ -1292,6 +1297,7 @@ describe("NotebookData.runCodeCell", () => {
         return snap?.metadata?.[RunmeMetadataKey.ExitCode] === "0";
       });
 
+      expect(refreshNotebook).toHaveBeenCalledWith("nb://test");
       expect(requestNotebookWriteAccess).toHaveBeenCalledWith("nb://test");
       const updated = model.getCellSnapshot(cell.refId);
       const stdoutText = (updated?.outputs ?? [])

@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { NotebookUpdateError } from './runmeConsole'
 import {
+  CELL_SANDBOX_ALLOWED_METHODS,
   CODE_MODE_SANDBOX_ALLOWED_METHODS,
   SandboxJSKernel,
   buildSandboxSrcDoc,
 } from './sandboxJsKernel'
+import { sandboxTestSession } from './sandboxTestSession'
 
 type Scenario =
   | 'success'
@@ -144,9 +146,24 @@ class MockSandboxPort {
           method: 'explorer.editName',
           args: ['local://folder/drive'],
         })
-        this.emit({ type: 'host-call', callId: 3, method: 'explorer.sync', args: [] })
-        this.emit({ type: 'host-call', callId: 4, method: 'explorer.setShowOnlyRunmeFiles', args: [false] })
-        this.emit({ type: 'host-call', callId: 5, method: 'explorer.getShowOnlyRunmeFiles', args: [] })
+        this.emit({
+          type: 'host-call',
+          callId: 3,
+          method: 'explorer.sync',
+          args: [],
+        })
+        this.emit({
+          type: 'host-call',
+          callId: 4,
+          method: 'explorer.setShowOnlyRunmeFiles',
+          args: [false],
+        })
+        this.emit({
+          type: 'host-call',
+          callId: 5,
+          method: 'explorer.getShowOnlyRunmeFiles',
+          args: [],
+        })
       } else if (this.scenario === 'credentials') {
         this.emit({
           type: 'host-call',
@@ -564,7 +581,7 @@ class TestableSandboxJSKernel extends SandboxJSKernel {
     options: ConstructorParameters<typeof SandboxJSKernel>[0],
     private readonly disposeSession = () => {}
   ) {
-    super(options)
+    super({ allowedMethods: CODE_MODE_SANDBOX_ALLOWED_METHODS, ...options })
   }
 
   protected override async createSession(): Promise<any> {
@@ -577,35 +594,6 @@ class TestableSandboxJSKernel extends SandboxJSKernel {
 }
 
 describe('SandboxJSKernel', () => {
-  it('exposes app.getVersion in sandbox helpers, discovery, and the allowlist', () => {
-    const srcDoc = buildSandboxSrcDoc({ enableOpfs: false, enableNet: false })
-    expect(srcDoc).toContain('getVersion: () => hostCall("app.getVersion", [])')
-    expect(srcDoc).toContain(
-      'await app.getVersion() (loaded app build metadata)'
-    )
-    expect(CODE_MODE_SANDBOX_ALLOWED_METHODS).toContain('app.getVersion')
-  })
-
-  it('passes the top-level embed helper into the dynamic runner', () => {
-    const srcDoc = buildSandboxSrcDoc({
-      enableOpfs: true,
-      enableNet: true,
-    })
-
-    expect(srcDoc).toMatch(/"tour",\s+"ui",\s+"opfs",\s+"net",\s+"embed"/)
-    expect(srcDoc).toContain(
-      'runner(consoleProxy, agents, runme, tour, ui, opfs, net, embed, notebooks'
-    )
-    expect(srcDoc).toContain('const runmeRunners = {')
-    expect(srcDoc).toContain(
-      'notebookDiff, trainingExamples, suggestionGrader, app, runmeRunners, explorer, credentials, drive, help'
-    )
-    expect(CODE_MODE_SANDBOX_ALLOWED_METHODS).toContain('runmeRunners.get')
-    expect(CODE_MODE_SANDBOX_ALLOWED_METHODS).toContain(
-      'runmeRunners.getDefault'
-    )
-  })
-
   it('runs javascript and resolves runme host calls through the bridge', async () => {
     let stdout = ''
     let stderr = ''
@@ -714,7 +702,7 @@ describe('SandboxJSKernel', () => {
     expect(disposeSession).toHaveBeenCalledTimes(1)
   })
 
-  it('rejects low-level opfs and net bridge methods by default', async () => {
+  it('rejects low-level opfs and net bridge methods for cells', async () => {
     let stderr = ''
     let exitCode = -1
     const bridgeCall = vi.fn(async () => null)
@@ -722,6 +710,7 @@ describe('SandboxJSKernel', () => {
     const kernel = new TestableSandboxJSKernel(
       new MockSandboxPort('lowLevel'),
       {
+        allowedMethods: CELL_SANDBOX_ALLOWED_METHODS,
         bridge: { call: bridgeCall },
         hooks: {
           onStderr: (data) => {
@@ -1067,15 +1056,20 @@ describe('SandboxJSKernel', () => {
       [
         "console.log(await explorer.renameFolder('local://folder/drive', 'Renamed Folder'));",
         "console.log(await explorer.editName('local://folder/drive'));",
-        "console.log(await explorer.sync());",
-        "console.log(await explorer.setShowOnlyRunmeFiles(false));",
-        "console.log(await explorer.getShowOnlyRunmeFiles());",
+        'console.log(await explorer.sync());',
+        'console.log(await explorer.setShowOnlyRunmeFiles(false));',
+        'console.log(await explorer.getShowOnlyRunmeFiles());',
       ].join('\n')
     )
 
     expect(bridgeCall).toHaveBeenCalledWith('explorer.sync', [])
-    expect(bridgeCall).toHaveBeenCalledWith('explorer.setShowOnlyRunmeFiles', [false])
-    expect(bridgeCall).toHaveBeenCalledWith('explorer.getShowOnlyRunmeFiles', [])
+    expect(bridgeCall).toHaveBeenCalledWith('explorer.setShowOnlyRunmeFiles', [
+      false,
+    ])
+    expect(bridgeCall).toHaveBeenCalledWith(
+      'explorer.getShowOnlyRunmeFiles',
+      []
+    )
     expect(bridgeCall).toHaveBeenCalledWith('explorer.renameFolder', [
       'local://folder/drive',
       'Renamed Folder',
@@ -1415,10 +1409,8 @@ describe('SandboxJSKernel', () => {
   })
 
   it('exposes revisions.create in the sandbox helper and allowlist', () => {
-    const srcDoc = buildSandboxSrcDoc({ enableOpfs: true, enableNet: true })
-    expect(srcDoc).toContain(
-      'create: (args) => hostCall("revisions.create", [args])'
-    )
+    const srcDoc = buildSandboxSrcDoc(new Set(CODE_MODE_SANDBOX_ALLOWED_METHODS))
+    expect(srcDoc).toContain('"revisions.create"')
     expect(srcDoc).not.toContain('revisions.checkpoint')
     expect(CODE_MODE_SANDBOX_ALLOWED_METHODS).toContain('revisions.create')
     expect(CODE_MODE_SANDBOX_ALLOWED_METHODS).not.toContain(
@@ -1703,4 +1695,72 @@ describe('SandboxJSKernel', () => {
       },
     })
   })
+})
+
+describe('generated AppKernel bindings', () => {
+  it('only exposes explicitly granted methods, including within a namespace', () => {
+    const html = buildSandboxSrcDoc(new Set(['opfs.readText', 'app.getVersion']))
+    expect(html).toContain('"opfs.readText"')
+    expect(html).toContain('"app.getVersion"')
+    expect(html).not.toContain('opfs.writeText')
+    expect(html).not.toContain('app.releases')
+    expect(html).not.toContain('notebooks.refresh')
+  })
+
+  it.each([
+    ['cell', CELL_SANDBOX_ALLOWED_METHODS],
+    ['ExecuteCode', CODE_MODE_SANDBOX_ALLOWED_METHODS],
+  ] as const)(
+    'routes every advertised %s method through its exact RPC name',
+    async (scope, methods) => {
+      const calls: string[] = []
+      let stdout = ''
+      let stderr = ''
+      class ScriptKernel extends SandboxJSKernel {
+        protected override async createSession() {
+          return sandboxTestSession(methods)
+        }
+      }
+      const kernel = new ScriptKernel({
+        ...(scope === 'ExecuteCode' ? { allowedMethods: methods } : {}),
+        hooks: {
+          onStdout: (text) => {
+            stdout += text
+          },
+          onStderr: (text) => {
+            stderr += text
+          },
+        },
+        bridge: {
+          call(method, args) {
+            calls.push(method)
+            return args
+          },
+        },
+      })
+      await kernel.run(
+        [
+          'help()',
+          'if (notebooks.delete) throw Error("Unsupported delete exposed")',
+          ...methods.map(
+            (method) =>
+              `if (JSON.stringify(await ${method}("x", 2)) !== '["x",2]') throw Error("${method}")`
+          ),
+          ...(scope === 'cell'
+            ? [
+                'if (typeof credentials !== "undefined" || typeof net !== "undefined" || typeof opfs !== "undefined" || app.releases || runme.storageWorkers || typeof drive !== "undefined") throw Error("cell privilege leak")',
+              ]
+            : []),
+        ].join(';\n')
+      )
+      expect(stderr).toBe('')
+      expect(calls).toEqual(methods)
+      expect(
+        stdout
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => line.slice(2, line.indexOf('(')))
+      ).toEqual(methods)
+    }
+  )
 })
