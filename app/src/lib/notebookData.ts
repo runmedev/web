@@ -547,6 +547,9 @@ export class NotebookData {
   private refToCellData: Map<string, CellData> = new Map()
   // Debounce auto-save writes so keystrokes don't trigger a full disk write
   // (and in dev, a Vite page reload) on every change.
+  // A failed save must keep refresh blocked. A newer edit gets its own token
+  // so an older save completing cannot mark that edit as saved.
+  private pendingEdit?: symbol
   private persistTimer: ReturnType<typeof setTimeout> | null = null
   private persistInFlight: Promise<void> = Promise.resolve()
   private readonly persistDelayMs = 750
@@ -638,6 +641,11 @@ export class NotebookData {
   /** Current immutable snapshot for rendering. */
   getSnapshot(): NotebookSnapshot {
     return this.snapshotCache
+  }
+
+  /** True through debounce, in-flight persistence and failed local saves. */
+  hasUnsavedEdits(): boolean {
+    return this.pendingEdit !== undefined
   }
 
   async flushPendingPersist(): Promise<void> {
@@ -2130,10 +2138,12 @@ export class NotebookData {
       return
     }
     const store = this.notebookStore
+    const edit = this.pendingEdit
     const save = this.persistInFlight
       .catch(() => undefined)
       .then(async () => {
         await store.save(this.uri, this.notebook)
+        if (this.pendingEdit === edit) this.pendingEdit = undefined
       })
     this.persistInFlight = save.catch((error) => {
       console.error('NotebookData failed to persist notebook', {
@@ -2155,6 +2165,7 @@ export class NotebookData {
     if (this.persistTimer) {
       clearTimeout(this.persistTimer)
     }
+    this.pendingEdit = Symbol()
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null
       void this.persist()

@@ -34,6 +34,7 @@ type NotebookContextValue = {
   useNotebookSnapshot: (uri: string) => NotebookSnapshot | null;
   useNotebookList: () => OpenNotebookEntry[];
   requestWriteAccess: (uri: string) => Promise<OpenNotebookResult>;
+  refreshNotebook: (uri: string) => Promise<void>;
   refreshReadOnlyNotebook: (uri: string) => Promise<void>;
   removeNotebook: (uri: string) => string | null;
 };
@@ -112,6 +113,11 @@ export function NotebookProvider({ children }: { children: ReactNode }) {
 
   const requestWriteAccess = useCallback(
     (uri: string) => controller.requestWriteAccess(uri),
+    [controller],
+  );
+
+  const refreshNotebook = useCallback(
+    (uri: string) => controller.refreshNotebook(uri),
     [controller],
   );
 
@@ -212,6 +218,7 @@ export function NotebookProvider({ children }: { children: ReactNode }) {
       useNotebookSnapshot,
       useNotebookList,
       requestWriteAccess,
+      refreshNotebook,
       refreshReadOnlyNotebook,
       removeNotebook,
     }),
@@ -219,6 +226,7 @@ export function NotebookProvider({ children }: { children: ReactNode }) {
       getNotebookData,
       getOpenNotebooks,
       openNotebook,
+      refreshNotebook,
       refreshReadOnlyNotebook,
       removeNotebook,
       requestWriteAccess,
