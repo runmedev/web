@@ -3518,6 +3518,9 @@ async function createRecoveryFixture(formatVersion: 1 | 2 = 1) {
         .reverse()
         .map(([id, content]) => ({ id, md5Checksum: md5(content) }))
     ),
+    loadRevisionContent: vi.fn(
+      async (_uri: string, id: string) => history.get(id)!
+    ),
     loadRevisionForRecovery: vi.fn(
       async (_uri: string, revision: { id?: string }) => {
         const content = history.get(revision.id!)
@@ -3593,6 +3596,89 @@ async function createRecoveryFixture(formatVersion: 1 | 2 = 1) {
 }
 
 describe('Drive v3 operation-log revision recovery', () => {
+  it('pulls the verified Drive head, including unchanged content, without uploads or retention writes', async () => {
+    const f = await createRecoveryFixture()
+    f.write('r1', f.document([f.a]))
+    await f.store.syncDriveLog(f.uri, true)
+    f.write('r2', f.document([f.a, f.b]))
+    f.write('r3', f.document([f.a, f.b, f.c]))
+    for (let i = 0; i < 2; i++) {
+      f.drive.loadContent.mockClear()
+      expect(await f.store.syncDriveLog(f.uri, true)).toEqual({
+        status: 'synced',
+        revisionId: 'r3',
+        remoteUri: 'https://drive.google.com/file/d/recovery/view',
+      })
+      expect(f.drive.loadContent).toHaveBeenCalled()
+    }
+    expect(f.ids(await f.store.loadContent(f.uri))).toEqual(
+      f.ids(f.history.get('r3')!)
+    )
+    expect(f.drive.loadRevisionContent).toHaveBeenCalledWith(
+      expect.any(String),
+      'r2'
+    )
+    expect(f.drive.loadRevisionForRecovery).not.toHaveBeenCalled()
+    expect(f.drive.saveContentAfterVersionCheck).not.toHaveBeenCalled()
+  })
+
+  it('rejects a pull with pending operations and lets explicit two-way sync upload them', async () => {
+    const f = await createRecoveryFixture()
+    await expect(f.store.syncDriveLog(f.uri, true)).rejects.toThrow('pending')
+    expect(f.drive.saveContentAfterVersionCheck).not.toHaveBeenCalled()
+    expect(f.ids(await f.store.loadContent(f.uri))).toEqual([f.a.op_id])
+    const result = await f.store.syncDriveLog(f.uri, false)
+    expect(f.drive.saveContentAfterVersionCheck).toHaveBeenCalledOnce()
+    expect(result.revisionId).toBe(f.head())
+  })
+
+  it('rejects an edit racing final verification without scheduling a write', async () => {
+    const f = await createRecoveryFixture()
+    f.write('r1', f.document([f.a]))
+    await f.store.syncDriveLog(f.uri, true)
+    const metadata = f.drive.getVersionMetadata.getMockImplementation()!
+    // Once initialized, each pull reads metadata before and after the media,
+    // then checks it a third time immediately before acknowledging the log.
+    f.drive.getVersionMetadata
+      .mockImplementationOnce(metadata)
+      .mockImplementationOnce(metadata)
+      .mockImplementationOnce(async () => {
+        await f.operationLogStorage.replace(f.local.ref, f.document([f.a, f.b]))
+        return metadata()
+      })
+    const enqueue = vi.spyOn(
+      f.store as unknown as { enqueueSync(uri: string): void },
+      'enqueueSync'
+    )
+    await expect(f.store.syncDriveLog(f.uri, true)).rejects.toThrow(
+      'Pending local changes'
+    )
+    expect(enqueue).not.toHaveBeenCalled()
+    expect(f.drive.saveContentAfterVersionCheck).not.toHaveBeenCalled()
+    expect((await f.store.getSyncState(f.uri)).status).toBe('pending')
+    expect(f.ids(await f.store.loadContent(f.uri))).toContain(f.b.op_id)
+  })
+
+  it('never returns an old clean receipt after a failed pull or a concurrent conflict', async () => {
+    const f = await createRecoveryFixture()
+    f.write('r1', f.document([f.a]))
+    await f.store.syncDriveLog(f.uri, true)
+    f.drive.loadContent.mockRejectedValueOnce(new Error('Drive unavailable'))
+    await expect(f.store.syncDriveLog(f.uri, true)).rejects.toThrow(
+      'Drive unavailable'
+    )
+    vi.spyOn(f.store, 'getSyncState').mockResolvedValueOnce({
+      localUri: f.uri,
+      remoteId: 'https://drive.google.com/file/d/recovery/view',
+      status: 'conflicted',
+      lastUpstreamVersion: { revisionId: 'r1' },
+    })
+    await expect(f.store.syncDriveLog(f.uri, true)).rejects.toThrow(
+      'conflicted'
+    )
+    expect(f.drive.saveContentAfterVersionCheck).not.toHaveBeenCalled()
+  })
+
   it('uploads a header-only V2 upgrade and does not downgrade after a V1 writer syncs', async () => {
     const f = await createRecoveryFixture()
     f.write('same-ops', f.document([f.a]))

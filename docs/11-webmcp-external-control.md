@@ -256,6 +256,25 @@ and use that URI or its handle for later operations.
 Do not rely on the current notebook after the initial resolution. The user may
 switch notebooks while an external controller is working.
 
+## Reading saved Drive instructions
+
+For an open Drive-backed `.runme`, use its local URI. Sync downloads the
+Drive contents into OPFS even when the head is unchanged. Refresh then
+reloads the open editor from OPFS.
+
+```js
+const target = { uri }
+const { status, revisionId, remoteUri } = await notebooks.sync({ target, readOnly: true })
+const document = await notebooks.refresh({ target })
+```
+
+A successful sync returns `status: "synced"` and the verified Drive head
+revision ID. This ID identifies the Drive file revision, while the document
+handle tracks the editor snapshot. Stop on rejection. A failed download,
+conflict or pending upload cannot produce a clean receipt. Without
+`readOnly: true`, sync can upload local operations like the Sync button.
+The option applies only to this call. It does not disable background sync.
+
 ## Requesting write access
 
 This ownership flow applies to snapshot formats such as Runme JSON and

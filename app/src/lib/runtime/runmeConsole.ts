@@ -33,6 +33,7 @@ export type NotebookDataLike = {
   setReviewReloadRequired?: NotebookData['setReviewReloadRequired']
   isReviewPending?: NotebookData['isReviewPending']
   cancelActiveExecutions?: NotebookData['cancelActiveExecutions']
+  hasUnsavedEdits?: NotebookData['hasUnsavedEdits']
   hasActiveExecutions?: NotebookData['hasActiveExecutions']
   getUri: () => string
   getName: () => string

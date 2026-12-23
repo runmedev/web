@@ -147,6 +147,22 @@ describe('SharedWorker message boundary', () => {
     expect(store.save).not.toHaveBeenCalled()
     expect(await host.accessToken()).toBe('token')
   })
+  it('passes the pull-only flag and Drive receipt through the worker boundary', async () => {
+    const { store, host } = setup()
+    const receipt = {
+      status: 'synced',
+      revisionId: 'opaque-head',
+      remoteUri: 'https://drive.google.com/file/d/demo/view',
+    }
+    const syncDriveLog = vi.fn(async () => receipt)
+    Object.assign(store, { syncDriveLog })
+    const client = connect(host)
+    const uri = 'local://file/demo'
+    expect(await client.request('syncDriveLog', [uri, true])).toEqual(receipt)
+    expect(syncDriveLog).toHaveBeenCalledWith(uri, true)
+    expect(store.sync).not.toHaveBeenCalled()
+  })
+
   it('coalesces same-file sync from two tabs while another file progresses', async () => {
     const { host, store } = setup()
     const q = new SyncWorkQueue({ concurrency: 10 })

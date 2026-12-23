@@ -2071,6 +2071,51 @@ export class LocalNotebooks extends Dexie {
     return folderId
   }
 
+  /** Sync an open Drive log and report only a verified, acknowledged Drive head. */
+  async syncDriveLog(localUri: string, readOnly: boolean) {
+    if (typeof readOnly !== 'boolean')
+      throw new Error('Expected a boolean readOnly flag.')
+    const requireLog = async () => {
+      const record = await this.files.get(localUri)
+      if (
+        !record ||
+        !isDriveUri(record.remoteId) ||
+        detectNotebookFileFormat(record.name) !== 'runme-operation-log' ||
+        !record.operationLogRef ||
+        record.pendingOperationLogInitialization ||
+        record.pendingInitializationRef
+      ) {
+        throw new Error(
+          'Sync requires an initialized Drive-backed .runme notebook.'
+        )
+      }
+      if (record.conflict) throw new Error('Cannot sync a conflicted notebook.')
+      return record
+    }
+    const { remoteId } = await requireLog()
+    if (readOnly) {
+      // A queued source sync can coalesce with a writer or retry as a writer.
+      // Use the same per-file lock and merge, without scheduling any uploads.
+      await this.driveSyncCoordinator.runExclusive(localUri, async () => {
+        const current = await requireLog()
+        if (current.remoteId !== remoteId)
+          throw new Error('Drive target changed before sync.')
+        await this.syncOperationLogDrive(localUri, current, true)
+      })
+    } else {
+      await this.sync(localUri)
+    }
+    const state = await this.getSyncState(localUri)
+    if (state.status !== 'synced' || state.remoteId !== remoteId)
+      throw new Error(
+        `Drive sync did not complete for ${localUri} (${state.status}).`
+      )
+    const revisionId = state.lastUpstreamVersion?.revisionId
+    if (!revisionId?.trim())
+      throw new Error('Drive sync returned no revision ID.')
+    return { status: 'synced' as const, revisionId, remoteUri: state.remoteId }
+  }
+
   async sync(
     localUri: string,
     options: { recursive?: boolean } = {}
@@ -6579,7 +6624,8 @@ export class LocalNotebooks extends Dexie {
   /** Merge a raw .runme operation set with Drive using bounded client-side reconciliation. */
   private async syncOperationLogDrive(
     localUri: string,
-    record: LocalFileRecord
+    record: LocalFileRecord,
+    readOnly = false
   ): Promise<void> {
     if (!record.operationLogRef) {
       // Persist the seed before any upload, so a failed initial write does not
@@ -6617,7 +6663,17 @@ export class LocalNotebooks extends Dexie {
     }
 
     const recovery = new DriveRevisionRecovery(
-      this.driveStore,
+      // Normal recovery pins intervening revisions on Drive. A pull must
+      // use plain media reads and fail if an old revision is unavailable.
+      readOnly
+        ? {
+            getVersionMetadata: (uri) =>
+              this.driveStore.getVersionMetadata(uri),
+            listRevisions: (uri) => this.driveStore.listRevisions(uri),
+            loadRevisionForRecovery: (uri, revision) =>
+              this.driveStore.loadRevisionContent(uri, revision.id!),
+          }
+        : this.driveStore,
       record.remoteId,
       record.driveRecoveryCheckpoint,
       async (checkpoint) => {
@@ -6699,6 +6755,15 @@ export class LocalNotebooks extends Dexie {
       const remoteIds = new Set(
         remoteLog.operations.map((operation) => operation.op_id)
       )
+      // Reject before adding recovered local-only history to the journal.
+      const needsUpload =
+        remoteWasEmpty ||
+        remoteLog.header.format_version < formatVersion ||
+        mergedOperations.some((operation) => !remoteIds.has(operation.op_id))
+      if (readOnly && needsUpload)
+        throw new Error(
+          'Read-only sync would require a Drive upload. Local operations remain pending.'
+        )
       const missingLocally = mergedOperations.filter(
         (operation) => !localIds.has(operation.op_id)
       )
@@ -6753,10 +6818,10 @@ export class LocalNotebooks extends Dexie {
         { canonicalOrder: true }
       )
       if (
-        remoteWasEmpty ||
-        remoteLog.header.format_version < persistedLog.header.format_version ||
-        mergedOperations.some((operation) => !remoteIds.has(operation.op_id))
+        needsUpload ||
+        remoteLog.header.format_version < persistedLog.header.format_version
       ) {
+        if (readOnly) throw new Error('Notebook changed during read-only sync.')
         // Reserve the last pass for verification after the eighth upload.
         if (attempt === DRIVE_OPERATION_LOG_MERGE_ATTEMPTS) break
         const saved = await this.driveStore.saveContentAfterVersionCheck(
@@ -6791,7 +6856,11 @@ export class LocalNotebooks extends Dexie {
             lastSyncError: undefined,
           }
         )
-        if (!current) this.enqueueSync(localUri)
+        if (!current) {
+          if (readOnly)
+            throw new Error('Pending local changes during read-only sync.')
+          this.enqueueSync(localUri)
+        }
       } else {
         const latestLocal = await this.operationLogStorage.read(local.ref)
         await this.updateFile(localUri, {
@@ -6807,6 +6876,8 @@ export class LocalNotebooks extends Dexie {
           lastSyncError: undefined,
         })
         if (latestLocal.checksum !== stored.checksum) {
+          if (readOnly)
+            throw new Error('Pending local changes during read-only sync.')
           // An append landed while the remote save was in flight. Preserve its
           // pending status and schedule a follow-up sync instead of losing the
           // only enqueue to the in-flight promise.

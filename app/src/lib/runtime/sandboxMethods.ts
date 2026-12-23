@@ -43,6 +43,7 @@ export const sharedMethods = {
 // Notebook cells must not inherit ExecuteCode's account, network,
 // storage, release or other application controls simply by sharing a host dispatcher.
 export const executeCodeMethods = {
+  'notebooks.sync': '{ target, readOnly? }',
   'opfs.exists': 'path',
   'opfs.readText': 'path',
   'opfs.writeText': 'path, text',

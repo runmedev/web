@@ -286,6 +286,7 @@ Use \`createPage\`, \`renamePage\`, \`movePage\`, and \`removePage\` on the \`no
 - Treat a cell's \`refId\` as an opaque canonical identifier. Do not infer the cell kind or storage format from prefixes such as \`code_\` or \`markup_\`.
 - Runme JSON \`Cell.refId\` and IPYNB \`cell.id\` are the same identity serialized under format-specific field names.
 - \`.runme\` notebooks use an append-only operation log in browser OPFS. Keep using the storage-neutral \`notebooks.*\` API; never manufacture actor IDs, operation IDs, dependencies, Lamport values, or PositionIds.
+- For an open Drive-backed \`.runme\`, use \`const { status, revisionId, remoteUri } = await notebooks.sync({ target: { uri }, readOnly: true })\` to download the saved Drive head into OPFS without writing to Drive. Success returns \`status === "synced"\` and the Drive revision ID. Stop on rejection (failure, conflict or pending changes). Then call \`await notebooks.refresh({ target: { uri } })\` to read the updated document. Omitting \`readOnly\` allows uploads like the Sync button.
 - Multiple sessions may edit one \`.runme\` notebook concurrently. Each session keeps its displayed snapshot until \`await notebooks.refresh({ target: { uri } })\` explicitly incorporates other sessions' operations.
 - Do not add, remove, or rewrite a cell ID unless the user explicitly requests an identity migration or the notebook API repairs invalid legacy data.
 - When updating or executing cells, reuse the exact \`refId\` returned by \`notebooks.get({ uri })\`.

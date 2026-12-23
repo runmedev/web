@@ -1705,6 +1705,8 @@ describe('generated AppKernel bindings', () => {
     expect(html).not.toContain('opfs.writeText')
     expect(html).not.toContain('app.releases')
     expect(html).not.toContain('notebooks.refresh')
+    expect(CELL_SANDBOX_ALLOWED_METHODS).not.toContain('notebooks.sync')
+    expect(CODE_MODE_SANDBOX_ALLOWED_METHODS).toContain('notebooks.sync')
   })
 
   it.each([
