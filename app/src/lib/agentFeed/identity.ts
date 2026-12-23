@@ -1,12 +1,12 @@
-/** A human mention is a label selector. Never reverse a dotted handle into
- * an email: e.g. a.b@example.org and a@b.example.org have the same handle. */
-export function isHumanHandle(value: string) {
+/** One exact selector key per handle. The suffix after "mention/" must fit
+ * in a single label name. Keep support for underscores in email handles. */
+export function isMentionHandle(value: string) {
   const parts = value.split('.')
-  return (
-    value.length <= 63 &&
-    parts.length >= 3 &&
-    parts.every((s) => /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/.test(s))
-  )
+  const label =
+    parts.length >= 3
+      ? /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/
+      : /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
+  return value.length <= 63 && parts.every((s) => label.test(s))
 }
 
 /** Keep the original address for attribution even if it cannot be a label. */
@@ -14,17 +14,13 @@ export function humanHandle(email: string) {
   const [user, domain, extra] = email.toLowerCase().split('@')
   if (!user || !domain?.includes('.') || extra !== undefined) return
   const handle = user + '.' + domain
-  return isHumanHandle(handle) ? handle : undefined
+  return isMentionHandle(handle) ? handle : undefined
 }
 
-/** Only explicit author attributes can supply people for filters and
- * suggestions. Like all attributes, these are publisher-supplied claims. */
-export function humanAuthor(attrs?: Record<string, string>) {
-  const email = attrs?.author
-  if (
-    typeof email === 'string' &&
-    email.length <= 254 &&
-    /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)
-  )
-    return email
+/** Never reverse a handle into an email. Different addresses can share a handle. */
+export function authorHandle(author?: string) {
+  if (typeof author !== 'string' || author.length > 254) return
+  if (author.includes('@')) return humanHandle(author)
+  // Never suggest a broadcast or a team from a publisher's claimed name.
+  return author.includes('.') && isMentionHandle(author) ? author : undefined
 }

@@ -1,8 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { humanAuthor, humanHandle } from '../../lib/agentFeed/identity'
+import { mentionSource } from '../../lib/agentFeed/mentions'
+import { authorHandle } from '../../lib/agentFeed/identity'
 import type { FeedPost } from '../../lib/agentFeed/pubsub'
 
-/** Suggest people from this source's bounded delivery window. The parent
+/** Suggest explicit authors from this source's bounded delivery window. The parent
  * remounts on source changes. No directory lookups or persisted address book. */
 export function MentionInput({
   text,
@@ -25,28 +26,29 @@ export function MentionInput({
   const first = useRef<HTMLButtonElement>(null)
   const [caret, setCaret] = useState<number>()
   const restore = useRef<number | null>(null)
-  const people = useMemo(() => {
-    const emails = new Set([
+  const authors = useMemo(() => {
+    const names = new Set([
       postingAs,
-      ...(posts ?? []).map((p) => humanAuthor(p.attributes)),
+      ...(posts ?? []).map((p) => p.attributes?.author),
     ])
-    return Array.from(emails).flatMap((email) => {
-      const handle = email && humanHandle(email)
-      return handle ? [{ email, handle }] : []
+    return Array.from(names).flatMap((author) => {
+      const handle = authorHandle(author)
+      return handle ? [{ author, handle }] : []
     })
   }, [postingAs, posts])
 
   // Complete a standalone token, never an email or part of an agent route.
+  const source = useMemo(() => mentionSource(text), [text])
   const prefix =
     caret !== undefined && /^[\s,;:!?()[\]{}]|^$/.test(text.slice(caret))
-      ? /(?:^|[\s([{])@([a-z0-9_.-]*)$/i
-          .exec(text.slice(0, caret))?.[1]
+      ? /(?:^|[\s([{,;])@([a-z0-9_.-]*)$/i
+          .exec(source.slice(0, caret))?.[1]
           ?.toLowerCase()
       : undefined
   const suggestions =
     prefix === undefined
       ? []
-      : people
+      : authors
           .filter(
             ({ handle }) =>
               handle !== prefix &&
@@ -104,9 +106,9 @@ export function MentionInput({
         />
       </label>
       {suggestions.length > 0 && (
-        <ul aria-label="People to mention" className="space-y-1">
-          {suggestions.map(({ email, handle }, i) => (
-            <li key={email}>
+        <ul aria-label="Authors to mention" className="space-y-1">
+          {suggestions.map(({ author, handle }, i) => (
+            <li key={author}>
               <button
                 ref={i === 0 ? first : undefined}
                 type="button"
@@ -120,7 +122,9 @@ export function MentionInput({
                 }}
               >
                 @{handle}{' '}
-                <span className="text-xs text-nb-text-muted">{email}</span>
+                {author !== handle && (
+                  <span className="text-xs text-nb-text-muted">{author}</span>
+                )}
               </button>
             </li>
           ))}

@@ -7,9 +7,9 @@ import {
   ensureFeedSubscription,
   historyKey,
   publishAgentRequest,
-  publishReply,
   pullBatch,
   recordPosts,
+  replyTarget,
   validateConfig,
 } from './pubsub'
 
@@ -51,19 +51,33 @@ describe('Pub/Sub timeline', () => {
     const [message] = JSON.parse(http.mock.calls[0][1].body).messages
     expect(message.attributes).toEqual({
       protocol: 'aisre-agent-v1',
-      sender: 'olympus-aisre-ui',
       author: grant.email,
       request_id: id,
-      direction: 'request',
-      'event.type/message': 'true',
     })
     expect(JSON.parse(atob(message.data))).toEqual({
       text: 'New incident update',
-      author: grant.email,
       request_id: id,
-      reply_to: 'olympus-aisre-ui',
     })
     expect(decodePost({ ...wire, ...message }).author).toBe(grant.email)
+  })
+  it('publishes one exact key per address and no inferred team or reply route', async () => {
+    for (const handles of [
+      ['reports.aisre'],
+      ['aisre'],
+      ['reports.aisre', 'aisre', 'all', 'reader.example.org'],
+    ]) {
+      const text = handles.map((h) => '@' + h).join(' ') + ' check this'
+      http.mockResolvedValueOnce(json({ messageIds: ['receipt'] }))
+      const id = await publishAgentRequest(config, grant, text, signal)
+      const [message] = JSON.parse(http.mock.calls.at(-1)![1].body).messages
+      expect(JSON.parse(atob(message.data))).toEqual({ request_id: id, text })
+      expect(message.attributes).toEqual({
+        protocol: 'aisre-agent-v1',
+        author: grant.email,
+        request_id: id,
+        ...Object.fromEntries(handles.map((h) => ['mention/' + h, 'true'])),
+      })
+    }
   })
   it('keeps legacy senders and agent answers distinct from human bylines', () => {
     const attributes = { sender: 'olympus-aisre-ui' }
@@ -253,52 +267,50 @@ describe('Pub/Sub timeline', () => {
       recordPosts(sessionStorage, key, [{ ...result[0], text: 'echo' }])[0].text
     ).toBe('echo')
   })
-  it('publishes Unicode and links the reply without replaying the incoming command', async () => {
-    http.mockResolvedValueOnce(json({ messageIds: ['222'] }))
+  it('replies to the explicit author using the original request ID', async () => {
     const parent = decodePost({
       ...wire,
-      data: btoa(
-        JSON.stringify({
-          type: 'control.example',
-          session_id: 's1',
-          incident_key: 'i1',
-        })
-      ),
+      attributes: {
+        protocol: 'aisre-agent-v1',
+        author: 'alex@example.org',
+        request_id: 'one',
+        'mention/all': 'true',
+      },
+      data: btoa(JSON.stringify({ request_id: 'one', text: '@all help' })),
     })
-    const post = await publishReply(config, grant, parent, ' Check ✅ ', signal)
-    const [[url, opt]] = http.mock.calls
-    expect(url).toBe(
-      'https://pubsub.googleapis.com/v1/' + config.topic + ':publish'
-    )
-    expect(opt.headers.Authorization).toBe('Bearer fixture')
-    const msg = JSON.parse(opt.body).messages[0]
-    expect(
-      JSON.parse(
-        new TextDecoder().decode(
-          Uint8Array.from(atob(msg.data), (c) => c.charCodeAt(0))
-        )
-      )
-    ).toEqual({
-      version: '1',
-      type: 'feed.reply',
-      reply_to: '111',
-      session_id: 's1',
-      incident_key: 'i1',
+    const reply = replyTarget(parent)
+    expect(reply).toEqual({ handle: 'alex.example.org', requestId: 'one' })
+    expect(replyTarget({ ...parent, requestId: 'two' })).toBeUndefined()
+    await expect(
+      publishAgentRequest(config, grant, '@all hello', signal, reply)
+    ).rejects.toThrow('Include @alex.example.org')
+    expect(http).not.toHaveBeenCalled()
+    http.mockResolvedValueOnce(json({ messageIds: ['222'] }))
+    const text = '@alex.example.org Check ✅'
+    await publishAgentRequest(config, grant, text, signal, reply)
+    const [msg] = JSON.parse(http.mock.calls[0][1].body).messages
+    expect(msg.attributes).toEqual({
       author: grant.email,
-      text: 'Check ✅',
+      protocol: 'aisre-agent-v1',
+      request_id: 'one',
+      'mention/alex.example.org': 'true',
     })
-    expect(post).toMatchObject({ id: '222', text: 'Check ✅', parent: '111' })
+    expect(decodePost({ ...wire, ...msg })).toMatchObject({
+      text,
+      requestId: 'one',
+    })
   })
   it('does not invent success or retry a failed publish', async () => {
     http.mockResolvedValueOnce(json({}, 403)).mockResolvedValueOnce(json({}))
-    const p = decodePost(wire)
     await expect(
-      publishReply(config, grant, p, 'Hello', signal)
+      publishAgentRequest(config, grant, 'Hello', signal)
     ).rejects.toThrow('403')
     await expect(
-      publishReply(config, grant, p, 'Hello', signal)
+      publishAgentRequest(config, grant, 'Hello', signal)
     ).rejects.toThrow('not confirmed')
-    await expect(publishReply(config, grant, p, '  ', signal)).rejects.toThrow()
+    await expect(
+      publishAgentRequest(config, grant, '  ', signal)
+    ).rejects.toThrow()
     expect(http).toHaveBeenCalledTimes(2)
   })
 })
@@ -348,7 +360,7 @@ it('uses the reader project for all Pub/Sub requests, including cross-project re
     .mockResolvedValueOnce(json({}))
   await pullBatch(reader, grant, signal, () => {})
   http.mockResolvedValueOnce(json({ messageIds: ['test'] }))
-  await publishReply(reader, grant, decodePost(wire), 'test', signal)
+  await publishAgentRequest(reader, grant, 'test', signal)
   expect(
     http.mock.calls.map(([, o]) => o.headers['X-Goog-User-Project'])
   ).toEqual(Array(5).fill('personal-project'))

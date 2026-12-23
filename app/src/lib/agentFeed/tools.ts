@@ -105,14 +105,17 @@ export function agentFeedTools(): RegisteredAppTool[] {
           matchingPosts(
             f.selector,
             await readDeliveries(cachedFeedScope())
-          ).map(({ id, time, author, text, attributes, requestId }) => ({
-            id,
-            time,
-            author,
-            text,
-            attributes,
-            requestId,
-          }))
+          ).map(
+            ({ id, time, author, text, attributes, requestId, status }) => ({
+              id,
+              time,
+              author,
+              text,
+              attributes,
+              requestId,
+              status,
+            })
+          )
         )
       },
     },

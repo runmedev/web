@@ -57,7 +57,7 @@ it.each([true, false])(
       sub =
         'projects/test/subscriptions/' +
         (automatic ? 'runme-actual' : 'my-reader')
-    let published: { attributes: { reply_to: string } } | null = null
+    let published: { attributes: Record<string, string> } | null = null
     const init = vi.fn((opts) => ({
       callback: opts.callback,
       requestAccessToken: () =>

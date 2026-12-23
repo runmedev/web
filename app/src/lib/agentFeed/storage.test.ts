@@ -3,13 +3,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { migrateHistory } from './conversationStore'
 import {
+  isCustomFeed,
   listFeeds,
   personalFeeds,
   postSender,
-  saveSenderFeed,
-  saveFeed,
-  isCustomFeed,
   requireFeed,
+  saveFeed,
+  saveSenderFeed,
 } from './savedFeeds'
 import { compileSelector } from './selectors'
 
@@ -47,6 +47,9 @@ it('keeps personal views scoped to the reader and never infers an author from a 
   expect(saveSenderFeed(postSender({ sender, author })!).selector).toEqual(
     mine.selector
   )
+  const agent = postSender({ sender, author: 'reports.aisre' })!
+  expect(agent).toEqual({ key: 'author', value: 'reports.aisre' })
+  expect(saveSenderFeed(agent).selector).toBe('author=reports.aisre')
 })
 
 it('keeps the built-in feeds available when browser storage access is denied', () => {
@@ -72,4 +75,12 @@ it('does not require the legacy session cache to connect', async () => {
       'scope'
     )
   ).resolves.toBeUndefined()
+})
+
+it('requires alert metadata and leaves custom legacy selectors intact', () => {
+  const match = compileSelector(requireFeed('alerts').selector)
+  expect(match({ author: 'alerts.aisre' })).toBe(false)
+  expect(match({ 'alert.state': 'open' })).toBe(true)
+  const saved = saveFeed('History', 'event.type/alert=true,direction=reply')
+  expect(requireFeed(saved.id)).toEqual(saved)
 })

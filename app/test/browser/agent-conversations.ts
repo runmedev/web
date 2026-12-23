@@ -40,12 +40,12 @@ const deliveries = [
   event(
     {
       text: 'Can you review @fixture.example.org?',
-      author: 'alex@example.org',
+      request_id: 'question',
     },
     {
       protocol: 'aisre-agent-v1',
-      sender: 'olympus-aisre-ui',
       author: 'alex@example.org',
+      request_id: 'question',
       'mention/fixture.example.org': 'true',
     }
   ),
@@ -93,30 +93,31 @@ try {
       assert.equal(body.messages.length, 1)
       const m = body.messages[0]
       const data = JSON.parse(Buffer.from(m.data, 'base64').toString('utf8'))
-      const tagged = published.length === 0
+      const tagged = published.length === 0,
+        reply = published.length === 2
       assert.deepEqual(m.attributes, {
-        sender: 'olympus-aisre-ui',
         author: email,
         request_id: data.request_id,
         protocol: 'aisre-agent-v1',
-        direction: 'request',
-        'event.type/message': 'true',
         ...(tagged
           ? {
-              'mention.aisre/devinfra': 'true',
-              'mention/alert-handler': 'true',
+              'mention/reports.aisre': 'true',
+              'mention/aisre': 'true',
               'mention/alex.example.org': 'true',
             }
-          : {}),
+          : reply
+            ? { 'mention/reports.aisre': 'true' }
+            : {}),
       })
-      assert.equal(data.reply_to, 'olympus-aisre-ui')
-      assert.equal(data.author, email)
+      assert.deepEqual(Object.keys(data).sort(), ['request_id', 'text'])
       assert.match(data.request_id, /^[a-f0-9-]{36}$/)
       assert.equal(
         data.text,
         tagged
-          ? '@aisre/devinfra @alert-handler status?\nLine two @alex.example.org'
-          : 'General update'
+          ? '@reports.aisre @aisre status?\nLine two @alex.example.org'
+          : reply
+            ? '@reports.aisre Thanks'
+            : 'General update'
       )
       published.push(data)
       deliveries.push(event(data, m.attributes))
@@ -262,6 +263,7 @@ try {
   assert.ok(!JSON.stringify(personal).includes(email))
   await call('OpenAgentFeed', { id: 'mentions' })
   await feed
+    .locator(':scope > header')
     .getByText('mention/fixture.example.org=true', { exact: true })
     .waitFor()
   const person = feed.getByRole('button', {
@@ -291,7 +293,7 @@ try {
   await title.waitFor()
   await call('PrepareAgentMessage', {
     id: saved.id,
-    text: '@aisre/devinfra @alert-handler status?',
+    text: '@reports.aisre @aisre status?',
   })
   assert.equal(published.length, 0)
   const message = feed.getByLabel('Message', { exact: true })
@@ -307,7 +309,7 @@ try {
   await page.keyboard.press('Enter')
   assert.ok((await message.inputValue()).endsWith('Line two @alex.example.org'))
   await feed
-    .getByText('To: @aisre/devinfra, @alert-handler, @alex.example.org')
+    .getByText('To: @reports.aisre, @aisre, @alex.example.org')
     .waitFor()
   assert.equal(published.length, 0)
   await message.press('Enter')
@@ -362,22 +364,37 @@ try {
   deliveries.push(
     event(
       {
-        payload: {
-          markdown:
-            '**Incident**: [Runbook](https://example.org/runbook) ![On-call chart](' +
-            pixel +
-            ')',
-        },
-        author: 'DevInfra',
+        request_id: published[0].request_id,
+        status: 'completed',
+        text:
+          '**Incident**: [Runbook](https://example.org/runbook) ![On-call chart](' +
+          pixel +
+          ')',
       },
-      { ...attrs, sender: 'aisre/devinfra' }
+      {
+        ...attrs,
+        author: 'reports.aisre',
+        request_id: published[0].request_id,
+        'mention/aisre': 'true',
+      }
     )
   )
   await feed.getByRole('img', { name: 'On-call chart' }).waitFor()
   const card = feed
     .locator('article')
     .filter({ has: page.getByRole('link', { name: 'Runbook' }) })
-  await card.getByRole('button', { name: 'DevInfra', exact: true }).waitFor()
+  await card
+    .getByRole('button', { name: '@reports.aisre', exact: true })
+    .waitFor()
+  await message.fill('@rep')
+  await feed
+    .getByRole('list', { name: 'Authors to mention' })
+    .getByRole('button', { name: '@reports.aisre', exact: true })
+    .click()
+  assert.equal(await message.inputValue(), '@reports.aisre')
+  await feed.getByText('To: @reports.aisre', { exact: true }).waitFor()
+  assert.equal(published.length, 2)
+  await message.fill('')
   assert.equal(await card.locator('details').getAttribute('open'), null)
   assert.ok(
     await card.evaluate(
@@ -390,23 +407,36 @@ try {
         )
     )
   )
+  await card.getByText('completed', { exact: true }).waitFor()
+  await card.getByRole('button', { name: 'Reply to @reports.aisre' }).click()
+  assert.equal(await message.inputValue(), '@reports.aisre ')
+  await message.fill('@aisre Thanks')
+  const sendReply = feed.getByRole('button', { name: 'Send message' })
+  assert.ok(await sendReply.isDisabled())
+  await message.fill('@reports.aisre Thanks')
+  await sendReply.click()
+  await feed.getByText(/Published request/).waitFor()
+  assert.equal(published[2].request_id, published[0].request_id)
   await card
-    .getByRole('button', { name: 'DevInfra' })
+    .getByRole('button', { name: '@reports.aisre', exact: true })
     .click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Add To Feeds' }).click()
-  await feed.getByRole('heading', { name: 'From aisre/devinfra' }).waitFor()
+  await feed.getByRole('heading', { name: 'From reports.aisre' }).waitFor()
   await feed.getByRole('link', { name: 'Runbook' }).waitFor()
   assert.equal(await feed.locator('article').count(), 1)
   await feed
-    .getByRole('button', { name: 'DevInfra' })
+    .getByRole('button', { name: '@reports.aisre', exact: true })
     .click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Add To Feeds' }).click()
   assert.equal(
     (await call('ListAgentFeeds')).filter(
-      (f: any) => f.name === 'From aisre/devinfra'
+      (f: any) => f.name === 'From reports.aisre'
     ).length,
     1
   )
+  await call('OpenAgentFeed', { id: saved.id })
+  await call('OpenAgentFeed', { id: 'my-posts' })
+  await feed.getByText('@reports.aisre Thanks', { exact: true }).waitFor()
   await call('OpenAgentFeed', { id: saved.id })
   const beforeReload = subscriptions
   await page.reload()
@@ -422,7 +452,7 @@ try {
   await feed.getByText('Database pressure').waitFor()
   await feed.getByRole('img', { name: 'On-call chart' }).waitFor()
   await feed.getByText(/Showing cached messages/).waitFor()
-  assert.equal((await call('ReadAgentFeed', { id: 'my-posts' })).length, 2)
+  assert.equal((await call('ReadAgentFeed', { id: 'my-posts' })).length, 3)
   assert.equal(await feed.getByText(/Posting as/).count(), 0)
   assert.equal(subscriptions, beforeReload)
   await feed.getByRole('form', { name: 'Compose message' }).waitFor()
@@ -487,10 +517,10 @@ try {
     .waitFor()
   await message.fill('@al')
   assert.equal(
-    await feed.getByRole('list', { name: 'People to mention' }).count(),
+    await feed.getByRole('list', { name: 'Authors to mention' }).count(),
     0
   )
-  assert.equal(published.length, 2)
+  assert.equal(published.length, 3)
   console.log(
     'PASS: saved selector feeds, actual envelope labels, overlap, newest-first, named compose, isolated history and restored tabs. No real Pub/Sub traffic.'
   )

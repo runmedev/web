@@ -15,7 +15,12 @@ import {
 } from '../../lib/agentFeed/savedFeeds'
 import { readDeliveries } from '../../lib/agentFeed/conversationStore'
 import { matchingPosts } from '../../lib/agentFeed/selectors'
-import { mentionAttributes, type FeedPost } from '../../lib/agentFeed/pubsub'
+import {
+  mentionAttributes,
+  replyTarget,
+  type ReplyTarget,
+  type FeedPost,
+} from '../../lib/agentFeed/pubsub'
 import { openFeedSettings } from '../../lib/agentFeed/controls'
 import { showWorkspaceDocument } from '../../lib/workspaceDocuments/workspaceDocumentController'
 import { FeedSettingsButton } from './FeedSettingsButton'
@@ -132,7 +137,7 @@ export function FeedDirectory({
               className={input + ' font-mono'}
               value={selector}
               onChange={(e) => setSelector(e.target.value)}
-              placeholder="event.type/alert=true,environment=production"
+              placeholder="mention/reports.aisre=true"
             />
           </label>
           <p className="text-xs text-nb-text-muted">
@@ -241,6 +246,7 @@ function postLabel(post: FeedPost) {
 export interface FeedDraft {
   text: string
   notice?: string
+  reply?: ReplyTarget
 }
 /** Key this panel by source and feed: Dexie must never display an old account's
  * last live-query result while the newly verified source is loading. */
@@ -274,9 +280,10 @@ export function SelectorTimeline({
     [feed.selector, posts]
   )
   const viewport = useRef<HTMLDivElement>(null)
+  const newestId = rows[0]?.id
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = 0
-  }, [rows[0]?.id])
+  }, [newestId])
   let mentions: string[] = [],
     invalid = ''
   try {
@@ -286,6 +293,9 @@ export function SelectorTimeline({
   } catch (err) {
     invalid = err instanceof Error ? err.message : String(err)
   }
+  const replyHandle = draft.reply?.handle
+  if (draft.reply && !mentions.includes('@' + draft.reply.handle))
+    invalid = 'Include @' + draft.reply.handle + ' or cancel the reply.'
   const canSend =
     !!scope && listening && !busy && draft.text.trim().length > 0 && !invalid
   return (
@@ -298,6 +308,15 @@ export function SelectorTimeline({
         <p className="break-words font-mono text-sm text-nb-text-muted">
           {feed.selector}
         </p>
+        {isCustomFeed(feed) &&
+          /(?:^|[,!]\s*)(?:event\.type\/|mention\.aisre\/|sender\b|direction\b|agent\b)/.test(
+            feed.selector
+          ) && (
+            <p className="text-sm">
+              This saved filter uses older attributes. Edit the feed to follow
+              new posts by author or mention.
+            </p>
+          )}
       </header>
       <div
         id="selector-feed-timeline"
@@ -320,16 +339,27 @@ export function SelectorTimeline({
             here.
           </p>
         ) : (
-          rows.map((p) => (
-            <FeedPostCard
-              key={p.id}
-              author={postLabel(p)}
-              text={p.text}
-              time={p.time}
-              attributes={p.attributes ?? {}}
-              requestId={p.requestId}
-            />
-          ))
+          rows.map((p) => {
+            const reply = replyTarget(p)
+            return (
+              <FeedPostCard
+                key={p.id}
+                author={postLabel(p)}
+                text={p.text}
+                time={p.time}
+                attributes={p.attributes ?? {}}
+                requestId={p.requestId}
+                status={p.status}
+                onReply={
+                  reply && !busy && !draft.text && !draft.reply
+                    ? () => {
+                        change({ text: '@' + reply.handle + ' ', reply })
+                      }
+                    : undefined
+                }
+              />
+            )
+          })
         )}
       </div>
       <footer className="max-h-[48%] shrink-0 overflow-y-auto border-t border-nb-border bg-nb-bg p-3">
@@ -363,6 +393,25 @@ export function SelectorTimeline({
               subscribers
             </p>
           )}
+          {draft.reply && (
+            <p className="break-all text-sm">
+              Replying to @{draft.reply.handle} · Request{' '}
+              {draft.reply.requestId}{' '}
+              <button
+                className="underline"
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  change({
+                    text:
+                      draft.text === '@' + replyHandle + ' ' ? '' : draft.text,
+                  })
+                }
+              >
+                Cancel reply
+              </button>
+            </p>
+          )}
           <MentionInput
             className={input}
             posts={posts}
@@ -376,7 +425,7 @@ export function SelectorTimeline({
             {invalid ||
               (mentions.length
                 ? 'To: ' + mentions.join(', ')
-                : 'Mention a person with @name.example.org or an agent with @name.')}
+                : 'Mention a person (@name.example.org), an agent (@reports.aisre), a team (@aisre) or everyone (@all).')}
           </p>
           <button className={button} disabled={!canSend}>
             Send message
