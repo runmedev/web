@@ -1,10 +1,13 @@
 import type { FeedGrant } from './authorization'
-import { isHumanHandle } from './identity'
 import {
   type ConversationEvent,
   clientFor,
   projectEvent,
 } from './conversations'
+import { authorHandle } from './identity'
+import { mentionAttributes } from './mentions'
+
+export { mentionAttributes } from './mentions'
 
 export interface FeedConfig {
   topic: string
@@ -19,7 +22,8 @@ export interface FeedPost {
   attributes?: Record<string, string>
   payloadVersion?: 1
   requestId?: string
-  replyAgent?: string
+  status?: string
+  finalStatus?: string
   event?: ConversationEvent
   parent?: string
   session?: string
@@ -328,22 +332,43 @@ export function decodePost(m: WireMessage): FeedPost {
   }
   const a = m.attributes ?? {}
   const projected = projectEvent(a, event)
+  const requestId =
+    typeof event.request_id === 'string' && event.request_id.length <= 300
+      ? field(event.request_id)
+      : undefined
+  const namedText =
+    a.protocol === 'aisre-agent-v1' && typeof event.text === 'string'
+      ? event.text
+      : undefined
+  const status = namedText !== undefined ? field(event.status, 80) : undefined
+  // Progress and corrections must remain visible when several posts share an ID.
+  const finalStatus =
+    namedText?.trim() &&
+    namedText.length <= MAX_TEXT &&
+    requestId &&
+    requestId === a.request_id &&
+    (event.status === 'completed' ||
+      event.status === 'failed' ||
+      event.status === 'unknown')
+      ? event.status
+      : undefined
   return {
     ...(projected ? { event: projected } : {}),
     attributes: a,
-    requestId: field(event.request_id),
-    replyAgent: field(event.agent) ?? field(a.agent),
+    requestId,
+    status,
+    finalStatus,
     id: m.messageId,
     time: m.publishTime,
     author:
+      field(a.author) ??
       field(event.author) ??
       field(event.agent) ??
-      field(a.author) ??
       field(a.sender) ??
       field(a.agent) ??
       field(event.session_id) ??
       'Unknown publisher',
-    text: messageBody(payload),
+    text: messageBody(namedText ?? payload),
     payloadVersion: 1,
     parent: field(event.reply_to) ?? field(a.reply_to),
     session: field(event.session_id),
@@ -396,57 +421,6 @@ export async function pullBatch(
   await request(path + ':acknowledge', config.subscription, grant, signal, {
     ackIds: receivedMessages.map((r) => r.ackId),
   })
-}
-
-/** Distinct reply type: never copy an incoming command's type into an outbound reply. */
-export async function publishReply(
-  config: FeedConfig,
-  grant: FeedGrant,
-  parent: FeedPost,
-  draft: string,
-  signal: AbortSignal
-): Promise<FeedPost> {
-  const text = draft.trim()
-  if (!text || text.length > MAX_TEXT)
-    throw new Error('A reply must contain 1–4000 characters.')
-  const event = {
-    version: '1',
-    type: 'feed.reply',
-    author: grant.email,
-    reply_to: parent.id,
-    text,
-    session_id: parent.session,
-    incident_key: parent.incident,
-  }
-  const data = btoa(
-    Array.from(new TextEncoder().encode(JSON.stringify(event)), (n) =>
-      String.fromCharCode(n)
-    ).join('')
-  )
-  const { messageIds } = await request<{ messageIds?: string[] }>(
-    resourcePath(config.topic, 'topics') + ':publish',
-    config.subscription,
-    grant,
-    signal,
-    {
-      messages: [
-        { data, attributes: { type: 'feed.reply', reply_to: parent.id } },
-      ],
-    }
-  )
-  if (messageIds?.length !== 1 || !messageIds[0])
-    throw new Error(
-      'Publish was not confirmed. Check the feed before retrying.'
-    )
-  return {
-    id: messageIds[0],
-    author: grant.email,
-    text,
-    time: new Date().toISOString(),
-    parent: parent.id,
-    session: parent.session,
-    incident: parent.incident,
-  }
 }
 
 /** The adapter accepts only native text requests on its paired client route.
@@ -505,42 +479,39 @@ export async function publishPrompt(
   return messageIds[0]
 }
 
-/** A feed selector is never a destination. Only explicit, standalone @mentions
- * in the composed message become wake-up attributes. Do not match email addresses. */
-export function mentionAttributes(text: string) {
-  const attrs: Record<string, string> = {}
-  for (const match of text.matchAll(/(?:^|[\s([{])@([^\s,;:!?()[\]{}]+)/g)) {
-    const token = match[1]!.replace(/[.]+$/, '')
-    const mention = token.includes('.') ? token.toLowerCase() : token
-    if (
-      !isHumanHandle(mention) &&
-      !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)?$/.test(
-        mention
-      )
-    )
-      throw new Error('Invalid mention: @' + mention)
-    attrs[mention.includes('/') ? 'mention.' + mention : 'mention/' + mention] =
-      'true'
-  }
-  return attrs
+export type ReplyTarget = { handle: string; requestId: string }
+
+/** Never derive a recipient from a proxy, a group mention or the body. */
+export function replyTarget(post: FeedPost): ReplyTarget | undefined {
+  const a = post.attributes
+  const handle = authorHandle(a?.author)
+  if (
+    a?.protocol !== 'aisre-agent-v1' ||
+    !handle ||
+    !post.requestId ||
+    post.requestId !== a.request_id ||
+    post.author !== a.author
+  )
+    return
+  return { handle, requestId: post.requestId }
 }
+
 /** Publish one named-agent event, not an app-server RPC. Google acceptance is
  * not evidence that any agent has received or answered the request. */
 export async function publishAgentRequest(
   config: FeedConfig,
   grant: FeedGrant,
   text: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  reply?: ReplyTarget
 ) {
-  const mentions = mentionAttributes(text)
   if (!text.trim() || text.length > MAX_TEXT)
     throw new Error('Enter a message of up to 4000 characters.')
+  const mentions = mentionAttributes(text)
+  if (reply && !mentions['mention/' + reply.handle])
+    throw new Error('Include @' + reply.handle + ' or cancel the reply.')
   const body = {
-    request_id: crypto.randomUUID(),
-    // The adapter validates reply_to as a client name. Only author identifies
-    // the person, and it always comes from this publish's verified grant.
-    author: grant.email,
-    reply_to: 'olympus-aisre-ui',
+    request_id: reply?.requestId ?? crypto.randomUUID(),
     text,
   }
   const data = btoa(
@@ -559,11 +530,8 @@ export async function publishAgentRequest(
           data,
           attributes: {
             protocol: 'aisre-agent-v1',
-            sender: body.reply_to,
-            author: body.author,
+            author: grant.email,
             request_id: body.request_id,
-            direction: 'request',
-            'event.type/message': 'true',
             ...mentions,
           },
         },

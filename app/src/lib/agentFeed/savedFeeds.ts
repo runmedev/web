@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { rootUri } from './conversations'
-import { humanAuthor, humanHandle } from './identity'
+import { humanHandle } from './identity'
 import { compileSelector } from './selectors'
 
 export interface SavedFeed {
@@ -11,7 +11,7 @@ export interface SavedFeed {
 }
 const defaults: SavedFeed[] = [
   { id: 'aisre', name: 'AISRE activity', selector: 'protocol=aisre-agent-v1' },
-  { id: 'alerts', name: 'Alerts', selector: 'event.type/alert=true' },
+  { id: 'alerts', name: 'Alerts', selector: 'alert.state' },
   { id: 'broadcasts', name: 'Broadcasts', selector: 'mention/all=true' },
 ]
 const prefix = 'runme.agentFeed.view.v1:'
@@ -107,9 +107,7 @@ export type FeedSender = { key: string; value: string }
 export function postSender(
   attrs?: Record<string, string>
 ): FeedSender | undefined {
-  const author = humanAuthor(attrs)
-  if (author) return { key: 'author', value: author }
-  for (const key of ['sender', 'agent', 'author', 'sender_id']) {
+  for (const key of ['author', 'sender', 'agent', 'sender_id']) {
     const value = attrs?.[key]
     if (value?.trim() && JSON.stringify(value).length + key.length + 1 <= 2048)
       return { key, value }

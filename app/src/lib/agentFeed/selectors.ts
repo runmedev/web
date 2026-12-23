@@ -87,14 +87,23 @@ export function matchingPosts<T extends import('./pubsub').FeedPost>(
     seen = new Set<string>()
   return posts.filter((p) => {
     if (!p.attributes || !match(p.attributes)) return false
-    if (
-      p.attributes.protocol !== 'aisre-agent-v1' ||
-      p.attributes.direction !== 'reply' ||
-      !p.requestId ||
-      !p.replyAgent
-    )
-      return true
-    const key = JSON.stringify([p.requestId, p.replyAgent])
+    if (p.attributes.protocol !== 'aisre-agent-v1' || !p.requestId) return true
+    // A retry has a new broker ID. Preserve different respondents, revised
+    // answers and changes of outcome on the same request.
+    const { author, request_id } = p.attributes
+    if (!author || !p.finalStatus || request_id !== p.requestId) return true
+    const addresses = Object.entries(p.attributes)
+      .filter(([key, value]) => key.startsWith('mention/') && value === 'true')
+      .map(([key]) => key)
+      .sort()
+    if (!addresses.length) return true
+    const key = JSON.stringify([
+      p.requestId,
+      author,
+      p.finalStatus,
+      p.text,
+      addresses,
+    ])
     if (seen.has(key)) return false
     seen.add(key)
     return true

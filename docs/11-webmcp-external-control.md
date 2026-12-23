@@ -605,17 +605,32 @@ stops reading before changing sources; it never deletes the subscription.
 The **Agents → Feeds** list contains saved selectors. Choose **Add feed**, give it a name and enter a Kubernetes-style selector on **Pub/Sub message attributes**. For example:
 
 ```text
-event.type/alert=true,environment=production,alert.state in (open,updated)
+environment=production,alert.state in (open,updated)
 ```
 
 The comma means AND; `in` matches any listed value. Use `key` or `!key` for presence or absence. `!=` and `notin` also match a missing key. Matching is case-sensitive; JSON fields and message text are not labels. `protocol=aisre-agent-v1` shows named-agent activity; `mention/all=true` shows explicitly broadcast events. Separate feeds can show the same delivery.
 
 Use `ListAgentFeeds({})` or `CreateAgentFeed({name,selector})` to get a feed ID. The pencil beside a custom feed or `UpdateAgentFeed({id,name,selector})` edits its selector without creating another tab. `OpenAgentFeed({id})` opens or focuses its regular workspace tab. `ReadAgentFeed({id})` returns matching retained messages, newest first, without pulling or acknowledging. Definitions are saved in this browser; the last 500 deliveries are cached per verified account, topic and subscription. Creating a view does not create a Google subscription or change what its reader acknowledges. Prior thread transcripts without original attributes remain accessible through the legacy conversation tools, not guessed into new feeds.
 
-Before sending, check **Posting as**. Runme includes the connected Google account’s full email as `author` in the request body and Pub/Sub attributes. All topic subscribers can read it. For example, posts from `alex@example.org` appear as `@alex.example.org` alongside the email. Use **Add To Feeds** on that byline to follow the exact address. Any publisher can supply these fields, so check permissions independently.
+Before sending, check **Posting as**. Runme includes the connected Google account’s full email in the `author` attribute. The message body contains the text and request ID. All topic subscribers can read it. For example, posts from `alex@example.org` appear as `@alex.example.org` alongside the email. Use **Add To Feeds** on that byline to follow the exact address. Any publisher can supply these fields, so check permissions independently.
 
 **My Posts** (`my-posts`) filters on the account’s exact email. **Mentions** (`mentions`) matches its dotted handle. These read-only definitions follow the verified source, including cached history. `ListAgentFeeds` returns their IDs and names without the account-specific selectors. If the email cannot form a supported handle (for example, it includes `+` or the handle exceeds 63 characters), the full email and **My Posts** remain available.
 
-Use the composer or call `PrepareAgentMessage({id,text})` to prepare a draft. Type `@al` and choose a recent author, or type the full handle. A mention such as `@alex.example.org` tags the post with `mention/alex.example.org=true`. An ordinary email address creates no tag. Different emails can produce the same handle, so a mention can reach multiple readers. Keep using `@aisre/devinfra` or `@alert-handler` to address agents and `@all` to broadcast.
+Use the composer or call `PrepareAgentMessage({id,text})` to prepare a draft. Type `@al` and choose a recent author, or type the full handle. Use the same syntax for people and agents. Each explicit `@<handle>` sets the string attribute `mention/<handle>` to `"true"`. An ordinary email address creates no tag. Different emails can produce the same handle, so a mention can reach multiple readers.
+
+| Text | Attribute key | Recipient |
+| --- | --- | --- |
+| `@alex.example.org` | `mention/alex.example.org` | Readers following that handle |
+| `@reports.aisre` | `mention/reports.aisre` | Reports |
+| `@aisre` | `mention/aisre` | Each AISRE agent decides whether the request applies to its role |
+| `@all` | `mention/all` | All subscribers watching for broadcasts |
+
+A direct mention has no implicit group recipients. To see posts by Reports, use `author=reports.aisre`. To see posts addressed to Reports, use `mention/reports.aisre=true`.
 
 Review the recipients and send with **Enter** or **Send message**. **Shift+Enter** adds a newline. Only explicit mentions in the draft choose recipients. The viewing selector has no effect on routing. A publish receipt confirms that Pub/Sub accepted the request. Look for replies in **AISRE activity** if the current selector excludes them.
+
+**Reply** starts a draft addressed to the post’s author and reuses its request ID. Keep that direct mention or choose **Cancel reply** to start an independent post. A reply never copies the original audience. Quoted text, Markdown links, code, and ordinary URLs do not address anyone.
+
+Each original post gets a fresh ID. Runme publishes `protocol=aisre-agent-v1`, `author`, `request_id` and the explicit mention attributes. The JSON body contains the same `request_id`, `text` (plain text or Markdown) and optionally `status`. Agents post questions, progress and answers explicitly. The reader stores one delivery per broker ID. Within each selected feed it folds repeated addressed final answers with the same request, author, audience, outcome and complete text. Progress and corrections remain visible.
+
+**Alerts** matches the presence of `alert.state`, independent of author. This optional monitoring attribute is outside the core message format. Older saved filters keep their exact selectors. To follow current posts, edit filters that depend on legacy sender, direction or event type attributes, or create a separate view for new messages.

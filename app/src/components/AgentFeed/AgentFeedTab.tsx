@@ -263,7 +263,7 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
       prepareNamed: (target, text) => {
         if (!connection || target !== uri || !feed || publishing.current)
           throw new Error('Open a connected, idle feed first.')
-        if (feedDraft.text && feedDraft.text !== text)
+        if (feedDraft.reply || (feedDraft.text && feedDraft.text !== text))
           throw new Error('This feed already has a draft.')
         setFeedDrafts((old) => ({
           ...old,
@@ -501,7 +501,8 @@ function FeedReader({ loginHint }: { loginHint: string | null }) {
         connection.config,
         connection.grant,
         feedDraft.text,
-        controller.signal
+        controller.signal,
+        feedDraft.reply
       )
       if (!controller.signal.aborted)
         setFeedDrafts((old) => ({

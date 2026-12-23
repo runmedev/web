@@ -1,5 +1,5 @@
 import { ContextMenu } from '@radix-ui/themes'
-import { humanHandle } from '../../lib/agentFeed/identity'
+import { authorHandle } from '../../lib/agentFeed/identity'
 import {
   feedUri,
   postSender,
@@ -17,6 +17,8 @@ export function FeedPostCard({
   time,
   attributes,
   requestId,
+  status,
+  onReply,
   sender = postSender(attributes),
 }: {
   author: string
@@ -25,12 +27,13 @@ export function FeedPostCard({
   attributes?: Record<string, string>
   sender?: FeedSender
   requestId?: string
+  status?: string
+  onReply?: () => void
 }) {
-  // Only a matching envelope author can back a personal feed. Older posts
-  // and agent replies retain their original bylines.
+  // Only an explicit envelope author supplies a mentionable handle.
   const handle =
     sender?.key === 'author' && sender.value === author
-      ? humanHandle(author)
+      ? authorHandle(author)
       : undefined
   return (
     <article className="space-y-2 py-4">
@@ -81,13 +84,26 @@ export function FeedPostCard({
             </ContextMenu.Item>
             {!sender && (
               <ContextMenu.Label>
-                No sender attribute on this post
+                No author attribute on this post
               </ContextMenu.Label>
             )}
           </ContextMenu.Content>
         </ContextMenu.Root>
-        {handle && (
+        {handle && handle !== author && (
           <span className="break-all text-xs text-nb-text-muted">{author}</span>
+        )}
+        {status && (
+          <span className="break-all text-xs text-nb-text-muted">{status}</span>
+        )}
+        {handle && onReply && (
+          <button
+            type="button"
+            className="ml-auto text-sm underline"
+            aria-label={'Reply to @' + handle}
+            onClick={onReply}
+          >
+            Reply
+          </button>
         )}
       </header>
       <CachedMessageBody text={text} />
