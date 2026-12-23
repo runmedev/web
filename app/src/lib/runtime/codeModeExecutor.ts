@@ -16,7 +16,12 @@ import {
 } from './appKernelLowLevelApis'
 import { isExecuteCodeMethod, unhandledMethod } from './sandboxMethods'
 import { JSKernel } from './jsKernel'
-import { type NotebookDataLike, createRunmeConsoleApi } from './runmeConsole'
+import {
+  type NotebookDataLike,
+  type NotebookTarget,
+  resolveNotebookTargetUri,
+  createRunmeConsoleApi,
+} from './runmeConsole'
 import {
   CODE_MODE_SANDBOX_ALLOWED_METHODS,
   SandboxJSKernel,
@@ -94,6 +99,49 @@ export type CodeModeExecutor = {
     timeoutMs?: number
     signal?: AbortSignal
   }): Promise<{ output: string; exitCode: number }>
+}
+
+/** Keep Drive sync out of the shared notebook-cell globals and RPC bridge. */
+function createExecuteCodeNotebooks(
+  notebooks: ReturnType<typeof createAppKernelRuntime>['globals']['notebooks'],
+  resolveNotebook: (target?: unknown) => NotebookDataLike | null
+) {
+  return {
+    ...notebooks,
+    /** Sync the mirror only. Refresh remains an explicit editor operation. */
+    sync: async (args: { target: NotebookTarget; readOnly?: boolean }) => {
+      const uri = resolveNotebookTargetUri(args?.target)
+      if (!uri) throw new Error('notebooks.sync requires an explicit target.')
+      const { readOnly = false } = args
+      if (typeof readOnly !== 'boolean')
+        throw new Error('readOnly must be a boolean.')
+      const checkEditor = () => {
+        const notebook = resolveNotebook(uri)
+        if (
+          notebook?.getUri() !== uri ||
+          !notebook.getSnapshot?.().loaded ||
+          !notebook.hasUnsavedEdits
+        )
+          throw new Error('Sync requires an open, loaded notebook.')
+        if (notebook.hasUnsavedEdits())
+          throw new Error('Cannot sync with unsaved edits.')
+        return notebook.getSnapshot()
+      }
+      const snapshot = checkEditor()
+      const store = appState.localNotebooks
+      if (!store) throw new Error('Local notebook mirror is unavailable.')
+      const result = await store.syncDriveLog(uri, readOnly)
+      if (checkEditor() !== snapshot)
+        throw new Error('Notebook changed during sync.')
+      return result
+    },
+    help: async (topic?: string) => {
+      if (topic === 'sync')
+        return 'notebooks.sync({ target: { uri }, readOnly? }) syncs an open Drive-backed .runme and returns { status: "synced", revisionId, remoteUri }. By default this can upload edits. Use readOnly: true for a pull without Drive writes. Rejects on failure, conflict or pending changes. Call notebooks.refresh({ target: { uri } }) afterward to reload from OPFS.'
+      const help = await notebooks.help(topic)
+      return topic ? help : help + '\n- notebooks.sync({ target, readOnly? })'
+    },
+  }
 }
 
 export function createCodeModeExecutor(options: NotebookActions & {
@@ -194,7 +242,11 @@ export function createCodeModeExecutor(options: NotebookActions & {
         networkApi,
         signal: abortController.signal,
       })
-      const { globals } = runtime
+      const notebooks = createExecuteCodeNotebooks(
+        runtime.globals.notebooks,
+        resolveNotebook
+      )
+      const globals = { ...runtime.globals, notebooks }
       let finalExitCode = 0
       const kernelRun =
         mode === 'sandbox'
@@ -222,6 +274,7 @@ export function createCodeModeExecutor(options: NotebookActions & {
                     opfsApi,
                     networkApi,
                     runtime,
+                    notebooks,
                   }),
               },
             }).run(normalizedCode, { signal: abortController.signal })
@@ -303,17 +356,23 @@ async function handleSandboxAppKernelBridgeCall({
   opfsApi,
   networkApi,
   runtime,
+  notebooks,
 }: {
   method: string
   args: unknown[]
   runmeApi: ReturnType<typeof createRunmeConsoleApi>
   opfsApi: ReturnType<typeof createAppKernelOpfsApi>
   networkApi: ReturnType<typeof createAppKernelNetworkApi>
+  notebooks: ReturnType<typeof createExecuteCodeNotebooks>
   runtime: ReturnType<typeof createAppKernelRuntime>
 }): Promise<unknown> {
   const { globals, bridge } = runtime
+  if (method === 'notebooks.help')
+    return notebooks.help(args[0] as string | undefined)
   if (!isExecuteCodeMethod(method)) return bridge.call(method, args)
   switch (method) {
+    case 'notebooks.sync':
+      return notebooks.sync(args[0] as Parameters<typeof notebooks.sync>[0])
     case 'drive.createNotebook':
       return globals.drive.createNotebook(
         String(args[0] ?? ''), String(args[1] ?? ''),

@@ -13,6 +13,7 @@ import {
   __resetNotebookDataControllerForTests,
   getNotebookDataController,
 } from './notebookDataController'
+import { appState } from './runtime/AppState'
 import { useInProcessSandbox } from './runtime/sandboxTestSession'
 import { useCodeModeExecutor } from './runtime/useCodeModeExecutor'
 import type {
@@ -339,7 +340,7 @@ describe('NotebookDataController', () => {
   })
 
   /** A disposable writable Drive mirror shared by the editor and ExecuteCode. */
-  async function openRefreshFixture() {
+  async function openRefreshFixture(name = 'fixture.json') {
     const uri = 'local://file/refresh'
     const remoteId = 'https://drive.google.com/file/d/refresh/view'
     const store = createFakeLocalNotebooks()
@@ -351,7 +352,7 @@ describe('NotebookDataController', () => {
     }
     store.records.set(uri, {
       id: uri,
-      name: 'fixture.json',
+      name,
       remoteId,
       notebook,
     })
@@ -407,6 +408,71 @@ describe('NotebookDataController', () => {
       expect(data.getNotebook().cells[17].value).toBe('DevInfra scorecard')
       expect(store.reconcileDriveNotebook).toHaveBeenCalledWith(uri)
       expect(store.save).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['sandbox', 'browser'] as const)(
+    'syncs the mirror before explicit OPFS refresh through %s ExecuteCode',
+    async (mode) => {
+      const { controller, store, uri, data } =
+        await openRefreshFixture('fixture.runme')
+      const receipt = {
+        status: 'synced',
+        revisionId: 'opaque-head',
+        remoteUri: store.records.get(uri)!.remoteId,
+      }
+      const syncDriveLog = vi.fn(async () => {
+        store.records.get(uri)!.notebook = createNotebook('new instructions')
+        return receipt
+      })
+      const previous = appState.localNotebooks
+      vi.spyOn(currentDocContext, 'useCurrentDoc').mockReturnValue({
+        getCurrentDoc: () => uri,
+      } as ReturnType<typeof currentDocContext.useCurrentDoc>)
+      vi.spyOn(notebookContext, 'useNotebookContext').mockReturnValue({
+        getNotebookData: controller.getNotebookData.bind(controller),
+        refreshNotebook: controller.refreshNotebook.bind(controller),
+        useNotebookList: () => controller.getOpenNotebooks(),
+      } as ReturnType<typeof notebookContext.useNotebookContext>)
+      if (mode === 'sandbox') useInProcessSandbox()
+      const { result, unmount } = renderHook(() =>
+        useCodeModeExecutor({ mode })
+      )
+      try {
+        appState.setLocalNotebooks(
+          Object.assign(store, { syncDriveLog }) as unknown as LocalNotebooks
+        )
+        const execution = await result.current.execute({
+          source: 'webmcp',
+          code: `const target={uri:"${uri}"}
+          const help = await notebooks.help('sync')
+          if (!help.includes('readOnly')) throw Error('Missing sync help')
+          const receipt = await notebooks.sync({target, readOnly:true})
+          const before = (await notebooks.get(target)).notebook.cells.length
+          const after = (await notebooks.refresh({target})).notebook.cells[0].value
+          console.log(JSON.stringify({receipt,before,after}))`,
+        })
+        expect(JSON.parse(execution.output)).toEqual({
+          receipt,
+          before: 17,
+          after: 'new instructions',
+        })
+        expect(syncDriveLog).toHaveBeenCalledWith(uri, true)
+        const dirty = vi.spyOn(data, 'hasUnsavedEdits').mockReturnValue(true)
+        const rejected = await result.current.execute({
+          source: 'webmcp',
+          code: `try { await notebooks.sync({target:{uri:"${uri}"}}) }
+            catch (error) { console.log(String(error)) }`,
+        })
+        dirty.mockRestore()
+        expect(rejected.output).toContain('unsaved edits')
+        expect(syncDriveLog).toHaveBeenCalledOnce()
+        expect(data.getNotebook().cells[0].value).toBe('new instructions')
+        expect(store.sync).not.toHaveBeenCalled()
+      } finally {
+        appState.setLocalNotebooks(previous)
+        unmount()
+      }
     }
   )
 
