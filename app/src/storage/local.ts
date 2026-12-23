@@ -684,6 +684,16 @@ export class LocalNotebooks extends Dexie {
     }))
   }
 
+  /** All Drive sync paths must respect the owner's credentials and connectivity. */
+  private requireDriveAvailable(): void {
+    if (
+      !this.driveAvailable ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ) {
+      throw new SyncDeferred(120_000)
+    }
+  }
+
   /** Bounded parallelism across files; the queue and inner locks exclude same-file work. */
   private queueDriveWork(
     kind: string,
@@ -713,13 +723,7 @@ export class LocalNotebooks extends Dexie {
         if (!options.immediate && isPermanentDriveSyncError(previousError))
           throw new Error(previousError)
       }
-      if (
-        usesDrive &&
-        (this.driveAvailable === false ||
-          (typeof navigator !== 'undefined' && navigator.onLine === false))
-      ) {
-        throw new SyncDeferred(120_000)
-      }
+      if (usesDrive) this.requireDriveAvailable()
       if (!options.immediate && record) {
         const succeededAt =
           kind === 'source'
@@ -2089,6 +2093,7 @@ export class LocalNotebooks extends Dexie {
           'Sync requires an initialized Drive-backed .runme notebook.'
         )
       }
+      if (isNativeDriveFile(record.mimeType)) throw new UnsupportedDriveSyncError()
       if (record.conflict) throw new Error('Cannot sync a conflicted notebook.')
       return record
     }
@@ -2100,6 +2105,7 @@ export class LocalNotebooks extends Dexie {
         const current = await requireLog()
         if (current.remoteId !== remoteId)
           throw new Error('Drive target changed before sync.')
+        this.requireDriveAvailable()
         await this.syncOperationLogDrive(localUri, current, true)
       })
     } else {

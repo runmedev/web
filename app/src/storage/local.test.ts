@@ -3596,6 +3596,15 @@ async function createRecoveryFixture(formatVersion: 1 | 2 = 1) {
 }
 
 describe('Drive v3 operation-log revision recovery', () => {
+  it('honors the Drive availability gate without retrying a pull as a write', async () => {
+    const f = await createRecoveryFixture()
+    f.store.setDriveSyncAvailable(false)
+    await expect(f.store.syncDriveLog(f.uri, true)).rejects.toThrow('Sync deferred')
+    expect(f.drive.getVersionMetadata).not.toHaveBeenCalled()
+    expect(f.drive.loadContent).not.toHaveBeenCalled()
+    expect(f.drive.saveContentAfterVersionCheck).not.toHaveBeenCalled()
+  })
+
   it('pulls the verified Drive head, including unchanged content, without uploads or retention writes', async () => {
     const f = await createRecoveryFixture()
     f.write('r1', f.document([f.a]))

@@ -52,12 +52,12 @@ func TestRuntimePublicationAndStablePin(t *testing.T) {
 	inputs := buildInputsFixture(t.TempDir())
 	inputs.WebRepo = repo
 	inputs.WebCommit = git("rev-parse", "HEAD")
-	publish := func(follow bool) string {
+	publish := func(follow bool, rpcVersion int) string {
 		t.Helper()
 		dist := desiredBuildFixture(t, inputs)
 		buildID, _ := inputs.id()
 		id := inputs.WebCommit + "-" + buildID
-		metadata := map[string]any{"recoveredControlFormat": 1, "tabRecoveryFormat": 1, "tabAdmissionFormat": 1, "storageControlFormat": 1, "releaseId": id, "appEntry": "app.js", "styles": []string{}, "requiredCapabilities": []string{"durable-prepare-v1", "epoch-fence-v1", "owner-lock-v1"}, "owner": map[string]any{"buildId": strings.Split(id, "-")[1], "entry": "storage-owner.js", "rpcMin": 9, "rpcMax": 9}, "launcherProtocol": map[string]any{"min": 1, "max": 1}, "storageCompatibilityId": "runme-schema9-oplog2-payload1-console1"}
+		metadata := map[string]any{"recoveredControlFormat": 1, "tabRecoveryFormat": 1, "tabAdmissionFormat": 1, "storageControlFormat": 1, "releaseId": id, "appEntry": "app.js", "styles": []string{}, "requiredCapabilities": []string{"durable-prepare-v1", "epoch-fence-v1", "owner-lock-v1"}, "owner": map[string]any{"buildId": strings.Split(id, "-")[1], "entry": "storage-owner.js", "rpcMin": rpcVersion, "rpcMax": rpcVersion}, "launcherProtocol": map[string]any{"min": 1, "max": 1}, "storageCompatibilityId": "runme-schema9-oplog2-payload1-console1"}
 		receipt, _ := json.Marshal(releaseAcceptance{1, id, "controlled-releases-v1"})
 		writeArchiveFixture(t, dist, "release-acceptance.json", string(receipt))
 		raw, _ := json.Marshal(metadata)
@@ -73,7 +73,7 @@ func TestRuntimePublicationAndStablePin(t *testing.T) {
 		}
 		return id
 	}
-	first := publish(true)
+	first := publish(true, 9)
 	manifestRaw, _, err := readObject(ctx, inputs.Bucket, "version/"+first+"/release.json")
 	if err != nil || !strings.Contains(string(manifestRaw), `"recoveredControlFormat": 1`) || !strings.Contains(string(manifestRaw), `"tabRecoveryFormat": 1`) || !strings.Contains(string(manifestRaw), `"tabAdmissionFormat": 1`) || !strings.Contains(string(manifestRaw), `"storageControlFormat": 1`) {
 		t.Fatal("recovery capability missing from published manifest", err)
@@ -98,7 +98,7 @@ func TestRuntimePublicationAndStablePin(t *testing.T) {
 		t.Fatal("no-op changed pointer")
 	}
 	inputs.BuildRevision = "2"
-	second := publish(false)
+	second := publish(false, 10)
 	pinned, _, _ := readObject(ctx, inputs.Bucket, "channels/stable.json")
 	if string(pinned) != string(stable) {
 		t.Fatal("stable pin advanced")
