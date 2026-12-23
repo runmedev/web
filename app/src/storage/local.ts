@@ -687,7 +687,7 @@ export class LocalNotebooks extends Dexie {
   /** All Drive sync paths must respect the owner's credentials and connectivity. */
   private requireDriveAvailable(): void {
     if (
-      !this.driveAvailable ||
+      this.driveAvailable === false ||
       (typeof navigator !== 'undefined' && navigator.onLine === false)
     ) {
       throw new SyncDeferred(120_000)
