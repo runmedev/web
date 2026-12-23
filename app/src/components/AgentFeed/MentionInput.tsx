@@ -40,7 +40,7 @@ export function MentionInput({
   // Complete a standalone token, never an email or part of an agent route.
   const source = useMemo(() => mentionSource(text), [text])
   const prefix =
-    caret !== undefined && /^[\s,;:!?()[\]{}]|^$/.test(text.slice(caret))
+    caret !== undefined && /^[\s,;:!?…()[\]{}]|^$/.test(source.slice(caret))
       ? /(?:^|[\s([{,;])@([a-z0-9_.-]*)$/i
           .exec(source.slice(0, caret))?.[1]
           ?.toLowerCase()

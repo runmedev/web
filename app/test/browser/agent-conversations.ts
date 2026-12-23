@@ -116,7 +116,7 @@ try {
         tagged
           ? '@reports.aisre @aisre status?\nLine two @alex.example.org'
           : reply
-            ? '@reports.aisre Thanks'
+            ? '**@reports.aisre** Thanks'
             : 'General update'
       )
       published.push(data)
@@ -413,7 +413,7 @@ try {
   await message.fill('@aisre Thanks')
   const sendReply = feed.getByRole('button', { name: 'Send message' })
   assert.ok(await sendReply.isDisabled())
-  await message.fill('@reports.aisre Thanks')
+  await message.fill('**@reports.aisre** Thanks')
   await sendReply.click()
   await feed.getByText(/Published request/).waitFor()
   assert.equal(published[2].request_id, published[0].request_id)
@@ -436,7 +436,10 @@ try {
   )
   await call('OpenAgentFeed', { id: saved.id })
   await call('OpenAgentFeed', { id: 'my-posts' })
-  await feed.getByText('@reports.aisre Thanks', { exact: true }).waitFor()
+  await feed
+    .locator('article')
+    .filter({ hasText: '@reports.aisre Thanks' })
+    .waitFor()
   await call('OpenAgentFeed', { id: saved.id })
   const beforeReload = subscriptions
   await page.reload()

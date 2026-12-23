@@ -79,6 +79,23 @@ describe('Pub/Sub timeline', () => {
       })
     }
   })
+  it.each([
+    '**@reports.aisre** check that',
+    '*@reports.aisre*',
+    '_@reports.aisre_',
+    '***@reports.aisre***',
+    'Please ask @reports.aisre…',
+    'Please **ask _@reports.aisre_**…',
+  ])(
+    'routes emphasized prose without changing the published text: %s',
+    async (text) => {
+      http.mockResolvedValueOnce(json({ messageIds: ['receipt'] }))
+      await publishAgentRequest(config, grant, text, signal)
+      const [message] = JSON.parse(http.mock.calls[0][1].body).messages
+      expect(message.attributes['mention/reports.aisre']).toBe('true')
+      expect(decodePost({ ...wire, ...message }).text).toBe(text)
+    }
+  )
   it('keeps legacy senders and agent answers distinct from human bylines', () => {
     const attributes = { sender: 'olympus-aisre-ui' }
     expect(decodePost({ ...wire, attributes }).author).toBe(attributes.sender)

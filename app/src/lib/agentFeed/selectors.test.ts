@@ -180,6 +180,10 @@ it('normalizes explicit people alongside agents without inferring people from sh
 it('ignores quoted text, code, links, URLs and email addresses', () => {
   const text = [
     'Contact alex@example.org or https://example.org/(@hidden)',
+    'https://example.org/**@hidden** and **alex@example.org**',
+    'alex**@example.org** **\\@hidden** and `**@hidden**`',
+    '[**@hidden**](https://example.org/@hidden)',
+    '“Try **@hidden** and @hidden”',
     '"please @all" and ‘try @hidden’ and `ask @hidden`',
     '[@hidden](https://example.org) and \\@hidden',
     '',
