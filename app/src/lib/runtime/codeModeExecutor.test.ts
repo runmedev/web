@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { parser_pb } from '../../runme/client'
 import { storageWorkersApi } from '../../storage/workerDiagnostics'
+import * as driveTransfer from '../driveTransfer'
 import { explorerSync } from '../explorerSync'
 import { appLogger } from '../logging/runtime'
 import { __resetTabIdForTests, getClaimedSessionId } from '../tabIdentity'
@@ -11,10 +12,20 @@ import { getRunmeVersionInfo } from '../versionInfo'
 import { saveGraderSettings } from '../suggestionGrader'
 import { appState } from './AppState'
 import {
-  createCodeModeExecutor,
+  createCodeModeExecutor as createWithActions,
   getCodeModeErrorOutput,
 } from './codeModeExecutor'
+import { useInProcessSandbox } from './sandboxTestSession'
 import { SandboxJSKernel } from './sandboxJsKernel'
+
+import { detachedNotebookActions, type NotebookActions } from './appKernelRuntime'
+
+function createCodeModeExecutor(
+  options: Omit<Parameters<typeof createWithActions>[0], keyof NotebookActions> &
+    Partial<NotebookActions>
+) {
+  return createWithActions({ ...detachedNotebookActions, ...options })
+}
 
 const createNotebook = () => {
   const notebook = create(parser_pb.NotebookSchema, {
@@ -30,6 +41,26 @@ const createNotebook = () => {
 }
 
 describe('codeModeExecutor', () => {
+  it('routes documented release and Drive helpers through ExecuteCode', async () => {
+    useInProcessSandbox()
+    const createFile = vi.spyOn(driveTransfer, 'createDriveNotebook').mockResolvedValue({
+      fileId: 'demo', fileName: 'demo.runme', remoteUri: 'drive://demo', localUri: 'local://demo',
+    })
+    const executor = createCodeModeExecutor({ mode: 'sandbox', resolveNotebook: () => null })
+    const result = await executor.execute({
+      source: 'webmcp',
+      code: `
+        console.log(await app.releases.help())
+        const file = await drive.createNotebook('folder', 'demo.runme', { idempotencyKey: 'fixture' })
+        console.log(file.localUri)
+      `,
+    })
+    expect(result.exitCode).toBe(0)
+    expect(result.output).toContain('app.releases.get()')
+    expect(result.output).toContain('local://demo')
+    expect(createFile).toHaveBeenCalledWith('folder', 'demo.runme', { idempotencyKey: 'fixture' })
+  })
+
   it.each(['browser', 'sandbox'] as const)(
     'exposes worker control without a notebook in %s mode',
     async (mode) => {

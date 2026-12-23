@@ -14,7 +14,6 @@ import {
   RunmeMetadataKey,
   parser_pb,
 } from '../contexts/CellContext'
-import { callAgentsBridge } from './agents/bridge'
 import { isHtmlLanguageId } from './cellContent'
 import { DERIVED_NOTEBOOK_KEY, parseDerivedSource } from './derivedNotebook'
 import { googleAnalytics } from './googleAnalytics'
@@ -30,7 +29,7 @@ import { markOnboardingTaskComplete } from './onboarding'
 import { isOutputReferenceCell } from './outputReference'
 import { buildExecuteRequest } from './runme'
 import type { Runner } from './runner'
-import { createAppJsGlobals } from './runtime/appJsGlobals'
+import { createAppKernelRuntime, type NotebookActions, detachedNotebookActions } from './runtime/appKernelRuntime'
 import {
   type AppKernelRunnerMode,
   isAppKernelRunnerName,
@@ -43,13 +42,7 @@ import {
   getJupyterManager,
 } from './runtime/jupyterManager'
 import {
-  type NotebooksApiBridgeServer,
-  createHostNotebooksApi,
-  createNotebooksApiBridgeServer,
-} from './runtime/notebooksApiBridge'
-import {
   type NotebookDataLike,
-  type RunmeConsoleApi,
   createRunmeConsoleApi,
 } from './runtime/runmeConsole'
 import {
@@ -57,7 +50,6 @@ import {
   getRunnersManager,
 } from './runtime/runnersManager'
 import { SandboxJSKernel } from './runtime/sandboxJsKernel'
-import { getClaimedSessionId } from './tabIdentity'
 import { showToast } from './toast'
 
 /**
@@ -547,6 +539,9 @@ export class NotebookData {
   private refToCellData: Map<string, CellData> = new Map()
   // Debounce auto-save writes so keystrokes don't trigger a full disk write
   // (and in dev, a Vite page reload) on every change.
+  // A failed save must keep refresh blocked. A newer edit gets its own token
+  // so an older save completing cannot mark that edit as saved.
+  private pendingEdit?: symbol
   private persistTimer: ReturnType<typeof setTimeout> | null = null
   private persistInFlight: Promise<void> = Promise.resolve()
   private readonly persistDelayMs = 750
@@ -554,9 +549,7 @@ export class NotebookData {
     target?: unknown
   ) => NotebookDataLike | null
   private readonly listNotebooksForAppKernel: () => NotebookDataLike[]
-  private readonly requestNotebookWriteAccess?: (
-    uri: string
-  ) => Promise<unknown>
+  private readonly notebookActions: NotebookActions
 
   constructor({
     notebook,
@@ -567,7 +560,7 @@ export class NotebookData {
     readOnly = false,
     resolveNotebookForAppKernel,
     listNotebooksForAppKernel,
-    requestNotebookWriteAccess,
+    notebookActions = detachedNotebookActions,
   }: {
     notebook: parser_pb.Notebook
     uri: string
@@ -577,7 +570,7 @@ export class NotebookData {
     readOnly?: boolean
     resolveNotebookForAppKernel?: (target?: unknown) => NotebookDataLike | null
     listNotebooksForAppKernel?: () => NotebookDataLike[]
-    requestNotebookWriteAccess?: (uri: string) => Promise<unknown>
+    notebookActions?: NotebookActions
   }) {
     this.uri = uri
     this.name = name
@@ -601,7 +594,7 @@ export class NotebookData {
       (() => {
         return [this]
       })
-    this.requestNotebookWriteAccess = requestNotebookWriteAccess
+    this.notebookActions = notebookActions
   }
 
   private matchesNotebookTarget(target: unknown): boolean {
@@ -638,6 +631,11 @@ export class NotebookData {
   /** Current immutable snapshot for rendering. */
   getSnapshot(): NotebookSnapshot {
     return this.snapshotCache
+  }
+
+  /** True through debounce, in-flight persistence and failed local saves. */
+  hasUnsavedEdits(): boolean {
+    return this.pendingEdit !== undefined
   }
 
   async flushPendingPersist(): Promise<void> {
@@ -1278,17 +1276,13 @@ export class NotebookData {
     const runmeApi = createRunmeConsoleApi({
       resolveNotebook: () => this,
     })
-    const hostNotebooksApi = createHostNotebooksApi({
-      resolveNotebook: this.resolveNotebookForAppKernel,
-      listNotebooks: this.listNotebooksForAppKernel,
-    })
     const abortController = new AbortController()
     const richOutputs: parser_pb.CellOutput[] = []
-    const appGlobals = createAppJsGlobals({
+    const { globals: appGlobals, bridge } = createAppKernelRuntime({
       runme: runmeApi,
       resolveNotebook: this.resolveNotebookForAppKernel,
       listNotebooks: this.listNotebooksForAppKernel,
-      requestNotebookWriteAccess: this.requestNotebookWriteAccess,
+      ...this.notebookActions,
       signal: abortController.signal,
       displayOutput: (mime, value) => {
         if (abortController.signal.aborted) return
@@ -1304,10 +1298,6 @@ export class NotebookData {
         )
       },
     })
-    const notebooksApiBridgeServer = createNotebooksApiBridgeServer({
-      notebooksApi: appGlobals.notebooks as typeof hostNotebooksApi,
-    })
-
     let stdout = ''
     let stderr = ''
     let finalExitCode = 0
@@ -1352,16 +1342,7 @@ export class NotebookData {
       languageId === 'javascript'
         ? mode === 'sandbox'
           ? new SandboxJSKernel({
-              bridge: {
-                call: async (method, args) =>
-                  this.handleSandboxAppKernelCall(
-                    method,
-                    args,
-                    runmeApi,
-                    notebooksApiBridgeServer,
-                    appGlobals
-                  ),
-              },
+              bridge,
               hooks,
             }).run(source, { signal: abortController.signal })
           : new JSKernel({
@@ -1441,113 +1422,6 @@ export class NotebookData {
           },
         })
       })
-  }
-
-  private async handleSandboxAppKernelCall(
-    method: string,
-    args: unknown[],
-    runmeApi: RunmeConsoleApi,
-    notebooksApiBridgeServer: NotebooksApiBridgeServer,
-    appGlobals: ReturnType<typeof createAppJsGlobals>
-  ): Promise<unknown> {
-    const target = args[0]
-    if (method.startsWith('agents.'))
-      return callAgentsBridge(appGlobals.agents, method, args)
-    switch (method) {
-      case 'runme.clear':
-        return runmeApi.clear(target)
-      case 'runme.clearOutputs':
-        return runmeApi.clearOutputs(target)
-      case 'runme.runAll':
-        return runmeApi.runAll(target)
-      case 'runme.rerun':
-        return runmeApi.rerun(target)
-      case 'runme.help':
-        return runmeApi.help()
-      case 'tour.show':
-        return appGlobals.tour.show(
-          args[0] as Parameters<typeof appGlobals.tour.show>[0]
-        )
-      case 'tour.dismiss':
-        return appGlobals.tour.dismiss()
-      case 'tour.listTargets':
-        return appGlobals.tour.listTargets()
-      case 'tour.getUiSnapshot':
-        return appGlobals.tour.getUiSnapshot()
-      case 'tour.waitForUiChange':
-        return appGlobals.tour.waitForUiChange(
-          args[0] as Parameters<typeof appGlobals.tour.waitForUiChange>[0]
-        )
-      case 'tour.setActivePanel':
-        return appGlobals.tour.setActivePanel(
-          args[0] as Parameters<typeof appGlobals.tour.setActivePanel>[0]
-        )
-      case 'tour.help':
-        return appGlobals.tour.help()
-      case 'ui.selectRenderedMarkdown':
-        return appGlobals.ui.selectRenderedMarkdown(
-          args[0] as Parameters<typeof appGlobals.ui.selectRenderedMarkdown>[0]
-        )
-      case 'ui.openContextMenu':
-        return appGlobals.ui.openContextMenu(
-          args[0] as Parameters<typeof appGlobals.ui.openContextMenu>[0]
-        )
-      case 'ui.prepareRenderedComment':
-        return appGlobals.ui.prepareRenderedComment(
-          args[0] as Parameters<typeof appGlobals.ui.prepareRenderedComment>[0]
-        )
-      case 'ui.clearSelection':
-        return appGlobals.ui.clearSelection()
-      case 'ui.help':
-        return appGlobals.ui.help()
-      case 'runme.getCurrentNotebook': {
-        const notebook = runmeApi.getCurrentNotebook()
-        if (!notebook) {
-          return null
-        }
-        return {
-          uri: notebook.getUri(),
-          name: notebook.getName(),
-          cellCount: notebook.getNotebook().cells.length,
-        }
-      }
-      case 'app.getVersion':
-        return appGlobals.app.getVersion()
-      case 'app.getSessionId':
-        return getClaimedSessionId()
-      case 'app.getSessionID':
-        return getClaimedSessionId()
-      case 'embed':
-      case 'notebooks.embed':
-        return appGlobals.embed(
-          args[0] as Parameters<typeof appGlobals.embed>[0],
-          (args[1] as
-            | { target?: unknown; alt?: string; name?: string }
-            | undefined) ?? undefined
-        )
-      case 'notebooks.attach':
-        return (appGlobals.notebooks as any).attach(args[0], args[1])
-      case 'documents.get':
-        return appGlobals.documents.get(String(args[0] ?? ''))
-      case 'documents.update':
-        return appGlobals.documents.update(
-          String(args[0] ?? ''),
-          String(args[1] ?? ''),
-          (args[2] as {
-            mimeType?: string
-            expectedVersion?: string
-            flush?: boolean
-          }) ?? undefined
-        )
-      default:
-        if (method.startsWith('notebooks.')) {
-          return notebooksApiBridgeServer.handleMessage({
-            method,
-            args,
-          })
-        }
-        throw new Error(`Unsupported sandbox AppKernel method: ${method}`)
-    }
   }
 
   private async runCodeCellWithJupyterKernel(
@@ -2130,10 +2004,12 @@ export class NotebookData {
       return
     }
     const store = this.notebookStore
+    const edit = this.pendingEdit
     const save = this.persistInFlight
       .catch(() => undefined)
       .then(async () => {
         await store.save(this.uri, this.notebook)
+        if (this.pendingEdit === edit) this.pendingEdit = undefined
       })
     this.persistInFlight = save.catch((error) => {
       console.error('NotebookData failed to persist notebook', {
@@ -2155,6 +2031,7 @@ export class NotebookData {
     if (this.persistTimer) {
       clearTimeout(this.persistTimer)
     }
+    this.pendingEdit = Symbol()
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null
       void this.persist()

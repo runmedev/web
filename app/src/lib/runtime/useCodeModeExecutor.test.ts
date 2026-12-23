@@ -3,7 +3,7 @@ import { create } from '@bufbuild/protobuf'
 import { describe, expect, it, vi } from 'vitest'
 
 import { parser_pb } from '../../runme/client'
-import { createHostNotebooksApi } from './notebooksApiBridge'
+import { createNotebooksApi } from './runmeConsole'
 import { createCodeModeNotebookAdapter } from './useCodeModeExecutor'
 
 describe('createCodeModeNotebookAdapter', () => {
@@ -50,7 +50,7 @@ describe('createCodeModeNotebookAdapter', () => {
       loadNotebook: vi.fn(),
     }
     const adapter = createCodeModeNotebookAdapter(source)
-    const notebooks = createHostNotebooksApi({
+    const notebooks = createNotebooksApi({
       resolveNotebook: () => adapter,
       listNotebooks: () => [adapter],
     })

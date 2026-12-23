@@ -1,5 +1,5 @@
 import { appLogger } from '../logging/runtime'
-import { SANDBOX_NOTEBOOKS_API_METHODS } from './notebooksApiBridge'
+import { cellMethods, sandboxMethods } from './sandboxMethods'
 import { makeJsonSafe } from './runmeConsole'
 
 type KernelHooks = {
@@ -63,223 +63,14 @@ function serializeHostError(error: unknown): string | SerializedHostError {
   })
 }
 
-const DEFAULT_SANDBOX_ALLOWED_METHODS = [
-  'runme.storageWorkers.list',
-  'runme.storageWorkers.listSessions',
-  'runme.logs.listWorkerSessions',
-  'runme.logs.getWorkerStatus',
-  'runme.logs.readWorkerLogs',
-  'runme.storageWorkers.status',
-  'runme.storageWorkers.readLogs',
-  'runme.storageWorkers.restart',
-  'runme.storageWorkers.help',
-  'agents.monitor',
-  'agents.get',
-  'agents.pause',
-  'agents.resume',
-  'agents.older',
-  'agents.retryHistory',
-  'agents.newer',
-  'agents.latest',
-  'agents.help',
-  'runme.clear',
-  'runme.clearOutputs',
-  'runme.runAll',
-  'runme.rerun',
-  'runme.getCurrentNotebook',
-  'runme.help',
-  'tour.show',
-  'tour.dismiss',
-  'tour.listTargets',
-  'tour.getUiSnapshot',
-  'tour.waitForUiChange',
-  'tour.setActivePanel',
-  'tour.help',
-  'ui.selectRenderedMarkdown',
-  'ui.openContextMenu',
-  'ui.prepareRenderedComment',
-  'ui.clearSelection',
-  'ui.help',
-  'embed',
-  'notebookDiff.listDriveRevisions',
-  'notebookDiff.diffDriveRevision',
-  'notebookDiff.openDiffTab',
-  'notebookDiff.openConflictDiff',
-  'notebookDiff.listConflictCells',
-  'notebookDiff.restoreDeletedCell',
-  'notebookDiff.restoreAllDeletedCells',
-  'notebookDiff.help',
-  'trainingExamples.extract',
-  'suggestionGrader.getSettings',
-  'suggestionGrader.setSettings',
-  'suggestionGrader.grade',
-  'suggestionGrader.help',
-  'trainingExamples.prepare',
-  'trainingExamples.preview',
-  'trainingExamples.show',
-  'trainingExamples.encodeSftExample',
-  'trainingExamples.encodeJsonl',
-  'trainingExamples.uploadOpenAIJsonl',
-  'trainingExamples.submitTrainingJob',
-  'trainingExamples.getTrainingJob',
-  'trainingExamples.cancel',
-  'trainingExamples.help',
-  'app.getVersion',
-  'app.releases.get',
-  'app.releases.cached',
-  'app.releases.activate',
-  'app.releases.pin',
-  'app.releases.status',
-  'app.releases.check',
-  'app.releases.upgrade',
-  'app.releases.retry',
-  'app.releases.cancel',
-  'app.releases.prune',
-  'app.releases.help',
-  'app.getSessionId',
-  'app.getSessionID',
-  'app.startGoogleDriveOAuth',
-  'runmeRunners.get',
-  'runmeRunners.update',
-  'runmeRunners.delete',
-  'runmeRunners.getDefault',
-  'runmeRunners.setDefault',
-  'runmeRunners.help',
-  'runmeRunners.ensure',
-  'explorer.mountDrive',
-  'explorer.removeFolder',
-  'explorer.editName',
-  'explorer.renameFolder',
-  'explorer.listFolders',
-  'explorer.sync',
-  'explorer.getShowOnlyRunmeFiles',
-  'explorer.setShowOnlyRunmeFiles',
-  'credentials.google.getServiceAccountCredentials',
-  'credentials.google.setServiceAccountFromFilePath',
-  'drive.authorize',
-  'drive.refreshAuth',
-  'drive.list',
-  'drive.search',
-  'drive.setCollection',
-  'drive.create',
-  'drive.update',
-  'drive.saveAsCurrentNotebook',
-  'documents.list',
-  'documents.get',
-  'documents.update',
-  'documentation.list',
-  'documentation.get',
-  'comments.list',
-  'comments.add',
-  'comparisons.list',
-  'comparisons.preview',
-  'revisions.list',
-  'revisions.label',
-  'revisions.create',
-  'revisions.migrate',
-  'revisions.help',
-  'comparisons.help',
-  'comparisons.comment',
-  'comparisons.assess',
-  'comparisons.decideCell',
-  'suggestions.list',
-  'comments.parseAnchor',
-  'comments.resolveAnchor',
-  'comments.reply',
-  'comments.resolve',
-  'comments.reopen',
-  'comments.help',
-  ...SANDBOX_NOTEBOOKS_API_METHODS,
-  'notebooks.attach',
-  'notebooks.createLocal',
-  'notebooks.appendCell',
-  'notebooks.embed',
-]
+export const CELL_SANDBOX_ALLOWED_METHODS = Object.keys(cellMethods)
+export const CODE_MODE_SANDBOX_ALLOWED_METHODS = Object.keys(sandboxMethods)
 
-const LOW_LEVEL_SANDBOX_ALLOWED_METHODS = [
-  'opfs.exists',
-  'opfs.readText',
-  'opfs.writeText',
-  'opfs.readBytes',
-  'opfs.writeBytes',
-  'opfs.list',
-  'opfs.mkdir',
-  'opfs.stat',
-  'opfs.remove',
-  'net.get',
-]
-
-export const CODE_MODE_SANDBOX_ALLOWED_METHODS = [
-  ...DEFAULT_SANDBOX_ALLOWED_METHODS,
-  ...LOW_LEVEL_SANDBOX_ALLOWED_METHODS,
-]
-
-export function buildSandboxSrcDoc(options: {
-  enableOpfs: boolean
-  enableNet: boolean
-}): string {
-  const opfsHelper = options.enableOpfs
-    ? `
-        const opfs = {
-          exists: (path) => hostCall("opfs.exists", [path]),
-          readText: (path) => hostCall("opfs.readText", [path]),
-          writeText: (path, text) => hostCall("opfs.writeText", [path, text]),
-          readBytes: (path) => hostCall("opfs.readBytes", [path]),
-          writeBytes: (path, bytes) => hostCall("opfs.writeBytes", [path, bytes]),
-          list: (path) => hostCall("opfs.list", [path]),
-          mkdir: (path, options) => hostCall("opfs.mkdir", [path, options]),
-          stat: (path) => hostCall("opfs.stat", [path]),
-          remove: (path, options) => hostCall("opfs.remove", [path, options]),
-          help: () => {
-            consoleProxy.log("opfs.exists(path)");
-            consoleProxy.log("opfs.readText(path)");
-            consoleProxy.log("opfs.writeText(path, text)");
-            consoleProxy.log("opfs.readBytes(path)");
-            consoleProxy.log("opfs.writeBytes(path, bytes)");
-            consoleProxy.log("opfs.list(path)");
-            consoleProxy.log("opfs.mkdir(path, { recursive? })");
-            consoleProxy.log("opfs.stat(path)");
-            consoleProxy.log("opfs.remove(path, { recursive? })");
-            consoleProxy.log("opfs.help()");
-          },
-        };
-      `
-    : 'const opfs = undefined;'
-
-  const netHelper = options.enableNet
-    ? `
-        const net = {
-          get: (url, options) => hostCall("net.get", [url, options]),
-          help: () => {
-            consoleProxy.log("net.get(url, { headers?, responseType? })");
-            consoleProxy.log("net.help()");
-          },
-        };
-      `
-    : 'const net = undefined;'
-
-  const opfsHelpLines = options.enableOpfs
-    ? `
-          consoleProxy.log("- opfs.exists(path)");
-          consoleProxy.log("- opfs.readText(path)");
-          consoleProxy.log("- opfs.writeText(path, text)");
-          consoleProxy.log("- opfs.readBytes(path)");
-          consoleProxy.log("- opfs.writeBytes(path, bytes)");
-          consoleProxy.log("- opfs.list(path)");
-          consoleProxy.log("- opfs.mkdir(path, { recursive? })");
-          consoleProxy.log("- opfs.stat(path)");
-          consoleProxy.log("- opfs.remove(path, { recursive? })");
-          consoleProxy.log("- opfs.help()");
-      `
-    : ''
-
-  const netHelpLines = options.enableNet
-    ? `
-          consoleProxy.log("- net.get(url, { headers?, responseType? })");
-          consoleProxy.log("- net.help()");
-      `
-    : ''
-
+/** The iframe receives only static, host-selected names and help text. */
+export function buildSandboxSrcDoc(allowedMethods: ReadonlySet<string>): string {
+  const catalog = Object.entries(sandboxMethods).filter(([name]) =>
+    allowedMethods.has(name)
+  )
   return `<!doctype html>
 <html>
   <head><meta charset="utf-8" /></head>
@@ -401,359 +192,36 @@ export function buildSandboxSrcDoc(options: {
           error: (...args) => post({ type: "stderr", data: formatArgs(args) }),
         };
 
-        const runme = {
-          storageWorkers: {
-            list: (options) => hostCall("runme.storageWorkers.list", [options]),
-            listSessions: (options) => hostCall("runme.storageWorkers.listSessions", [options]),
-            status: (options) => hostCall("runme.storageWorkers.status", [options]),
-            readLogs: (options) => hostCall("runme.storageWorkers.readLogs", [options]),
-            restart: (options) => hostCall("runme.storageWorkers.restart", [options]),
-            help: () => hostCall("runme.storageWorkers.help", []),
-          },
-          logs: {
-            listWorkerSessions: (options) => hostCall("runme.logs.listWorkerSessions", [options]),
-            getWorkerStatus: (options) => hostCall("runme.logs.getWorkerStatus", [options]),
-            readWorkerLogs: (options) => hostCall("runme.logs.readWorkerLogs", [options]),
-          },
-          clear: (target) => hostCall("runme.clear", [target]),
-          clearOutputs: (target) => hostCall("runme.clearOutputs", [target]),
-          runAll: (target) => hostCall("runme.runAll", [target]),
-          rerun: (target) => hostCall("runme.rerun", [target]),
-          getCurrentNotebook: () => hostCall("runme.getCurrentNotebook", []),
-          help: () => hostCall("runme.help", []),
+        const catalog = ${JSON.stringify(catalog)};
+        const helpers = Object.create(null);
+        for (const [method] of catalog) {
+          const parts = method.split(".");
+          const name = parts.pop();
+          let parent = helpers;
+          for (const part of parts) parent = parent[part] ??= Object.create(null);
+          parent[name] = (...args) => hostCall(method, args);
+        }
+        const help = (prefix = "") => {
+          for (const [method, signature] of catalog) {
+            if (method.startsWith(prefix)) consoleProxy.log("- " + method + "(" + signature + ")");
+          }
         };
-        const embed = (source, options) => hostCall("embed", [source, options]);
-        const tour = {
-          show: (request) => hostCall("tour.show", [request]),
-          dismiss: () => hostCall("tour.dismiss", []),
-          listTargets: () => hostCall("tour.listTargets", []),
-          getUiSnapshot: () => hostCall("tour.getUiSnapshot", []),
-          waitForUiChange: (args) => hostCall("tour.waitForUiChange", [args]),
-          setActivePanel: (panel) => hostCall("tour.setActivePanel", [panel]),
-          help: () => hostCall("tour.help", []),
-        };
-        const ui = {
-          selectRenderedMarkdown: (request) => hostCall("ui.selectRenderedMarkdown", [request]),
-          openContextMenu: (request) => hostCall("ui.openContextMenu", [request]),
-          prepareRenderedComment: (request) => hostCall("ui.prepareRenderedComment", [request]),
-          clearSelection: () => hostCall("ui.clearSelection", []),
-          help: () => hostCall("ui.help", []),
-        };
-
-        ${opfsHelper}
-
-        ${netHelper}
-
-        const createSandboxNotebooksApiClient = (callHost) => ({
-          help: (topic) => callHost("notebooks.help", [topic]),
-          list: (query) => callHost("notebooks.list", [query]),
-          get: (target) => callHost("notebooks.get", [target]),
-          update: (args) => callHost("notebooks.update", [args]),
-          delete: (target) => callHost("notebooks.delete", [target]),
-          execute: (args) => callHost("notebooks.execute", [args]),
-          refresh: (args) => callHost("notebooks.refresh", [args]),
-          requestWriteAccess: (args) => callHost("notebooks.requestWriteAccess", [args]),
-          createPage: (args) => callHost("notebooks.createPage", [args]),
-          showPage: (args) => callHost("notebooks.showPage", [args]),
-          moveCellToPage: (args) => callHost("notebooks.moveCellToPage", [args]),
-          removePage: (args) => callHost("notebooks.removePage", [args]),
-          movePage: (args) => callHost("notebooks.movePage", [args]),
-          renamePage: (args) => callHost("notebooks.renamePage", [args]),
-          listPages: (args) => callHost("notebooks.listPages", [args]),
-          createLocal: (name, options) => callHost("notebooks.createLocal", [name, options]),
-          appendCell: (args) => callHost("notebooks.appendCell", [args]),
-          embed: (source, options) => callHost("notebooks.embed", [source, options]),
-          attach: (source, options) => callHost("notebooks.attach", [source, options]),
-          normalizeLink: (text) => callHost("notebooks.normalizeLink", [text]),
-          resolve: (reference) => callHost("notebooks.resolve", [reference]),
-          open: (reference) => callHost("notebooks.open", [reference]),
-          focus: (reference) => callHost("notebooks.focus", [reference]),
-          show: (reference) => callHost("notebooks.show", [reference]),
-          outputLink: (args) => callHost("notebooks.outputLink", [args]),
-          shareUrl: (reference) => callHost("notebooks.shareUrl", [reference]),
-          markdownLink: (reference) => callHost("notebooks.markdownLink", [reference]),
-          link: (reference) => callHost("notebooks.link", [reference]),
-        });
-
-        const notebooks = createSandboxNotebooksApiClient(hostCall);
-        const documents = {
-          list: () => hostCall("documents.list", []),
-          get: (uri) => hostCall("documents.get", [uri]),
-          update: (uri, content, options) => hostCall("documents.update", [uri, content, options]),
-          help: () => {
-            consoleProxy.log("documents.list()");
-            consoleProxy.log("documents.get(uri)");
-            consoleProxy.log("documents.update(uri, content, { mimeType?, expectedVersion?, flush? })");
-          },
-        };
-        const documentation = {
-          list: () => hostCall("documentation.list", []),
-          get: (name) => hostCall("documentation.get", [name]),
-          help: () => {
-            consoleProxy.log("await documentation.list()");
-            consoleProxy.log("await documentation.get(name)");
-          },
-        };
-        const comments = {
-          add: (args) => hostCall("comments.add", [args]),
-          list: (args) => hostCall("comments.list", [args]),
-          parseAnchor: (anchor) => hostCall("comments.parseAnchor", [anchor]),
-          resolveAnchor: (args) => hostCall("comments.resolveAnchor", [args]),
-          reply: (args) => hostCall("comments.reply", [args]),
-          resolve: (args) => hostCall("comments.resolve", [args]),
-          reopen: (args) => hostCall("comments.reopen", [args]),
-          help: () => hostCall("comments.help", []),
-        };
-        const comparisons = {
-          list: (args) => hostCall("comparisons.list", [args]),
-          preview: (args) => hostCall("comparisons.preview", [args]),
-          comment: (args) => hostCall("comparisons.comment", [args]),
-          assess: (args) => hostCall("comparisons.assess", [args]),
-          decideCell: (args) => hostCall("comparisons.decideCell", [args]),
-          help: () => hostCall("comparisons.help", []),
-        };
-        const revisions = {
-          list: (args) => hostCall("revisions.list", [args]),
-          label: (args) => hostCall("revisions.label", [args]),
-          create: (args) => hostCall("revisions.create", [args]),
-          migrate: (args) => hostCall("revisions.migrate", [args]),
-          help: () => hostCall("revisions.help", []),
-        };
-        const suggestions = { list: (args) => hostCall("suggestions.list", [args]) };
-        const trainingExamples = {
-          extract: (args) => hostCall("trainingExamples.extract", [args]),
-          prepare: (example) => hostCall("trainingExamples.prepare", [example]),
-          preview: (example) => hostCall("trainingExamples.preview", [example]),
-          show: (examples) => hostCall("trainingExamples.show", [examples]),
-          encodeSftExample: (input, accepted) => hostCall("trainingExamples.encodeSftExample", [input, accepted]),
-          encodeJsonl: (rows) => hostCall("trainingExamples.encodeJsonl", [rows]),
-          uploadOpenAIJsonl: (args) => hostCall("trainingExamples.uploadOpenAIJsonl", [args]),
-          submitTrainingJob: (args) => hostCall("trainingExamples.submitTrainingJob", [args]),
-          getTrainingJob: (args) => hostCall("trainingExamples.getTrainingJob", [args]),
-          cancel: () => hostCall("trainingExamples.cancel", []),
-          help: () => hostCall("trainingExamples.help", []),
-        };
-        const suggestionGrader = {
-          getSettings: () => hostCall("suggestionGrader.getSettings", []),
-          setSettings: (args) => hostCall("suggestionGrader.setSettings", [args]),
-          grade: (args) => hostCall("suggestionGrader.grade", [args]),
-          help: () => hostCall("suggestionGrader.help", []),
-        };
-        const agents = {
-          monitor: (id, options) => hostCall("agents.monitor", [id, options]),
-          get: (id) => hostCall("agents.get", [id]),
-          pause: (id) => hostCall("agents.pause", [id]),
-          resume: (id) => hostCall("agents.resume", [id]),
-          older: (id) => hostCall("agents.older", [id]),
-          retryHistory: (id) => hostCall("agents.retryHistory", [id]),
-          newer: (id) => hostCall("agents.newer", [id]),
-          latest: (id) => hostCall("agents.latest", [id]),
-          help: () => hostCall("agents.help", []),
-        };
-        const notebookDiff = {
-          listDriveRevisions: (target) => hostCall("notebookDiff.listDriveRevisions", [target]),
-          diffDriveRevision: (args) => hostCall("notebookDiff.diffDriveRevision", [args]),
-          openDiffTab: (diff) => hostCall("notebookDiff.openDiffTab", [diff]),
-          openConflictDiff: (args) => hostCall("notebookDiff.openConflictDiff", [args]),
-          listConflictCells: (args) => hostCall("notebookDiff.listConflictCells", [args]),
-          restoreDeletedCell: (args) => hostCall("notebookDiff.restoreDeletedCell", [args]),
-          restoreAllDeletedCells: (args) => hostCall("notebookDiff.restoreAllDeletedCells", [args]),
-          help: () => hostCall("notebookDiff.help", []),
-        };
-        const app = {
-          getVersion: () => hostCall("app.getVersion", []),
-          releases: {
-            cached: () => hostCall("app.releases.cached", []),
-            activate: (releaseId) => hostCall("app.releases.activate", [releaseId]),
-            pin: () => hostCall("app.releases.pin", []),
-            status: () => hostCall("app.releases.status", []),
-            get: () => hostCall("app.releases.get", []),
-            check: (selection) => hostCall("app.releases.check", [selection]),
-            upgrade: () => hostCall("app.releases.upgrade", []),
-            retry: () => hostCall("app.releases.retry", []),
-            cancel: () => hostCall("app.releases.cancel", []),
-            prune: () => hostCall("app.releases.prune", []),
-            help: () => hostCall("app.releases.help", []),
-          },
-          getSessionId: () => hostCall("app.getSessionId", []),
-          getSessionID: () => hostCall("app.getSessionID", []),
-          startGoogleDriveOAuth: (options) => hostCall("app.startGoogleDriveOAuth", [options]),
-        };
-        const runmeRunners = {
-          get: () => hostCall("runmeRunners.get", []),
-          update: (name, endpoint) => hostCall("runmeRunners.update", [name, endpoint]),
-          delete: (name) => hostCall("runmeRunners.delete", [name]),
-          getDefault: () => hostCall("runmeRunners.getDefault", []),
-          setDefault: (name) => hostCall("runmeRunners.setDefault", [name]),
-          help: () => hostCall("runmeRunners.help", []),
-          ensure: (name, endpoint, options) =>
-            hostCall("runmeRunners.ensure", [name, endpoint, options]),
-        };
-        const explorer = {
-          mountDrive: (driveUrl) => hostCall("explorer.mountDrive", [driveUrl]),
-          removeFolder: (uri) => hostCall("explorer.removeFolder", [uri]),
-          editName: (uri) => hostCall("explorer.editName", [uri]),
-          renameFolder: (uri, name) => hostCall("explorer.renameFolder", [uri, name]),
-          listFolders: () => hostCall("explorer.listFolders", []),
-          sync: () => hostCall("explorer.sync", []),
-          getShowOnlyRunmeFiles: () => hostCall("explorer.getShowOnlyRunmeFiles", []),
-          setShowOnlyRunmeFiles: (enabled) => hostCall("explorer.setShowOnlyRunmeFiles", [enabled]),
-          help: () => {
-            consoleProxy.log("explorer.mountDrive(driveUrl)");
-            consoleProxy.log("explorer.removeFolder(uri)");
-            consoleProxy.log("explorer.editName(uri)");
-            consoleProxy.log("explorer.renameFolder(uri, name)");
-            consoleProxy.log("explorer.listFolders()");
-            consoleProxy.log("await explorer.sync() - Sync mounted and expanded folder listings");
-            consoleProxy.log("await explorer.getShowOnlyRunmeFiles() - Read the saved .runme-only filter");
-            consoleProxy.log("await explorer.setShowOnlyRunmeFiles(enabled) - Set and save the Explorer file filter");
-          },
-        };
-        const credentials = {
-          google: {
-            getServiceAccountCredentials: (serviceAccount, options) =>
-              hostCall("credentials.google.getServiceAccountCredentials", [serviceAccount, options]),
-            setServiceAccountFromFilePath: (path) =>
-              hostCall("credentials.google.setServiceAccountFromFilePath", [path]),
-          },
-        };
-        const drive = {
-          authorize: (options) => hostCall("drive.authorize", [options]),
-          refreshAuth: (options) => hostCall("drive.refreshAuth", [options]),
-          list: (folder) => hostCall("drive.list", [folder]),
-          search: (request) => hostCall("drive.search", [request]),
-          setCollection: (file, label) => hostCall("drive.setCollection", [file, label]),
-          create: (folder, name) => hostCall("drive.create", [folder, name]),
-          createNotebook: (folder, name, options) =>
-            hostCall("drive.createNotebook", [folder, name, options]),
-          update: (idOrUri, bytes) => hostCall("drive.update", [idOrUri, bytes]),
-          saveAsCurrentNotebook: (folder, name) =>
-            hostCall("drive.saveAsCurrentNotebook", [folder, name]),
-          help: () => {
-            consoleProxy.log("drive.authorize({ mode?, prompt? })");
-            consoleProxy.log("drive.refreshAuth({ mode?, prompt? })");
-            consoleProxy.log("drive.list(folderIdOrUri)");
-            consoleProxy.log("drive.search(filesListRequest)");
-            consoleProxy.log("drive.setCollection(fileIdOrUri, labelOrNull)");
-            consoleProxy.log("drive.create(folderIdOrUri, name)");
-            consoleProxy.log("drive.createNotebook(folderIdOrUri, name, { cells? })");
-            consoleProxy.log("drive.update(fileIdOrUri, bytes)");
-            consoleProxy.log("drive.saveAsCurrentNotebook(folderIdOrUri, name) // creates a copy and leaves the source unchanged");
-          },
-        };
-
-        const help = () => {
-          consoleProxy.log("Sandbox JS helpers:");
-          consoleProxy.log("- runme.clear([target])");
-          consoleProxy.log("- runme.clearOutputs([target])");
-          consoleProxy.log("- runme.runAll([target])");
-          consoleProxy.log("- runme.rerun([target])");
-          consoleProxy.log("- runme.getCurrentNotebook()");
-          consoleProxy.log("- runme.help()");
-          consoleProxy.log("- tour.listTargets()");
-          consoleProxy.log("- tour.show({ target, message, title?, placement? })");
-          consoleProxy.log("- tour.dismiss()");
-          consoleProxy.log("- tour.getUiSnapshot()");
-          consoleProxy.log("- tour.waitForUiChange({ afterRevision, timeoutMs })");
-          consoleProxy.log("- tour.setActivePanel(panel)");
-          consoleProxy.log("- ui.selectRenderedMarkdown({ target: { uri }, cellId, selector })");
-          consoleProxy.log("- ui.openContextMenu({ target: { uri }, cellId, anchor: 'selection' })");
-          consoleProxy.log("- ui.prepareRenderedComment({ target: { uri }, cellId, selector })");
-          consoleProxy.log("- ui.clearSelection()");
-          consoleProxy.log("- embed(source, { target?, alt?, name? })");
-          ${opfsHelpLines}
-          ${netHelpLines}
-          consoleProxy.log("- notebooks.help([topic])");
-          consoleProxy.log("- notebooks.list([query])");
-          consoleProxy.log("- notebooks.get([target]) # omitted target = current UI notebook");
-          consoleProxy.log("- notebooks.update({ target, expectedRevision?, operations })");
-          consoleProxy.log("- notebooks.execute({ target, refIds })");
-          consoleProxy.log("- notebooks.refresh({ target })");
-          consoleProxy.log("- notebooks.requestWriteAccess({ target })");
-          consoleProxy.log("- notebooks.help('pages') for page management");
-          consoleProxy.log("- notebooks.createLocal(name, options?)");
-          consoleProxy.log("- notebooks.appendCell({ target?, at?, kind, languageId?, value?, metadata?, execute?, reason? })");
-          consoleProxy.log("- notebooks.embed(source, { target?, alt?, name? })");
-          consoleProxy.log("- notebooks.attach(source, { target: { uri }, folderUri?, mode?, title?, altText?, expectedRevision?, operationId? })");
-          consoleProxy.log("- notebooks.normalizeLink(text)");
-          consoleProxy.log("- notebooks.resolve([reference])");
-          consoleProxy.log("- notebooks.show([reference])");
-          consoleProxy.log("- notebooks.open([reference])");
-          consoleProxy.log("- notebooks.focus([reference])");
-          consoleProxy.log("- notebooks.outputLink({ target: { uri }, cellId, outputIndex, itemIndex })");
-          consoleProxy.log("- notebooks.shareUrl([reference])");
-          consoleProxy.log("- notebooks.markdownLink([reference])");
-          consoleProxy.log("- documents.list()");
-          consoleProxy.log("- documents.get(uri)");
-          consoleProxy.log("- documents.update(uri, content, { mimeType?, expectedVersion?, flush? })");
-          consoleProxy.log("- await documentation.list()");
-          consoleProxy.log("- await documentation.get(name)");
-          consoleProxy.log("- await comments.list({ target, status? })");
-          consoleProxy.log("- await comments.parseAnchor(anchor)");
-          consoleProxy.log("- await comments.resolveAnchor({ anchor, source })");
-          consoleProxy.log("- await comments.reply({ target, parent_comment_id, content, anchors?, author? })");
-          consoleProxy.log("- await comments.resolve({ target, thread_id })");
-          consoleProxy.log("- await comments.reopen({ target, thread_id })");
-          consoleProxy.log("- comments.list includes sync.status; .runme writes append to the operation log, while Drive writes reconcile asynchronously");
-          consoleProxy.log("- notebookDiff.listDriveRevisions([target])");
-          consoleProxy.log("- notebookDiff.diffDriveRevision({ target?, revisionId, includeOutputs?, includeMetadata? })");
-          consoleProxy.log("- notebookDiff.openDiffTab(diff)");
-          consoleProxy.log("- notebookDiff.openConflictDiff({ target?, localUri? })");
-          consoleProxy.log("- notebookDiff.listConflictCells({ target?, localUri? })");
-          consoleProxy.log("- notebookDiff.restoreDeletedCell({ target?, localUri?, refId?, rowId? })");
-          consoleProxy.log("- notebookDiff.restoreAllDeletedCells({ target?, localUri? })");
-          consoleProxy.log("- await app.getVersion() (loaded app build metadata)");
-          consoleProxy.log("- await app.getSessionId()");
-          consoleProxy.log("- await app.getSessionID()");
-          consoleProxy.log("- await app.startGoogleDriveOAuth({ mode?, prompt? })");
-          consoleProxy.log("- await runmeRunners.get()");
-          consoleProxy.log("- await runmeRunners.getDefault()");
-          consoleProxy.log("- await explorer.mountDrive(driveUrl)");
-          consoleProxy.log("- await explorer.editName(uri)");
-          consoleProxy.log("- await explorer.renameFolder(uri, name)");
-          consoleProxy.log("- await explorer.listFolders()");
-          consoleProxy.log("- await explorer.sync()");
-          consoleProxy.log("- await explorer.getShowOnlyRunmeFiles()");
-          consoleProxy.log("- await explorer.setShowOnlyRunmeFiles(enabled)");
-          consoleProxy.log("- await credentials.google.getServiceAccountCredentials(serviceAccount, options)");
-          consoleProxy.log("- await credentials.google.setServiceAccountFromFilePath(path)");
-          consoleProxy.log("- await drive.authorize({ mode?, prompt? })");
-          consoleProxy.log("- await drive.saveAsCurrentNotebook(folderIdOrUri, fileName)");
-          consoleProxy.log("- agents.monitor(sessionId, { pageSize: 50 }); agents.help()");
-          consoleProxy.log("- help()");
-        };
+        for (const [name, api] of Object.entries(helpers)) {
+          if (typeof api === "object" && !api.help) api.help = () => help(name + ".");
+        }
+        const names = Object.keys(helpers);
+        const values = Object.values(helpers);
 
         const run = async (code) => {
           let exitCode = 0;
           try {
             const runner = new Function(
               "console",
-              "agents",
-              "runme",
-              "tour",
-              "ui",
-              "opfs",
-              "net",
-              "embed",
-              "notebooks",
-              "documents",
-              "documentation",
-              "comments",
-              "comparisons",
-              "revisions",
-              "suggestions",
-              "notebookDiff",
-              "trainingExamples",
-              "suggestionGrader",
-              "app",
-              "runmeRunners",
-              "explorer",
-              "credentials",
-              "drive",
+              ...names,
               "help",
               '"use strict"; return (async () => {\\n' + code + '\\n})();',
             );
-            await runner(consoleProxy, agents, runme, tour, ui, opfs, net, embed, notebooks, documents, documentation, comments, comparisons, revisions, suggestions, notebookDiff, trainingExamples, suggestionGrader, app, runmeRunners, explorer, credentials, drive, help);
+            await runner(consoleProxy, ...values, help);
           } catch (error) {
             exitCode = 1;
             post({ type: "stderr", data: String(error) + "\\n" });
@@ -822,7 +290,7 @@ export class SandboxJSKernel {
   constructor({
     bridge,
     hooks = {},
-    allowedMethods = DEFAULT_SANDBOX_ALLOWED_METHODS,
+    allowedMethods = CELL_SANDBOX_ALLOWED_METHODS,
   }: {
     bridge: SandboxBridge
     hooks?: KernelHooks
@@ -983,12 +451,7 @@ export class SandboxJSKernel {
     iframe.setAttribute('sandbox', 'allow-scripts')
     iframe.setAttribute('aria-hidden', 'true')
     iframe.style.display = 'none'
-    iframe.srcdoc = buildSandboxSrcDoc({
-      enableOpfs: LOW_LEVEL_SANDBOX_ALLOWED_METHODS.some((method) =>
-        this.allowedMethods.has(method)
-      ),
-      enableNet: this.allowedMethods.has('net.get'),
-    })
+    iframe.srcdoc = buildSandboxSrcDoc(this.allowedMethods)
 
     await new Promise<void>((resolve, reject) => {
       const timeoutId = setTimeout(() => {

@@ -16,7 +16,7 @@ import { getAppConsoleData } from '../../lib/appConsole/appConsoleController'
 import { useAppConsoleSnapshot } from '../../lib/appConsole/useAppConsoleSnapshot'
 import type { AppConsoleExecutionHandle } from '../../lib/appConsole/AppConsoleData'
 import { appLogger } from '../../lib/logging/runtime'
-import { createAppJsGlobals } from '../../lib/runtime/appJsGlobals'
+import { createAppKernelRuntime } from '../../lib/runtime/appKernelRuntime'
 import { JSKernel } from '../../lib/runtime/jsKernel'
 import {
   createRunmeConsoleApi,
@@ -199,7 +199,7 @@ export default function AppConsole({
   const {
     getNotebookData,
     openNotebook,
-    refreshReadOnlyNotebook,
+    refreshNotebook,
     requestWriteAccess,
     useNotebookList,
   } = useNotebookContext()
@@ -423,7 +423,7 @@ export default function AppConsole({
   // an external history cell) and records its outcome there.
   const runExecution = useCallback(
     async (execution: AppConsoleExecutionHandle) => {
-      const globals = createAppJsGlobals({
+      const { globals } = createAppKernelRuntime({
         runme,
         sendOutput: (data) =>
           appConsoleData.appendStdout(execution.cellId, data),
@@ -451,7 +451,7 @@ export default function AppConsole({
           setCurrentDoc(uri)
         },
         resolveNotebook: resolveNotebookData,
-        refreshNotebook: refreshReadOnlyNotebook,
+        refreshNotebook,
         requestNotebookWriteAccess: requestWriteAccess,
         listNotebooks: () =>
           openNotebooks.reduce<NotebookDataLike[]>((items, notebook) => {
@@ -510,7 +510,7 @@ export default function AppConsole({
       getNotebookData,
       openNotebook,
       openNotebooks,
-      refreshReadOnlyNotebook,
+      refreshNotebook,
       requestWriteAccess,
       removeItem,
       resolveNotebookData,

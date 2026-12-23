@@ -261,8 +261,15 @@ switch notebooks while an external controller is working.
 This ownership flow applies to snapshot formats such as Runme JSON and
 Jupyter. Append-only `.runme` notebooks do not take a lifetime ownership lock;
 they remain writable in multiple sessions and use a short lock only while an
-operation is appended. Use `notebooks.refresh({ target })` to fetch and
-materialize operations written by collaborators.
+operation is appended. Use `await notebooks.refresh({ target: { uri } })`
+to load collaborators’ operations from the local OPFS journal. Sync with Drive
+separately to bring remote operations into that journal.
+
+For a writable JSON or Jupyter notebook, refresh reconciles a clean Drive
+mirror before reloading the open editor and returning the updated document.
+Unsaved edits, pending sync, or a conflict block replacement. Let edits finish
+saving and resolve any conflict before retrying. Read-only tabs reload their
+local mirror without taking ownership.
 
 `notebooks.get(...)` and `notebooks.list(...)` report `readOnly: true` when
 another Runme session currently owns the notebook's write lock. Before

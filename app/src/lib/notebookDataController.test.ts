@@ -1,8 +1,10 @@
 import { create } from '@bufbuild/protobuf'
-import { waitFor } from '@testing-library/react'
+import { renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { parser_pb } from '../contexts/CellContext'
+import * as currentDocContext from '../contexts/CurrentDocContext'
+import * as notebookContext from '../contexts/NotebookContext'
 import type { LocalNotebooks } from '../storage/local'
 import { NotebookStoreItemType } from '../storage/notebook'
 import * as checkpoints from '../storage/tabRecoveryCheckpoint'
@@ -11,6 +13,8 @@ import {
   __resetNotebookDataControllerForTests,
   getNotebookDataController,
 } from './notebookDataController'
+import { useInProcessSandbox } from './runtime/sandboxTestSession'
+import { useCodeModeExecutor } from './runtime/useCodeModeExecutor'
 import type {
   AcquireResult,
   ForceReleaseRequest,
@@ -98,6 +102,11 @@ function createFakeLocalNotebooks() {
       }
       return record.notebook
     }),
+    getSyncState: vi.fn(async (uri: string) => ({
+      status: 'synced',
+      remoteId: records.get(uri)!.remoteId,
+    })),
+    reconcileDriveNotebook: vi.fn(async () => {}),
     sync: vi.fn(async () => undefined),
     operationLogSupportsConcurrentWriters: vi.fn(() => true),
     save: vi.fn(),
@@ -329,6 +338,119 @@ describe('NotebookDataController', () => {
     expect(localStore.createOperationLogSaveStore).not.toHaveBeenCalled()
   })
 
+  /** A disposable writable Drive mirror shared by the editor and ExecuteCode. */
+  async function openRefreshFixture() {
+    const uri = 'local://file/refresh'
+    const remoteId = 'https://drive.google.com/file/d/refresh/view'
+    const store = createFakeLocalNotebooks()
+    const notebook = createNotebook()
+    for (let i = 0; i < 17; i++) {
+      notebook.cells.push(
+        create(parser_pb.CellSchema, { refId: `cell-${i}`, value: `row ${i}` })
+      )
+    }
+    store.records.set(uri, {
+      id: uri,
+      name: 'fixture.json',
+      remoteId,
+      notebook,
+    })
+    const controller = getNotebookDataController()
+    controller.configureOwnershipManager(createFakeOwnershipManager())
+    controller.configureStores({
+      localNotebooks: store as unknown as LocalNotebooks,
+    })
+    await controller.openNotebook(uri)
+    const data = controller.getNotebookData(uri)!
+    const refresh = () => controller.refreshNotebook(uri)
+    return { controller, store, uri, data, refresh }
+  }
+
+  it.each(['sandbox', 'browser'] as const)(
+    'refreshes the returned and open writable document through %s ExecuteCode',
+    async (mode) => {
+      const { controller, store, uri, data } = await openRefreshFixture()
+      store.reconcileDriveNotebook.mockImplementation(async () => {
+        store.records.get(uri)!.notebook.cells.push(
+          create(parser_pb.CellSchema, {
+            refId: 'scorecard',
+            value: 'DevInfra scorecard',
+          })
+        )
+      })
+      vi.spyOn(currentDocContext, 'useCurrentDoc').mockReturnValue({
+        getCurrentDoc: () => uri,
+      } as ReturnType<typeof currentDocContext.useCurrentDoc>)
+      vi.spyOn(notebookContext, 'useNotebookContext').mockReturnValue({
+        getNotebookData: controller.getNotebookData.bind(controller),
+        refreshNotebook: controller.refreshNotebook.bind(controller),
+        useNotebookList: () => controller.getOpenNotebooks(),
+      } as ReturnType<typeof notebookContext.useNotebookContext>)
+      if (mode === 'sandbox') useInProcessSandbox()
+      const { result, unmount } = renderHook(() =>
+        useCodeModeExecutor({ mode })
+      )
+      expect(data.getNotebook().cells).toHaveLength(17)
+      const execution = await result.current.execute({
+        source: 'webmcp',
+        code: `console.log(JSON.stringify(await notebooks.refresh({target:{uri:"${uri}"}})))`,
+      })
+      unmount()
+      const document = JSON.parse(execution.output)
+      expect(document).toMatchObject({ summary: { readOnly: false, uri } })
+      expect(document).toHaveProperty('notebook.cells.length', 18)
+      expect(document).toHaveProperty(
+        'notebook.cells.17.value',
+        'DevInfra scorecard'
+      )
+      expect(data.getNotebook().cells).toHaveLength(18)
+      expect(data.getNotebook().cells[17].value).toBe('DevInfra scorecard')
+      expect(store.reconcileDriveNotebook).toHaveBeenCalledWith(uri)
+      expect(store.save).not.toHaveBeenCalled()
+    }
+  )
+
+  it('refuses unsaved edits before refresh and edits made during Drive reconciliation', async () => {
+    const { store, data, refresh } = await openRefreshFixture()
+    store.reconcileDriveNotebook.mockImplementation(async () => {
+      data.updateCell(
+        create(parser_pb.CellSchema, { refId: 'cell-0', value: 'draft' })
+      )
+    })
+    await expect(refresh()).rejects.toThrow('unsaved edits')
+    await expect(refresh()).rejects.toThrow('unsaved edits')
+    expect(store.reconcileDriveNotebook).toHaveBeenCalledOnce()
+    expect(data.getNotebook().cells[0].value).toBe('draft')
+    expect(store.save).not.toHaveBeenCalled()
+    await data.flushPendingPersist()
+    expect(data.hasUnsavedEdits()).toBe(false)
+  })
+
+  it('keeps the open model if loading the reconciled mirror fails', async () => {
+    const { store, uri, data, refresh } = await openRefreshFixture()
+    const original = data.getSnapshot()
+    store.load.mockRejectedValueOnce(new Error('Invalid notebook JSON'))
+    await expect(refresh()).rejects.toThrow('Invalid notebook JSON')
+    expect(store.load).toHaveBeenLastCalledWith(uri, { strict: true })
+    expect(data.getSnapshot()).toBe(original)
+    expect(store.save).not.toHaveBeenCalled()
+  })
+
+  it('preserves the editor if reconciliation records a conflict', async () => {
+    const { store, data, refresh } = await openRefreshFixture()
+    store.reconcileDriveNotebook.mockImplementation(async () => {
+      store.getSyncState.mockResolvedValue({
+        status: 'conflicted',
+        remoteId: '',
+      })
+    })
+    const original = data.getSnapshot()
+    await expect(refresh()).rejects.toThrow('conflicted')
+    expect(data.getSnapshot()).toBe(original)
+    expect(store.load).toHaveBeenCalledOnce()
+    expect(store.save).not.toHaveBeenCalled()
+  })
+
   it('refreshes a .runme snapshot from OPFS without syncing upstream', async () => {
     const uri = 'local://file/shared'
     const localStore = createFakeLocalNotebooks()
@@ -350,7 +472,7 @@ describe('NotebookDataController', () => {
     notebookData.setReviewReloadRequired(true)
     localStore.records.get(uri)!.notebook = createNotebook('after')
 
-    await controller.refreshReadOnlyNotebook(uri)
+    await controller.refreshNotebook(uri)
 
     expect(notebookData.isReviewPending()).toBe(false)
     expect(notebookData.isReviewReloadRequired()).toBe(false)
@@ -387,7 +509,7 @@ describe('NotebookDataController', () => {
       new Error('OPFS unavailable')
     )
 
-    await controller.refreshReadOnlyNotebook(uri)
+    await expect(controller.refreshNotebook(uri)).rejects.toThrow('OPFS unavailable')
 
     expect(controller.getNotebookData(uri)?.getNotebook().cells[0]?.value).toBe(
       'current'
