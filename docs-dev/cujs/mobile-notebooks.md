@@ -35,8 +35,9 @@ app, or `CHROMIUM_PATH` to use a system browser. Viewport screenshots go in
   and Escape switches between source and rendered Markdown. Narrow the window
   with Outline open while editing. The drawer starts closed, the editor keeps
   focus, and widening the window restores Outline. Escape still previews the cell.
-- After sync, open Files and reload. Verify that the drawer starts closed and
-  the updated heading and expected cell count survive.
+- Make one more edit and tap Preview and Sync immediately. Open Files and reload
+  as soon as sync finishes. Verify that the drawer starts closed, both updated
+  headings survive and the cell count is unchanged.
 
 On a physical phone, also check soft keyboard activation, text selection,
 rotation while editing, and that Preview remains reachable with the keyboard up.

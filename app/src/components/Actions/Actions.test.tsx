@@ -2182,6 +2182,55 @@ describe('Actions tabs', () => {
     ).toContain('OPFS unavailable')
   })
 
+  it('waits for the last edit before sending a tab sync and lets a failed save retry', async () => {
+    const uri = 'local://file/phone-draft'
+    const sync = vi.fn(async () => undefined)
+    let finishSave!: () => void
+    const save = new Promise<void>((resolve) => { finishSave = resolve })
+    const flush = vi.fn()
+      .mockRejectedValueOnce(new Error('Local save failed'))
+      .mockReturnValueOnce(save)
+    contextMocks.currentDoc = uri
+    contextMocks.workspaceDocuments = [
+      { uri, title: 'draft.runme', state: 'loaded' },
+    ]
+    contextMocks.notebookSnapshots.set(uri, {
+      uri,
+      loaded: true,
+      notebook: create(parser_pb.NotebookSchema, { cells: [] }),
+    })
+    contextMocks.getNotebookData.mockReturnValue({
+      appendCell: vi.fn(),
+      hasUnsavedEdits: () => true,
+      flushPendingPersist: flush,
+    })
+    contextMocks.notebookStore = {
+      getMetadata: vi.fn(),
+      getSyncState: vi.fn(async () => ({
+        status: 'synced',
+        localUri: uri,
+        remoteId: 'fs://workspace/draft.runme',
+      })),
+      rename: vi.fn(),
+      sync,
+      subscribeSync: vi.fn(() => () => {}),
+    }
+    render(<Actions />)
+    const button = await screen.findByRole('button', { name: /Click to sync now/ })
+    fireEvent.click(button)
+    await waitFor(() => expect(flush).toHaveBeenCalledTimes(1))
+    expect(sync).not.toHaveBeenCalled()
+    await screen.findByRole('button', { name: /Click to retry/ })
+    fireEvent.click(button)
+    expect(button.getAttribute('aria-label')).toBe('Notebook is syncing')
+    fireEvent.click(button)
+    expect(flush).toHaveBeenCalledTimes(2)
+    expect(sync).not.toHaveBeenCalled()
+    await act(async () => finishSave())
+    expect(sync.mock.calls).toEqual([[uri]])
+    expect(button.getAttribute('aria-label')).toContain('Notebook is synced')
+  })
+
   it('syncs mounted notebooks on click and leaves browser-only drafts local', async () => {
     const localUri = 'local://file/local-runme'
     const filesystemUri = 'local://file/filesystem-runme'

@@ -404,7 +404,19 @@ function useNotebookSyncState(docUri: string): NotebookSyncState | null {
 
 function NotebookSyncIndicator({ docUri }: { docUri: string }) {
   const { store } = useNotebookStore()
-  const syncState = useNotebookSyncState(docUri)
+  const { getNotebookData } = useNotebookContext()
+  const stored = useNotebookSyncState(docUri)
+  const [saving, setSaving] = useState<'syncing' | 'error' | null>(null)
+  // The store only knows about edits already committed to the local mirror.
+  // Keep a failed local save retryable until the draft is saved.
+  let syncState = stored
+  if (stored && stored.status !== 'conflicted') {
+    if (saving === 'syncing') {
+      syncState = { ...stored, status: 'syncing' }
+    } else if (saving === 'error' && getNotebookData(docUri)?.hasUnsavedEdits()) {
+      syncState = { ...stored, status: 'error', lastError: 'Local save failed' }
+    }
+  }
 
   const presentation = syncIndicatorPresentation(syncState)
   const canSyncDrive = isDriveItemUri(syncState?.remoteId)
@@ -416,7 +428,7 @@ function NotebookSyncIndicator({ docUri }: { docUri: string }) {
       ? `Notebook is synced with ${syncDestination}. Click to sync now.`
       : presentation.label
   const handleClick = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
+    async (event: ReactMouseEvent<HTMLButtonElement>) => {
       event.preventDefault()
       event.stopPropagation()
       if (!store || !clickable) {
@@ -438,7 +450,28 @@ function NotebookSyncIndicator({ docUri }: { docUri: string }) {
         })
         return
       }
-      void store.sync(docUri).catch((error) => {
+      // Preview → Sync can beat the editor's autosave timer. Flush just this
+      // tab's pending edits before syncing, never an unchanged or unloaded tab.
+      const model = getNotebookData(docUri)
+      if (model?.hasUnsavedEdits()) {
+        setSaving('syncing')
+        try {
+          await model.flushPendingPersist()
+        } catch (error) {
+          setSaving('error')
+          appLogger.warn('Notebook save before sync failed', {
+            attrs: { scope: 'storage.local.sync', localUri: docUri, error: String(error) },
+          })
+          showToast({
+            message: 'Could not save the latest edits. Keep this tab open and retry sync.',
+            tone: 'error',
+          })
+          return
+        }
+      }
+      try {
+        await store.sync(docUri)
+      } catch (error) {
         appLogger.warn('Notebook tab immediate sync failed', {
           attrs: {
             scope: 'storage.local.sync',
@@ -446,9 +479,11 @@ function NotebookSyncIndicator({ docUri }: { docUri: string }) {
             error: String(error),
           },
         })
-      })
+      } finally {
+        setSaving(null)
+      }
     },
-    [clickable, docUri, store, syncState?.status]
+    [clickable, docUri, getNotebookData, store, syncState?.status]
   )
 
   if (!store || !docUri.startsWith('local://file/')) {

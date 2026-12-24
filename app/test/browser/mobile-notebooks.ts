@@ -325,11 +325,18 @@ try {
     await page.evaluate(() => localStorage.getItem('runme.sidePanel.active')),
     'outline'
   )
+  // Sync straight from Preview, before the normal delayed save can run.
+  await edit.tap()
+  await page.locator('[data-testid="markdown-editor"] textarea:focus').waitFor()
+  await page.keyboard.insertText('## Last edit before sync\n\n')
+  await preview.tap()
+  await page.getByRole('heading', { name: 'Last edit before sync' }).waitFor()
   await page.getByRole('button', { name: /Click to sync now/ }).tap()
   await page.getByRole('button', { name: /^Notebook is synced/ }).waitFor()
   await explorer.tap()
   await page.reload()
   await page.getByRole('heading', { name: 'Updated notes' }).waitFor()
+  await page.getByRole('heading', { name: 'Last edit before sync' }).waitFor()
   await checkWorkspace()
   assert.equal(await cells.count(), count)
   await snapshot('restored')
