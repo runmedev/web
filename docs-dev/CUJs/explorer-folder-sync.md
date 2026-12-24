@@ -5,9 +5,10 @@
 2. With Runme visible, wait one minute. Verify the root and expanded folder show
    the upstream changes without collapsing the tree or replacing notebook edits.
    Collapsed descendants should not be recursively fetched. Expand one to load it.
-3. At a 390px phone viewport, tap **Sync folders**. Verify the button is visible
-   even without File System Access support and requires no context menu. On desktop,
-   verify it sits immediately left of **Open local folder**.
+3. Switch to a 390px phone viewport. Tap **Files** and verify that the folder
+   is still expanded. Tap **Sync folders**. Verify the button has a 44px target
+   and is visible even without File System Access support. On desktop, verify
+   it sits immediately left of **Open local folder**.
 4. Delay a request and tap repeatedly. Verify one pass, a spinning disabled button,
    and continued access to the existing listing. Disconnect and retry; verify an
    error message, preserved listing and successful refresh after reconnecting.
