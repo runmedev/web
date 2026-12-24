@@ -2,11 +2,11 @@ import {
   CELL_PAGE,
   type NotebookPage,
   createPageProperties,
+  movePageProperties,
   notebookPages,
   pageDeletedKey,
   pageNameKey,
-  pagePosition,
-  pagePositionKey,
+  resolvePage,
 } from '../notebookPages'
 import { showWorkspaceDocument } from '../workspaceDocuments/workspaceDocumentController'
 import { notebookPageUri } from '../workspaceDocuments/workspaceDocumentTypes'
@@ -21,7 +21,7 @@ type PageTarget = { target: NotebookTarget; expectedRevision?: string }
 type PageSelection = PageTarget & { pageId: string }
 export const pageHelp = {
   listPages:
-    'notebooks.listPages({target}) returns {handle,pages:[{id,name,cellRefIds}]}, in Outline order. The first page is the default. An implicit Main has id:null.',
+    'notebooks.listPages({target}) returns {handle,pages:[{id,name,cellRefIds}]}, in Outline order. Reordering preserves cell assignments. An implicit Main has id:null.',
   createPage:
     'notebooks.createPage({target,name,expectedRevision?}) appends a page and returns {id,name}. Creation in an unpaged notebook preserves its existing cells on Main.',
   renamePage:
@@ -31,7 +31,7 @@ export const pageHelp = {
   removePage:
     'notebooks.removePage({target,pageId,expectedRevision?}) removes the page and keeps its cells on the first remaining page, or implicit Main.',
   moveCellToPage:
-    'notebooks.moveCellToPage({target,refId,pageId,expectedRevision?}) assigns an existing cell. Pass pageId:null for a cell that follows the first page after reordering.',
+    'notebooks.moveCellToPage({target,refId,pageId,expectedRevision?}) assigns an existing cell. Pass pageId:null to return a cell to the original default page.',
   showPage:
     'notebooks.showPage({target,pageId}) opens or focuses a page tab. Pass pageId:null for the implicit Main.',
 }
@@ -87,10 +87,12 @@ export function createNotebookPageApi(
         ({ id, name }) => ({ id, name, cellRefIds: [] as string[] })
       )
       const byId = new Map(records.map((page) => [page.id, page]))
-      for (const cell of doc.cells)
-        (byId.get(cell.metadata[CELL_PAGE]) ?? records[0]).cellRefIds.push(
-          cell.refId
-        )
+      const fallback = resolvePage(undefined, pages)
+      for (const cell of doc.cells) {
+        const id = cell.metadata[CELL_PAGE] || fallback
+        const page = byId.get(id ?? null) ?? records[0]
+        page.cellRefIds.push(cell.refId)
+      }
       return { handle: makeHandle(data), pages: records }
     },
     createPage: async (args: PageTarget & { name: string }) => {
@@ -131,9 +133,10 @@ export function createNotebookPageApi(
       if (before === page || before === pages[index + 1]) return { id: page.id }
       const others = pages.filter((p) => p !== page)
       const at = before ? others.indexOf(before) : others.length
-      await commit(data, {
-        [pagePositionKey(page.id)]: pagePosition(others[at - 1], before),
-      })
+      await commit(
+        data,
+        movePageProperties(pages, page.id, others[at - 1], before)
+      )
       return { id: page.id }
     },
     removePage: async (args: PageSelection) => {

@@ -1034,31 +1034,38 @@ export function Action({
 
       void (async () => {
         try {
+          let localUri: string
           if (isLocalNotebook) {
             const result = await openNotebook(target.notebookUri)
+            localUri = result.localUri
             showDocument(result.localUri, {
               title: result.entry.name,
             })
             setCurrentDoc(result.localUri)
             openLinkedNotebookPage(result.localUri, target.pageId)
           } else {
-            await driveLinkCoordinator.enqueue(target.notebookUri, 'manual', {
-              pageId: target.pageId,
-            })
-            const isPending = driveLinkCoordinator
-              .getSnapshot()
-              .intents.some((intent) => intent.remoteUri === target.notebookUri)
-            if (isPending) {
-              return
-            }
+            const result = await driveLinkCoordinator.openWithStatus(
+              target.notebookUri,
+              'manual',
+              { pageId: target.pageId }
+            )
+            if (result.status !== 'opened' || !result.localUri) return
+            localUri = result.localUri
           }
 
           const nextUrl = new URL(window.location.href)
           nextUrl.hash = target.cellRefId
             ? `cell=${encodeURIComponent(target.cellRefId)}`
             : ''
+          // React may still have the source tab selected when popstate fires.
+          // Keep the destination with this history entry, including on Back.
+          const uri = target.pageId
+            ? notebookPageUri(localUri, target.pageId)
+            : localUri
           window.history.pushState(
-            null,
+            target.cellRefId
+              ? { runmeCellLink: { uri, hash: nextUrl.hash } }
+              : null,
             '',
             `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`
           )
@@ -2478,12 +2485,19 @@ function NotebookTabContent({
   const { commentsPanelOpen, openCommentsPanel, setCommentsPanelOpen } =
     useCommentsPanel()
   const shouldRenderCells = !readOnly || isSelected
-  const [selectedPage, setSelectedPage] = useState(initialPage)
   const pages = useMemo(
     () => notebookPages(notebookSnapshot?.notebook.metadata ?? {}),
     [notebookSnapshot?.notebook.metadata]
   )
-  const currentPage = resolvePage(selectedPage, pages)
+  const linkedCell = deepLinkCellId
+    ? notebookSnapshot?.notebook.cells.find((c) => c.refId === deepLinkCellId)
+    : undefined
+  // A page tab always renders its own page. An unscoped notebook link can
+  // select a cell on any page, including before that page has mounted.
+  const currentPage = resolvePage(
+    initialPage ?? (linkedCell ? linkedCell.metadata[CELL_PAGE] : pages[0]?.id),
+    pages
+  )
   const moveDestinations = readOnly
     ? []
     : pages.filter((page) => page.id !== currentPage)
@@ -2492,13 +2506,6 @@ function NotebookTabContent({
     if (initialPage && pageTitle)
       showDocument(notebookPageUri(docUri, initialPage), { title: pageTitle })
   }, [docUri, initialPage, pageTitle, showDocument])
-  const linkedPage =
-    deepLinkCellId &&
-    notebookSnapshot?.notebook.cells.find((c) => c.refId === deepLinkCellId)
-      ?.metadata[CELL_PAGE]
-  useEffect(() => {
-    if (deepLinkCellId) setSelectedPage(linkedPage || undefined)
-  }, [linkedPage, deepLinkCellId])
   const cellDatas = useMemo(() => {
     if (!shouldRenderCells) {
       return []
@@ -3862,6 +3869,7 @@ function NotebookTabContent({
     const element = findCellElement(deepLinkCellId)
     if (!element) {
       if (
+        !linkedCell &&
         syncState?.status !== 'syncing' &&
         reportedMissingDeepLinkRef.current !== applicationKey
       ) {
@@ -3895,6 +3903,7 @@ function NotebookTabContent({
     docUri,
     findCellElement,
     isSelected,
+    linkedCell,
     notebookSnapshot?.loaded,
     syncState?.status,
   ])
@@ -4740,6 +4749,15 @@ function renderWorkspaceDocument({
   return <UnknownDocumentTab uri={document.uri} />
 }
 
+/** A fragment alone cannot identify its notebook after a tab switch. */
+function cellLinkTargetFromHistory(): string | null {
+  if (typeof window === 'undefined') return null
+  const target = window.history.state?.runmeCellLink
+  return target?.hash === window.location.hash && typeof target.uri === 'string'
+    ? target.uri
+    : null
+}
+
 export default function Actions() {
   const {
     useWorkspaceDocuments,
@@ -4792,7 +4810,7 @@ export default function Actions() {
   )
   const [deepLinkTargetDocUri, setDeepLinkTargetDocUri] = useState<
     string | null
-  >(null)
+  >(cellLinkTargetFromHistory)
   const [isWindowFocused, setIsWindowFocused] = useState(() => {
     if (typeof document === 'undefined') {
       return false
@@ -4839,7 +4857,7 @@ export default function Actions() {
       setDeepLinkRequestedDocUri(
         new URLSearchParams(window.location.search).get('doc')?.trim() || null
       )
-      setDeepLinkTargetDocUri(null)
+      setDeepLinkTargetDocUri(cellLinkTargetFromHistory())
     }
     window.addEventListener('hashchange', syncCellFragment)
     window.addEventListener('popstate', syncCellFragment)
@@ -4902,6 +4920,21 @@ export default function Actions() {
     ) {
       return
     }
+    // A restored page tab may still have a bare fragment from another
+    // notebook. Only a scoped link (doc or history) can target a page tab.
+    if (!deepLinkRequestedDocUri && parseNotebookPageUri(targetDocUri)) {
+      setDeepLinkCellId(null)
+      return
+    }
+    // URL initialization consumes doc/page. Retain the resolved local tab so
+    // reload and Back cannot reinterpret the remaining hash in another tab.
+    window.history.replaceState(
+      {
+        ...window.history.state,
+        runmeCellLink: { uri: targetDocUri, hash: window.location.hash },
+      },
+      ''
+    )
     setDeepLinkTargetDocUri(targetDocUri)
   }, [
     currentDocIsOpen,

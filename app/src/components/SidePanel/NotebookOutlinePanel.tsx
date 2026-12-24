@@ -68,7 +68,7 @@ export default function NotebookOutlinePanel() {
   const entry = useNotebookList().find((n) => n.uri === notebookUri)
   const metadata = notebookSnapshot?.notebook.metadata
   const pages = useMemo(() => notebookPages(metadata ?? {}), [metadata])
-  const current = resolvePage(view?.pageId, pages)
+  const current = resolvePage(view?.pageId ?? pages[0]?.id, pages)
   const data =
     entry?.readOnly ||
     entry?.releasePending ||
