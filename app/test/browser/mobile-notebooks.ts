@@ -306,7 +306,9 @@ try {
   await more.waitFor()
   await checkWorkspace()
   assert.equal(
-    await page.locator('[data-testid="markdown-editor"] textarea:focus').count(),
+    await page
+      .locator('[data-testid="markdown-editor"] textarea:focus')
+      .count(),
     1,
     'Switching to compact mode must keep the current editor focused'
   )
@@ -340,6 +342,35 @@ try {
   await checkWorkspace()
   assert.equal(await cells.count(), count)
   await snapshot('restored')
+  // A wide example or table must not widen the surrounding phone instructions.
+  await page.setViewportSize({ width: 320, height: 580 })
+  for (const title of ['Editing And Running Cells', 'Keyboard Shortcuts']) {
+    await more.tap()
+    await page.getByLabel('Toggle Documentation panel').tap()
+    await drawer.getByRole('treeitem', { name: title, exact: true }).tap()
+    await checkWorkspace()
+    const guide = page.getByRole('article').filter({
+      has: page.getByRole('heading', { name: title, exact: true }),
+    })
+    await guide
+      .getByText(/On a phone, tap|Use a phone without a keyboard/)
+      .first()
+      .waitFor()
+    await snapshot(
+      title === 'Keyboard Shortcuts' ? 'shortcuts' : 'editing-guide'
+    )
+    assert.ok(
+      await guide.evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        return (
+          rect.left >= 0 &&
+          rect.right <= innerWidth &&
+          el.scrollWidth <= el.clientWidth
+        )
+      }),
+      `${title} must fit the screen`
+    )
+  }
   console.log(
     'PASS: mobile navigation, editing, rotation and desktop shortcuts'
   )

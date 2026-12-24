@@ -485,9 +485,33 @@
 
   #workspace-explorer-tree-row [data-node-id] button,
   #notebook-outline-panel button,
+  #documentation-explorer button,
   #open-documents-panel-list button {
     min-height: 44px;
     min-width: 36px;
+  }
+
+  /* Radix sizes its content to the widest example. Constrain the guide so
+     only the code block or table scrolls horizontally, never the prose. */
+  .documentation-scroll-area {
+    > .rt-ScrollAreaViewport > div {
+      width: 100%;
+      max-width: 100%;
+    }
+    article {
+      padding: 0 16px 24px;
+      overflow-wrap: anywhere;
+    }
+    h1 {
+      font-size: 1.625rem;
+    }
+    h2 {
+      font-size: 1.25rem;
+    }
+    th, td {
+      padding-inline: 8px;
+      overflow-wrap: normal;
+    }
   }
 
   #editor-comments-gutter {

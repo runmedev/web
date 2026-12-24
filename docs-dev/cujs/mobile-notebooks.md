@@ -38,6 +38,10 @@ app, or `CHROMIUM_PATH` to use a system browser. Viewport screenshots go in
 - Make one more edit and tap Preview and Sync immediately. Open Files and reload
   as soon as sync finishes. Verify that the drawer starts closed, both updated
   headings survive and the cell count is unchanged.
+- At 320 × 580, use More → Documentation to open Editing And Running Cells
+  and Keyboard Shortcuts. Both guides must close the drawer and fit the screen
+  even when they contain wide examples or tables. See `editing-guide.png`
+  and `shortcuts.png`.
 
 On a physical phone, also check soft keyboard activation, text selection,
 rotation while editing, and that Preview remains reachable with the keyboard up.
