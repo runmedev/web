@@ -46,7 +46,7 @@ const BLOCK_TAGS = new Set([
 const IGNORED_TAGS = new Set(['button', 'input', 'script', 'style'])
 
 type HastPosition = {
-  start?: { offset?: number }
+  start?: { offset?: number; line?: number }
   end?: { offset?: number }
 }
 
@@ -218,6 +218,14 @@ function projectHast(
     }
 
     const tagName = node.tagName?.toLowerCase()
+    // Outline entries refer to source lines. Tag the rendered heading so
+    // repeated names and inline formatting resolve without matching text.
+    if (options?.annotate && tagName && /^h[1-6]$/.test(tagName)) {
+      const line = node.position?.start?.line
+      if (line) {
+        node.properties = { ...node.properties, 'data-runme-heading-line': line }
+      }
+    }
     if (tagName && IGNORED_TAGS.has(tagName)) {
       return
     }

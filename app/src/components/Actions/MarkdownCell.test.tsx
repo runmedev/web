@@ -6,6 +6,7 @@ import React from "react";
 
 import { parser_pb } from "../../runme/client";
 import type { CellData } from "../../lib/notebookData";
+import * as layout from "../../lib/compactLayout";
 import MarkdownCell from "./MarkdownCell";
 
 vi.mock("./Editor", () => ({
@@ -304,6 +305,46 @@ describe("MarkdownCell", () => {
 
     expect(screen.getByTestId("markdown-rendered")).toBeTruthy();
     expect(screen.queryByTestId("markdown-editor")).toBeNull();
+  });
+
+  it("supports touch editing, empty cells and read-only preview without Escape", () => {
+    const compact = vi.spyOn(layout, "useCompactLayout").mockReturnValue(true);
+    const scroll = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      const stub = new StubCellData(create(parser_pb.CellSchema, {
+        refId: "md-touch",
+        kind: parser_pb.CellKind.MARKUP,
+        languageId: "markdown",
+        value: "# Initial",
+      }));
+      const data = stub as unknown as CellData;
+      const view = renderMarkdownCell(data);
+      fireEvent.click(screen.getByRole("button", { name: "Edit Markdown" }));
+      const editor = screen.getByTestId("mock-markdown-editor-input");
+      expect(document.activeElement).toBe(editor);
+      expect(scroll).toHaveBeenCalledTimes(1);
+      const preview = screen.getByRole("button", { name: "Preview" }) as HTMLButtonElement;
+      fireEvent.change(editor, { target: { value: "  " } });
+      expect(preview.disabled).toBe(true);
+      fireEvent.change(editor, { target: { value: "# Updated" } });
+      expect(scroll).toHaveBeenCalledTimes(1);
+      fireEvent.click(preview);
+      expect(screen.getByRole("heading").textContent).toBe("Updated");
+      expect(document.activeElement).toBe(screen.getByTestId("markdown-rendered"));
+      view.unmount();
+
+      renderMarkdownCell(data, { readOnly: true });
+      expect(screen.queryByRole("button", { name: "Edit Markdown" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "View Markdown source" }));
+      expect(screen.getByTestId("mock-markdown-editor-input").hasAttribute("readonly")).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+      expect(screen.getByRole("heading").textContent).toBe("Updated");
+    } finally {
+      compact.mockRestore();
+      HTMLElement.prototype.scrollIntoView = original;
+    }
   });
 
   it("focuses the editor when rendered markdown is opened for editing", async () => {

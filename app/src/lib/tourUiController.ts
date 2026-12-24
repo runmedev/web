@@ -1,3 +1,5 @@
+import { isCompactLayout } from './compactLayout'
+
 export type PanelKey =
   | 'agent-feed'
   | 'explorer'
@@ -92,9 +94,12 @@ function freezeSnapshot(snapshot: TourUiSnapshot): TourUiSnapshot {
  * outside React. React subscribes to this controller with useSyncExternalStore.
  */
 export class TourUiController {
+  // A phone drawer is transient. Preserve the desktop selection across resizing
+  // without writing drawer interactions to the user's stored preference.
+  private desktopPanel = readStoredPanel()
   private snapshot: TourUiSnapshot = freezeSnapshot({
     revision: 0,
-    activePanel: readStoredPanel(),
+    activePanel: isCompactLayout() ? null : this.desktopPanel,
     googleDriveAuthorized: false,
     googleDriveFolderAddedCount: 0,
   })
@@ -110,8 +115,24 @@ export class TourUiController {
 
   readonly setActivePanel = (panel: PanelKey): TourUiSnapshot => {
     assertPanelKey(panel)
-    persistPanel(panel)
+    if (!isCompactLayout()) {
+      this.desktopPanel = panel
+      persistPanel(panel)
+    }
     return this.update({ activePanel: panel })
+  }
+
+  /** Switch layout without remounting notebook views or changing their focus. */
+  readonly syncLayout = (compact: boolean) => {
+    const activePanel = compact ? null : this.desktopPanel
+    if (activePanel !== this.snapshot.activePanel) this.update({ activePanel })
+  }
+
+  /** A slow open must not dismiss another panel the user has since selected. */
+  readonly finishNavigation = (from: Exclude<PanelKey, null>) => {
+    if (isCompactLayout() && this.snapshot.activePanel === from) {
+      this.setActivePanel(null)
+    }
   }
 
   readonly toggleActivePanel = (
@@ -179,6 +200,7 @@ export class TourUiController {
       googleDriveFolderAddedCount: 0,
       ...snapshot,
     })
+    this.desktopPanel = this.snapshot.activePanel
     for (const listener of this.listeners) listener()
   }
 

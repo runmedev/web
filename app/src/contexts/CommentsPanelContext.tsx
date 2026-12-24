@@ -7,6 +7,7 @@ import {
   useMemo,
   useState,
 } from 'react'
+import { useCompactLayout } from '../lib/compactLayout'
 
 interface CommentsPanelContextValue {
   commentsPanelOpen: boolean
@@ -21,8 +22,18 @@ const CommentsPanelContext = createContext<
   CommentsPanelContextValue | undefined
 >(undefined)
 
-export function CommentsPanelProvider({ children }: { children: ReactNode }) {
-  const [commentsPanelOpen, setCommentsPanelOpen] = useState<boolean>(() => {
+/** Phone comments cover the document. Never restore that overlay over a
+ * navigation target or persist it in place of the desktop gutter preference. */
+export function CommentsPanelProvider({
+  children,
+  navigationOpen = false,
+}: {
+  children: ReactNode
+  navigationOpen?: boolean
+}) {
+  const compact = useCompactLayout()
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [desktopOpen, setDesktopOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') {
       return false
     }
@@ -33,21 +44,28 @@ export function CommentsPanelProvider({ children }: { children: ReactNode }) {
     }
   })
 
+  const commentsPanelOpen = compact ? drawerOpen : desktopOpen
+  const setCommentsPanelOpen = compact ? setDrawerOpen : setDesktopOpen
+
+  useEffect(() => {
+    if (!compact || navigationOpen) setDrawerOpen(false)
+  }, [compact, navigationOpen])
+
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, commentsPanelOpen ? 'true' : 'false')
+      localStorage.setItem(STORAGE_KEY, desktopOpen ? 'true' : 'false')
     } catch {
       // Non-critical preference persistence.
     }
-  }, [commentsPanelOpen])
+  }, [desktopOpen])
 
   const openCommentsPanel = useCallback(() => {
     setCommentsPanelOpen(true)
-  }, [])
+  }, [setCommentsPanelOpen])
 
   const toggleCommentsPanel = useCallback(() => {
     setCommentsPanelOpen((open) => !open)
-  }, [])
+  }, [setCommentsPanelOpen])
 
   const value = useMemo(
     () => ({
@@ -56,7 +74,12 @@ export function CommentsPanelProvider({ children }: { children: ReactNode }) {
       openCommentsPanel,
       toggleCommentsPanel,
     }),
-    [commentsPanelOpen, openCommentsPanel, toggleCommentsPanel]
+    [
+      commentsPanelOpen,
+      setCommentsPanelOpen,
+      openCommentsPanel,
+      toggleCommentsPanel,
+    ]
   )
 
   return (

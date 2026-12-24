@@ -20,7 +20,13 @@ Users edit notebook cells directly in the main notebook pane.
 - markdown cells are rendered,
 - notebooks preserve cell order and outputs.
 
-Focus a rendered Markdown cell and press **Esc** to edit its source. Press **Esc** again to render it. See [Keyboard shortcuts](23-keyboard-shortcuts.md) for other cell and panel commands.
+On a phone, tap **Edit** below a Markdown cell or **Edit HTML** above an HTML
+preview. Tap **Preview** above the editor to see the result. Enter some text
+first if the cell is empty.
+
+With a keyboard, focus a rendered Markdown cell and press **Esc** to edit its
+source. Press **Esc** again to render it. See [Keyboard shortcuts](23-keyboard-shortcuts.md)
+for other cell and panel commands.
 
 ## Execution model
 

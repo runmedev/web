@@ -1,3 +1,5 @@
+import { isCompactLayout } from '../../lib/compactLayout'
+import { tourUiController } from '../../lib/tourUiController'
 import { useCallback, useMemo } from 'react'
 
 import { LinkIcon } from '@heroicons/react/20/solid'
@@ -81,6 +83,7 @@ export default function NotebookOutlinePanel() {
     const uri = id ? notebookPageUri(notebookUri, id) : notebookUri
     if (id) showDocument(uri, { title: name, afterUri: notebookUri })
     setCurrentDoc(uri)
+    tourUiController.finishNavigation('outline')
   }
   const shareTargetUri = useNotebookShareTarget(notebookUri)
   const entriesByPage = useMemo(() => {
@@ -97,13 +100,15 @@ export default function NotebookOutlinePanel() {
   const navigateToEntry = useCallback(
     (entry: NotebookOutlineEntry) => {
       const cellElement = findCellElement(notebookUri, entry.cellRefId)
-      cellElement?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      })
-      if (cellElement) {
-        focusCellElement(cellElement)
-      }
+      if (!cellElement) return
+      // Centering a long cell can put the selected heading off a phone screen.
+      // Keep focus on the cell so the existing keyboard commands still work.
+      const heading = isCompactLayout()
+        ? cellElement.querySelector(`[data-runme-heading-line="${entry.line}"]`)
+        : null
+      const destination = heading ?? cellElement
+      destination.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      focusCellElement(cellElement)
     },
     [notebookUri]
   )
@@ -173,6 +178,7 @@ export default function NotebookOutlinePanel() {
                     data-heading-level={entry.level}
                     onClick={() => {
                       if (id) openPage(id, pages.find((p) => p.id === id)!.name)
+                      else tourUiController.finishNavigation('outline')
                       requestAnimationFrame(() => navigateToEntry(entry))
                     }}
                     style={{ paddingLeft: `${8 + (entry.level - 1) * 12}px` }}

@@ -1,3 +1,4 @@
+import { useCompactLayout } from "../../lib/compactLayout";
 import { CellPageMoveContext } from "./CellPageMove";
 import { memo, useContext, useCallback, useEffect, useRef, useState } from "react";
 
@@ -48,6 +49,7 @@ const Editor = memo(
       range: { start: number; end: number };
     }) => void;
   }) => {
+    const compact = useCompactLayout();
     // Store the latest onEnter in a ref to ensure late binding
     const onEnterRef = useRef(onEnter);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -306,9 +308,12 @@ const Editor = memo(
               minimap: { enabled: false },
               theme: MARIMO_THEME,
               wordWrap: language === "markdown" ? "on" : "wordWrapColumn",
-              fontSize,
+              // Keep touch input legible and leave room for source on narrow screens.
+              fontSize: compact ? Math.max(16, fontSize) : fontSize,
               fontFamily,
-              lineHeight: 18,
+              lineHeight: compact ? 23 : 18,
+              lineNumbersMinChars: compact ? 2 : 5,
+              folding: !compact,
               scrollBeyondLastLine: false,
               renderLineHighlight: "all",
               lineNumbers: "on",

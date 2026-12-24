@@ -1,3 +1,4 @@
+import { tourUiController } from '../../lib/tourUiController'
 import {
   BookOpenIcon,
   ChevronDownIcon,
@@ -62,6 +63,7 @@ export function DocumentationExplorer() {
             readOnly: true,
           })
           setCurrentDoc(document.uri)
+          tourUiController.finishNavigation('documentation')
         }}
       >
         <DocumentTextIcon className="h-4 w-4 shrink-0" />
@@ -99,6 +101,7 @@ export function DocumentationExplorer() {
               readOnly: true,
             })
             setCurrentDoc(ONBOARDING_DOCUMENT_URI)
+            tourUiController.finishNavigation('documentation')
           }}
         >
           <DocumentTextIcon className="h-4 w-4 shrink-0" />

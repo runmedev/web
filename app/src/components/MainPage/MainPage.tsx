@@ -1,3 +1,5 @@
+import { useCompactLayout } from '../../lib/compactLayout'
+import { tourUiController } from '../../lib/tourUiController'
 import Actions from '../Actions/Actions'
 import {
   DriveReportLinkStatus,
@@ -17,7 +19,7 @@ import { DocumentationInitializer } from '../Documentation/DocumentationInitiali
 import { OnboardingInitializer } from '../Onboarding/OnboardingInitializer'
 import TourGuideOverlay from '../TourGuide/TourGuideOverlay'
 import TourUiStateBridge from '../TourGuide/TourUiStateBridge'
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import StorageRecoveryBanner from '../StorageRecoveryBanner'
 import { storageRecovery } from '../../storage/storageRecovery'
 import {
@@ -63,27 +65,73 @@ export default function MainPage() {
   )
   const restarting =
     recovery.phase === 'preparing' || recovery.phase === 'restarting'
-  const { activePanel } = useSidePanel()
+  const { activePanel, setPanel } = useSidePanel()
+  const compact = useCompactLayout()
+  useLayoutEffect(() => tourUiController.syncLayout(compact), [compact])
   const sidePanelVisible = Boolean(activePanel)
+  const toolbar = useRef<HTMLDivElement>(null)
+
+  // Only explicit cancellation should restore the launcher. Selecting a
+  // heading transfers focus to its cell instead.
+  function dismissDrawer() {
+    const origin =
+      toolbar.current?.querySelector<HTMLButtonElement>(
+        '#primary-tools [aria-pressed="true"]'
+      ) ?? toolbar.current?.querySelector<HTMLButtonElement>('[popovertarget]')
+    setPanel(null)
+    requestAnimationFrame(() => origin?.focus({ preventScroll: true }))
+  }
 
   return (
-    <CommentsPanelProvider>
-      <div id="main-page" className="flex h-screen w-screen bg-nb-bg">
+    <CommentsPanelProvider navigationOpen={sidePanelVisible}>
+      <div
+        id="main-page"
+        data-compact={compact}
+        className="flex h-dvh w-full bg-nb-bg"
+      >
         <CurrentDocInitializer />
         <DocumentationInitializer />
         <OnboardingInitializer />
         <TourUiStateBridge />
         <TourGuideOverlay />
-        <div className="flex h-full min-h-0 w-full">
+        <div
+          id="workspace-layout"
+          className="relative flex h-full min-h-0 w-full"
+          onKeyDown={(event) => {
+            if (
+              compact &&
+              activePanel &&
+              event.key === 'Escape' &&
+              !event.defaultPrevented
+            ) {
+              dismissDrawer()
+            }
+          }}
+        >
           <div
             id="toolbar-column"
+            ref={toolbar}
+            inert={compact && sidePanelVisible}
             className="flex h-full flex-col bg-nb-surface border-r border-nb-border"
-            style={{ width: TOOLBAR_WIDTH }}
+            style={{ width: compact ? '100%' : TOOLBAR_WIDTH }}
           >
             <SidePanelToolbar />
           </div>
+          {compact && sidePanelVisible && (
+            <button
+              type="button"
+              aria-label="Dismiss navigation"
+              tabIndex={-1}
+              className="absolute inset-0 z-30 bg-slate-900/25"
+              onClick={dismissDrawer}
+            />
+          )}
           <div
             id="sidepanel-column"
+            role={compact && sidePanelVisible ? 'dialog' : undefined}
+            aria-modal={compact && sidePanelVisible ? true : undefined}
+            aria-label={compact && sidePanelVisible ? 'Navigation' : undefined}
+            inert={!sidePanelVisible}
             className={`h-full transition-[width] duration-200 ease-in-out overflow-hidden bg-nb-surface ${
               sidePanelVisible ? 'border-r border-nb-border' : ''
             }`}
@@ -91,10 +139,21 @@ export default function MainPage() {
               width: sidePanelVisible ? SIDE_PANEL_WIDTH : 0,
             }}
           >
+            {compact && sidePanelVisible && (
+              <button
+                type="button"
+                autoFocus
+                className="min-h-11 w-full shrink-0 border-b border-nb-border px-4 text-left text-sm font-bold text-nb-text"
+                onClick={dismissDrawer}
+              >
+                ← Back to workspace
+              </button>
+            )}
             <SidePanelContent reportNavigation={collection} />
           </div>
           <div
             id="content-area"
+            inert={compact && sidePanelVisible}
             className={`flex h-full flex-1 min-w-0 flex-col ${
               sidePanelVisible ? 'py-2 pr-2 pl-0' : 'p-2'
             }`}

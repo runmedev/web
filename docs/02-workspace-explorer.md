@@ -22,6 +22,16 @@ It can show:
 - Drive-backed folders and files,
 - synthetic status items used for link or sync workflows.
 
+## Navigate on a phone
+
+Tap **Files** to browse folders. Tap a folder to expand it, then tap a
+notebook to open it and close the drawer. Tap **Open** to switch between
+documents or **Outline** to jump to a page or heading.
+
+To leave without choosing a destination, tap **Back to workspace** or the dimmed
+area beside the drawer. **More** opens the remaining tools, including search
+under **Open notebook**.
+
 ## Common user actions
 
 - mount a local folder,

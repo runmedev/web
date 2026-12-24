@@ -9,6 +9,7 @@ import {
   DocumentTextIcon,
   InformationCircleIcon,
   Bars3Icon,
+  EllipsisHorizontalIcon,
   QueueListIcon,
   ServerStackIcon,
   UserCircleIcon,
@@ -68,6 +69,8 @@ import KeyVaultPanel from '../KeyVault/KeyVaultPanel'
 import { keyVault } from '../../lib/keyvault/store'
 import AuthenticationSettingsPanel from '../AuthenticationSettings/AuthenticationSettingsPanel'
 import { SuggestionGraderSettings } from '../SuggestionGraderSettings/SuggestionGraderSettings'
+import { useCompactLayout } from '../../lib/compactLayout'
+import { tourUiController } from '../../lib/tourUiController'
 import { showToast } from '../../lib/toast'
 
 import { useReleaseAttention } from '../../releases/useReleaseAttention'
@@ -196,7 +199,10 @@ function OpenDocumentsPanel() {
                     <button
                       type="button"
                       className="min-w-0 flex-1 text-left"
-                      onClick={() => setCurrentDoc(doc.uri)}
+                      onClick={() => {
+                        setCurrentDoc(doc.uri)
+                        tourUiController.finishNavigation('open-documents')
+                      }}
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         <div className="truncate text-sm font-medium">
@@ -244,6 +250,7 @@ function OpenDocumentsPanel() {
 }
 
 export function SidePanelToolbar() {
+  const compact = useCompactLayout()
   const versionAttention = useReleaseAttention()
   // This mounted toolbar provides the Information entry point and update badge
   // even when notebook storage is unavailable. Release its UI ownership on
@@ -473,8 +480,11 @@ export function SidePanelToolbar() {
   }, [setCurrentDoc, showDocument])
 
   return (
-    <div className="flex h-full w-12 flex-col items-center justify-between">
-      <div className="flex flex-col items-center gap-2 pt-2">
+    <div
+      id="workspace-tools"
+      className="flex h-full w-12 flex-col items-center justify-between"
+    >
+      <div id="primary-tools" className="flex flex-col items-center gap-2 pt-2">
         <button
           type="button"
           data-tour-id="left-nav.toggle-panel"
@@ -494,10 +504,13 @@ export function SidePanelToolbar() {
             activePanel === 'explorer' ? sideButtonActive : sideButtonInactive
           }`}
           aria-pressed={activePanel === 'explorer'}
-          aria-label="Toggle Explorer panel"
+          aria-label={compact ? 'Files' : 'Toggle Explorer panel'}
+          aria-haspopup={compact ? 'dialog' : undefined}
+          aria-controls="sidepanel-column"
           onClick={() => togglePanel('explorer')}
         >
           <FolderIcon className="h-5 w-5" />
+          <span className="compact-tool-label">Files</span>
           <span className={tooltipBase}>File Explorer</span>
         </button>
         <button
@@ -509,10 +522,13 @@ export function SidePanelToolbar() {
               : sideButtonInactive
           }`}
           aria-pressed={activePanel === 'open-documents'}
-          aria-label="Toggle Open Documents panel"
+          aria-label={compact ? 'Open documents' : 'Toggle Open Documents panel'}
+          aria-haspopup={compact ? 'dialog' : undefined}
+          aria-controls="sidepanel-column"
           onClick={() => togglePanel('open-documents')}
         >
           <QueueListIcon className="h-5 w-5" />
+          <span className="compact-tool-label">Open</span>
           <span className={tooltipBase}>Open Documents</span>
         </button>
         <button
@@ -522,7 +538,9 @@ export function SidePanelToolbar() {
             activePanel === 'outline' ? sideButtonActive : sideButtonInactive
           }`}
           aria-pressed={activePanel === 'outline'}
-          aria-label="Toggle Outline panel"
+          aria-label={compact ? 'Outline' : 'Toggle Outline panel'}
+          aria-haspopup={compact ? 'dialog' : undefined}
+          aria-controls="sidepanel-column"
           onClick={() => togglePanel('outline')}
         >
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5">
@@ -531,8 +549,34 @@ export function SidePanelToolbar() {
             <circle cx="4" cy="19" r="2" />
             <path d="M9 4h13v2H9zM9 11h13v2H9zM9 18h13v2H9z" />
           </svg>
+          <span className="compact-tool-label">Outline</span>
           <span className={tooltipBase}>Outline</span>
         </button>
+        {compact && (
+          <button
+            type="button"
+            className="side-btn side-btn-inactive"
+            popoverTarget="secondary-tools"
+          >
+            <EllipsisHorizontalIcon className="h-5 w-5" aria-hidden="true" />
+            <span className="compact-tool-label">More</span>
+          </button>
+        )}
+      </div>
+      <div
+        id="secondary-tools"
+        popover={compact ? 'auto' : undefined}
+        className="flex-1 flex-col items-center gap-2 py-2"
+        onClick={(event) => {
+          if (
+            compact &&
+            event.target instanceof Element &&
+            event.target.closest('.side-btn')
+          ) {
+            event.currentTarget.hidePopover()
+          }
+        }}
+      >
         <button
           type="button"
           className={`${sideButtonBase} ${activePanel === 'agent-feed' ? sideButtonActive : sideButtonInactive}`}
@@ -588,8 +632,6 @@ export function SidePanelToolbar() {
           <DocumentTextIcon className="h-5 w-5" />
           <span className={tooltipBase}>Logs</span>
         </button>
-      </div>
-      <div className="flex flex-col items-center gap-2 pb-2">
         <button
           type="button"
           data-tour-id="left-nav.runner-status"
@@ -796,7 +838,7 @@ export function SidePanelContent({
   const { activePanel } = useSidePanel()
 
   return (
-    <div className="relative h-full min-h-0 w-full">
+    <div id="sidepanel-content" className="relative h-full min-h-0 w-full">
       <AgentFeedHost />
       {activePanel === 'keyvault' && <KeyVaultPanel />}
       {activePanel === 'grader' && <SuggestionGraderSettings />}

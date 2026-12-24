@@ -378,3 +378,267 @@
 .workspace-tab[data-drop=after]::before { right: 0; }
 
 #notebook-tabs-list .workspace-tab-trigger:hover .rt-BaseTabListTriggerInner { background: transparent; }
+
+/* The desktop rail has two groups. Compact mode reuses the same controls
+   and status indicators in a native, dismissible More menu. */
+#secondary-tools:not([popover]) {
+  display: flex;
+  [data-tour-id="left-nav.runner-status"] {
+    margin-top: auto;
+  }
+}
+
+/* Compact workspace. Keep tabs mounted at their full width while a temporary
+   drawer is open so outline jumps use the final notebook geometry. */
+.compact-tool-label {
+  display: none;
+}
+
+#main-page[data-compact="true"] {
+  #workspace-layout {
+    flex-direction: column;
+  }
+
+  #toolbar-column {
+    height: 48px;
+    flex: none;
+    border: 0;
+    border-bottom: 1px solid var(--nb-border);
+  }
+
+  #workspace-tools {
+    width: 100%;
+    #primary-tools {
+      display: grid;
+      width: 100%;
+      grid-template-columns: repeat(4, 1fr);
+      padding: 0 2px;
+      gap: 0;
+    }
+    .side-btn {
+      height: 44px;
+      width: 100%;
+      gap: 4px;
+    }
+    .side-tooltip, [data-tour-id="left-nav.toggle-panel"] {
+      display: none;
+    }
+    .compact-tool-label {
+      display: inline;
+      font-size: 14px;
+      font-weight: 700;
+    }
+  }
+
+  #secondary-tools:popover-open {
+    position: fixed;
+    inset: 48px 0 auto auto;
+    margin: 0;
+    max-height: calc(100dvh - 48px);
+    width: min(100%, 400px);
+    padding: 8px;
+    overflow: auto;
+    background: var(--nb-surface);
+    border: 1px solid var(--nb-border);
+    border-radius: 0 0 var(--nb-r-md) var(--nb-r-md);
+    box-shadow: 0 8px 18px #0f172a20;
+    .side-btn {
+      justify-content: flex-start;
+      gap: 12px;
+      padding: 0 12px;
+    }
+    .side-tooltip {
+      display: block;
+      position: static;
+      translate: none;
+      opacity: 1;
+      background: none;
+      box-shadow: none;
+      padding: 0;
+      color: inherit;
+      font-size: 14px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  #sidepanel-column {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    max-width: calc(100% - 44px);
+    transition: none;
+  }
+
+  #content-area {
+    height: auto;
+    min-height: 0;
+    padding: 0;
+  }
+
+  #notebook-pane {
+    border: none;
+    border-radius: 0;
+  }
+
+  #workspace-explorer-tree-row [data-node-id] button,
+  #notebook-outline-panel button,
+  #open-documents-panel-list button {
+    min-height: 44px;
+    min-width: 36px;
+  }
+
+  #editor-comments-gutter {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 20;
+    width: min(100%, 340px);
+    background: white;
+    > aside {
+      width: 100%;
+    }
+  }
+
+  /* Open Documents is the switcher. Give the selected document the entire
+     row instead of showing fragments of adjacent tabs and close buttons. */
+  .notebook-tab-strip {
+    flex-shrink: 0;
+  }
+
+  #notebook-tabs-list {
+    min-width: 0;
+    padding: 0;
+    > div:not(:has(.workspace-tab[data-selected])),
+    .workspace-tab:not([data-selected]),
+    .workspace-tab-group > span {
+      display: none;
+    }
+    > div, .workspace-tab {
+      width: 100%;
+      min-width: 0;
+      border-radius: 0;
+      box-shadow: none;
+    }
+    .workspace-tab-trigger {
+      flex: 1;
+      min-width: 0;
+      justify-content: flex-start;
+      .truncate {
+        max-width: 100%;
+      }
+    }
+  }
+
+  #notebook-tabs-list .workspace-tab-trigger,
+  .workspace-tab > button,
+  .notebook-add-actions button {
+    min-height: 44px;
+  }
+
+  .workspace-tab > button {
+    min-width: 36px;
+    margin-left: 0;
+  }
+
+  .cell-toolbar, .cell-toolbar > div {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .cell-toolbar {
+    padding: 4px 6px;
+  }
+
+  /* Keep Preview above the soft keyboard, even in a long cell. */
+  .preview-editor {
+    display: flex;
+    flex-direction: column;
+    .cell-toolbar {
+      order: -1;
+      border-top: 0;
+      border-bottom: 1px solid var(--nb-border);
+    }
+    .cell-toolbar > div {
+      flex: 1;
+    }
+  }
+
+  .code-cell-group .cell-toolbar > div:first-child {
+    width: 100%;
+    .toolbar-select {
+      flex: 1 1 125px;
+    }
+  }
+
+  .toolbar-select {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  /* Put actions below the cell. Invisible hover targets over links and text
+     can otherwise intercept the first tap, including the delete action. */
+  .preview-cell {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    > :first-child:not(.icon-btn) {
+      width: 100%;
+      min-width: 0;
+    }
+    > .icon-btn {
+      position: relative;
+      inset: auto;
+    }
+  }
+
+  .reference-actions .icon-btn,
+  .preview-cell > .icon-btn,
+  .cell-toolbar .icon-btn {
+    width: 44px;
+    height: 44px;
+    opacity: 1;
+    pointer-events: auto;
+    &:disabled {
+      display: none;
+    }
+  }
+
+  .touch-edit, .touch-preview, .view-markdown-source,
+  .html-edit-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding-inline: 14px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #075ea8;
+  }
+
+  .touch-edit, .view-markdown-source {
+    margin: 0 auto 0 0;
+  }
+
+  .markdown-cell[data-rendered="true"] {
+    display: contents;
+    .notebook-markdown {
+      width: 100%;
+      min-width: 0;
+    }
+  }
+
+  .touch-preview {
+    border-radius: var(--nb-r-sm);
+    background: var(--nb-accent-soft);
+    &:disabled {
+      color: var(--nb-text-faint);
+      background: none;
+    }
+  }
+}

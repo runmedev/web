@@ -10,6 +10,16 @@ description: >-
 
 # Keyboard Shortcuts
 
+## Use a phone without a keyboard
+
+| Task | Tap |
+| --- | --- |
+| Edit Markdown or HTML | **Edit** or **Edit HTML**, then **Preview** to render the result. |
+| Insert a cell | **…** (Cell actions), then **Insert cell above** or **Insert cell below**. |
+| Run code | The play button below the editor. |
+| Jump to a heading | **Outline**, then the heading. |
+| Find a notebook | **Files** to browse, **Open** for open documents, or **More** → **Open notebook** to search or paste a link. |
+
 ## Insert a code cell
 
 In an editable notebook, press **Tab** until the cell frame has focus, or press **Esc** in a code editor to focus its frame. Use either shortcut without Shift. While editing text, the letters type normally.

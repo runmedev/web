@@ -1,0 +1,38 @@
+# Navigate and edit a notebook on a phone
+
+From the repository root, build the app and run the touch test in Chromium.
+The fixture creates a notebook in an isolated browser filesystem through the
+app's public tools.
+
+```sh
+pnpm run build
+pnpm -C app run cuj:mobile
+```
+
+The test starts and stops a Vite preview. Set `CUJ_FRONTEND_URL` to use a running
+app, or `CHROMIUM_PATH` to use a system browser. Viewport screenshots go in
+`app/test/browser/test-output/mobile/`.
+
+## Acceptance criteria
+
+- Start at 390 × 844 with a stored desktop Explorer preference. The notebook
+  occupies the full width. Use More → Open notebook to find the file by name.
+  Open Comments through More, then open Files.
+  The comments overlay closes without changing the desktop preference.
+- Open Files. Expand a folder and check that the drawer stays open. Tap the
+  current notebook and check that the drawer closes. Repeat with Open.
+- Select a page in Outline. Reopen Outline and tap a heading near the end of a
+  long cell. The heading must be visible. A selected cell receives focus.
+- Tap Edit, enter Markdown, rotate the phone, then tap Preview. The updated
+  heading must render. Use Cell actions to insert a cell below and delete the
+  new cell. Check the HTML preview round trip as well.
+- At 320 × 580 the Run button fits. Tapping outside a drawer closes it.
+  At 844 × 390 the compact controls are still present.
+- At desktop width the saved panel returns, selecting a heading leaves it open,
+  and Escape switches between source and rendered Markdown. Returning to phone
+  size leaves the desktop selection intact and the drawer closed.
+- After sync, open Files and reload. Verify that the drawer starts closed and
+  the updated heading and expected cell count survive.
+
+On a physical phone, also check soft keyboard activation, text selection,
+rotation while editing, and that Preview remains reachable with the keyboard up.
