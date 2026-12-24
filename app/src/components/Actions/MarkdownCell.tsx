@@ -1,3 +1,4 @@
+import { useCompactLayout } from '../../lib/compactLayout'
 import { canLoadContentAsset } from '../../lib/externalServices'
 /**
  * MarkdownCell - In-place markdown rendering component (Jupyter-style)
@@ -259,6 +260,7 @@ const MarkdownCell = memo(
     onRenderedSelectionContextMenu,
   }: MarkdownCellProps) => {
     // Subscribe to cell data changes using useSyncExternalStore for tearing-safe reads
+    const compact = useCompactLayout()
     const cell = useSyncExternalStore(
       useCallback(
         (listener) => cellData.subscribeToContentChange(listener),
@@ -280,6 +282,7 @@ const MarkdownCell = memo(
       }
       return value.trim().length > 0
     })
+    const cellRef = useRef<HTMLDivElement>(null)
     const renderedRef = useRef<HTMLDivElement | null>(null)
     const projectionRef = useRef<RenderedMarkdownProjection | null>(null)
     const commentHighlightOwnerRef = useRef<object>({})
@@ -327,6 +330,14 @@ const MarkdownCell = memo(
         setEditorFocusIntent(true)
       }
     }, [forceEditRequest, readOnly])
+
+    // The Edit button can be a screenful below the start of a long cell.
+    // Reveal its source after the swap, without moving on subsequent keystrokes.
+    useLayoutEffect(() => {
+      if (editorFocusIntent && !rendered && compact) {
+        cellRef.current?.scrollIntoView({ block: 'start' })
+      }
+    }, [compact, editorFocusIntent, rendered])
 
     useEffect(() => {
       if (!editorFocusIntent || rendered) {
@@ -466,6 +477,14 @@ const MarkdownCell = memo(
       [handleOpenSource]
     )
 
+    // The touch action and keyboard paths share the empty-cell and focus rules.
+    const showPreview = useCallback(() => {
+      if (!value.trim()) return
+      setRendered(true)
+      setRenderedFocusIntent(true)
+      onFocusRoleChange?.('rendered')
+    }, [onFocusRoleChange, value])
+
     /**
      * Handle keyboard events on the editor container.
      * Escape key switches back to rendered mode (if not empty).
@@ -481,13 +500,11 @@ const MarkdownCell = memo(
           if (value.trim()) {
             event.preventDefault()
             event.stopPropagation()
-            setRendered(true)
-            setRenderedFocusIntent(true)
-            onFocusRoleChange?.('rendered')
+            showPreview()
           }
         }
       },
-      [onFocusRoleChange, value]
+      [showPreview, value]
     )
 
     /**
@@ -509,11 +526,8 @@ const MarkdownCell = memo(
      * Handle "run" action for markdown cells - just renders the markdown.
      */
     const handleRun = useCallback(() => {
-      if (!readOnly && value.trim()) {
-        setRendered(true)
-        setRenderedFocusIntent(true)
-      }
-    }, [readOnly, value])
+      if (!readOnly) showPreview()
+    }, [readOnly, showPreview])
 
     const renderedMarkdownComponents = useMemo<Components>(
       () => ({
@@ -594,8 +608,9 @@ const MarkdownCell = memo(
 
     return (
       <div
+        ref={cellRef}
         id={`markdown-cell-${cell.refId}`}
-        className="relative w-full min-w-0"
+        className="markdown-cell relative w-full min-w-0"
         data-testid="markdown-cell"
         data-rendered={rendered}
       >
@@ -622,13 +637,15 @@ const MarkdownCell = memo(
               aria-keyshortcuts={
                 canOpenSource ? 'Escape Enter Space' : undefined
               }
-              role={canOpenSource ? 'button' : undefined}
+              role={canOpenSource && !compact ? 'button' : undefined}
               aria-label={
-                canOpenSource
-                  ? readOnly
-                    ? 'Press Escape to view read-only markdown source'
-                    : 'Press Escape to edit markdown'
-                  : undefined
+                compact
+                  ? undefined
+                  : canOpenSource
+                    ? readOnly
+                      ? 'Press Escape to view read-only markdown source'
+                      : 'Press Escape to edit markdown'
+                    : undefined
               }
               data-testid="markdown-rendered"
               data-runme-cell-id={cell.refId}
@@ -656,10 +673,20 @@ const MarkdownCell = memo(
               )}
               {renderedMarkdown}
             </div>
+            {compact && !readOnly && (
+              <button
+                type="button"
+                className="touch-edit"
+                aria-label="Edit Markdown"
+                onClick={handleOpenSource}
+              >
+                Edit
+              </button>
+            )}
             {readOnly && canOpenSource && (
               <button
                 type="button"
-                className="ml-4 mt-1 rounded-nb-sm border border-nb-border px-2 py-1 text-xs text-nb-text-muted hover:bg-nb-surface-2 focus-visible:outline focus-visible:outline-nb-accent"
+                className="view-markdown-source ml-4 mt-1 rounded-nb-sm border border-nb-border px-2 py-1 text-xs text-nb-text-muted hover:bg-nb-surface-2 focus-visible:outline focus-visible:outline-nb-accent"
                 onClick={(event) => {
                   event.stopPropagation()
                   handleOpenSource()
@@ -673,7 +700,7 @@ const MarkdownCell = memo(
           // Editor view - Escape, run, or focusing another cell renders it
           <div
             id={`markdown-editor-${cell.refId}`}
-            className="rounded-nb-md border border-nb-accent shadow-nb-sm overflow-hidden w-full min-w-0 max-w-full transition-shadow duration-200"
+            className="preview-editor rounded-nb-md border border-nb-accent shadow-nb-sm overflow-hidden w-full min-w-0 max-w-full transition-shadow duration-200"
             onKeyDownCapture={handleEditorKeyDown}
             data-testid="markdown-editor"
             data-cell-focus-role="editor"
@@ -713,11 +740,22 @@ const MarkdownCell = memo(
                   ))}
                 </select>
               </div>
-              <div className="text-xs text-nb-text-muted">
-                {readOnly && 'Read-only. '}Press{' '}
-                <kbd className="px-1 py-0.5 bg-nb-surface-3 rounded">Esc</kbd>{' '}
-                {readOnly ? 'to render' : 'or run the cell to render'}
-              </div>
+              {compact ? (
+                <button
+                  type="button"
+                  className="touch-preview"
+                  disabled={!value.trim()}
+                  onClick={showPreview}
+                >
+                  Preview
+                </button>
+              ) : (
+                <div className="text-xs text-nb-text-muted">
+                  {readOnly && 'Read-only. '}Press{' '}
+                  <kbd className="px-1 py-0.5 bg-nb-surface-3 rounded">Esc</kbd>{' '}
+                  {readOnly ? 'to render' : 'or run the cell to render'}
+                </div>
+              )}
             </div>
           </div>
         )}

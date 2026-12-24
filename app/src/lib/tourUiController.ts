@@ -1,3 +1,5 @@
+import { isCompactLayout } from './compactLayout'
+
 export type PanelKey =
   | 'agent-feed'
   | 'explorer'
@@ -92,9 +94,20 @@ function freezeSnapshot(snapshot: TourUiSnapshot): TourUiSnapshot {
  * outside React. React subscribes to this controller with useSyncExternalStore.
  */
 export class TourUiController {
+  // A phone drawer is transient. Preserve the desktop selection across resizing
+  // without writing drawer interactions to the user's stored preference.
+  private desktopPanel = readStoredPanel()
+  private drawerPanel: PanelKey = null
+
+  /** Read the new layout's selection even before React commits a resize.
+   * Treating a desktop panel as an open drawer would steal editor focus. */
+  getPanelForLayout(compact: boolean): PanelKey {
+    return compact ? this.drawerPanel : this.desktopPanel
+  }
+
   private snapshot: TourUiSnapshot = freezeSnapshot({
     revision: 0,
-    activePanel: readStoredPanel(),
+    activePanel: this.getPanelForLayout(isCompactLayout()),
     googleDriveAuthorized: false,
     googleDriveFolderAddedCount: 0,
   })
@@ -110,8 +123,26 @@ export class TourUiController {
 
   readonly setActivePanel = (panel: PanelKey): TourUiSnapshot => {
     assertPanelKey(panel)
-    persistPanel(panel)
+    if (isCompactLayout()) {
+      this.drawerPanel = panel
+    } else {
+      this.desktopPanel = panel
+      persistPanel(panel)
+    }
     return this.update({ activePanel: panel })
+  }
+
+  /** Publish the visible panel to agents. Leaving compact mode retires the drawer. */
+  readonly syncLayout = (compact: boolean) => {
+    if (!compact) this.drawerPanel = null
+    this.update({ activePanel: this.getPanelForLayout(compact) })
+  }
+
+  /** A slow open must not dismiss another panel the user has since selected. */
+  readonly finishNavigation = (from: Exclude<PanelKey, null>) => {
+    if (isCompactLayout() && this.drawerPanel === from) {
+      this.setActivePanel(null)
+    }
   }
 
   readonly toggleActivePanel = (
@@ -119,7 +150,7 @@ export class TourUiController {
   ): TourUiSnapshot => {
     assertPanelKey(panel)
     return this.setActivePanel(
-      this.snapshot.activePanel === panel ? null : panel
+      this.getPanelForLayout(isCompactLayout()) === panel ? null : panel
     )
   }
 
@@ -179,6 +210,8 @@ export class TourUiController {
       googleDriveFolderAddedCount: 0,
       ...snapshot,
     })
+    this.desktopPanel = this.snapshot.activePanel
+    this.drawerPanel = null
     for (const listener of this.listeners) listener()
   }
 

@@ -1,3 +1,5 @@
+import { tourUiController } from "../../lib/tourUiController";
+import { useCompactLayout } from "../../lib/compactLayout";
 import {
   useCallback,
   useEffect,
@@ -426,6 +428,7 @@ export function WorkspaceExplorer({
   const { getItems, addItem, removeItem, persistenceError } = useWorkspace();
   const { store } = useNotebookStore();
   const { fsStore } = useFilesystemStore();
+  const compact = useCompactLayout();
   const { getCurrentDoc, setCurrentDoc } = useCurrentDoc();
   const { openNotebook } = useNotebookContext();
   const { showDocument } = useWorkspaceDocumentContext();
@@ -1007,6 +1010,7 @@ export function WorkspaceExplorer({
           if (!item.remoteUri) throw new Error("Google Docs requires a Drive file.");
           const { id, resourceKey } = parseDriveItem(item.remoteUri);
           reportNavigation?.openGoogleDoc(googleDocUrl(id, resourceKey));
+          tourUiController.finishNavigation("explorer");
           setErrorMessage(null);
           return;
         }
@@ -1024,12 +1028,14 @@ export function WorkspaceExplorer({
           });
           reportNavigation?.leaveReport();
           setCurrentDoc(item.uri);
+          tourUiController.finishNavigation("explorer");
           setErrorMessage(null);
           return;
         }
         const result = await openNotebook(item.uri, { name: item.name });
         reportNavigation?.leaveReport();
         setCurrentDoc(result.localUri);
+        tourUiController.finishNavigation("explorer");
         setErrorMessage(null);
       } catch (error) {
         console.error("Failed to load notebook", error);
@@ -1327,7 +1333,7 @@ function formatShortTimestamp(date: Date): string {
                 {data.name}
               </span>
             </button>
-          ) : isCollection ? (
+          ) : isCollection || (compact && isFolder) ? (
             <button
               type="button"
               className="block min-w-0 flex-1 truncate text-left leading-5 hover:underline"
@@ -1351,7 +1357,7 @@ function formatShortTimestamp(date: Date): string {
         </div>
       );
     },
-    [handleFileOpen],
+    [compact, handleFileOpen],
   );
 
   const handleToggle = useCallback(
@@ -1846,7 +1852,7 @@ function formatShortTimestamp(date: Date): string {
             indent={20}
             // react-arborist uses fixed row height. Keep this tall enough for
             // larger font scaling so row content doesn't bleed into neighbors.
-            rowHeight={36}
+            rowHeight={compact ? 44 : 36}
             children={renderNode}
             onToggle={handleToggle}
             onClick={() => setContextMenu(null)}

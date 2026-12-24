@@ -78,12 +78,14 @@ jobs:
           src/storage/storageWorkerControl.test.ts src/lib/storageRecoveryDrafts.test.ts
           src/components/StorageRecoveryBanner.test.tsx
           --maxWorkers=2 --minWorkers=1
-      - name: Test explorer folder refresh
+      - name: Test explorer, navigation and Markdown editing
         run: >-
           pnpm -C app exec vitest run
           src/lib/explorerSync.test.ts
           src/contexts/WorkspaceContext.test.tsx
           src/components/Workspace/WorkspaceExplorer.test.tsx
+          src/components/Actions/MarkdownCell.test.tsx
+          src/lib/compactLayout.test.tsx src/lib/tourUiController.test.ts
           --maxWorkers=2 --minWorkers=1
       - name: Test agent feeds
         run: pnpm -C app exec vitest run src/lib/agentFeed src/components/AgentFeed --maxWorkers=2 --minWorkers=1
@@ -141,6 +143,9 @@ jobs:
       - name: Test sandboxed output links
         if: matrix.baseline == 'current'
         run: node --test app/test/browser/output-links.mjs
+      - name: Test mobile navigation and editing
+        if: matrix.baseline == 'current'
+        run: pnpm run build:app && pnpm -C app run cuj:mobile
       - name: Test independent storage reconnect
         if: matrix.baseline == 'current'
         run: pnpm -C app run cuj:storage
@@ -152,6 +157,7 @@ jobs:
         with:
           name: controlled-release-evidence-${{ matrix.baseline }}
           path: |
+            app/test/browser/test-output/mobile/
             app/test/browser/test-output/controlled-releases/
             app/test/browser/test-output/storage-worker-startup/
             app/test/browser/test-output/storage-worker-reconnect/

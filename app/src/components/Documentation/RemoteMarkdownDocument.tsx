@@ -222,7 +222,11 @@ export function RemoteMarkdownDocument({
           <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" />
         </a>
       </div>
-      <ScrollArea type="auto" scrollbars="vertical" className="min-h-0 flex-1">
+      <ScrollArea
+        type="auto"
+        scrollbars="vertical"
+        className="documentation-scroll-area min-h-0 flex-1"
+      >
         <article className="mx-auto max-w-4xl px-8 py-6">
           {loading ? (
             <p className="text-sm text-nb-text-muted">Loading documentation…</p>

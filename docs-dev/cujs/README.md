@@ -8,6 +8,8 @@ from `docs-dev/cujs/`.
 
 ## Current CUJs
 
+- [mobile-notebooks.md](mobile-notebooks.md) — navigate and edit notebooks with touch controls, then switch back to desktop.
+
 - [agent-feed.md](../CUJs/agent-feed.md) — connect a dedicated Pub/Sub reader, view multiple agents, and publish a correlated reply.
 
 - [controlled-app-releases.md](../CUJs/controlled-app-releases.md) — immutable production bundles, multi-tab handoff, offline rollback and independent recovery; runs in a separate isolated release job.

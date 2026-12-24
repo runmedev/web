@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as layout from './compactLayout'
 import { TourUiController, tourUiController } from './tourUiController'
 
 describe('tourUiController', () => {
@@ -10,6 +11,7 @@ describe('tourUiController', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.useRealTimers()
     tourUiController.resetForTests()
     window.localStorage.clear()
@@ -36,6 +38,52 @@ describe('tourUiController', () => {
 
   it('defaults to the Explorer when no panel preference is stored', () => {
     expect(new TourUiController().getSnapshot().activePanel).toBe('explorer')
+  })
+
+  it('keeps phone drawers transient across navigation, reload and resize', () => {
+    window.localStorage.setItem('runme.sidePanel.active', 'documentation')
+    const compact = vi.spyOn(layout, 'isCompactLayout').mockReturnValue(true)
+    const controller = new TourUiController()
+    expect(controller.getSnapshot().activePanel).toBeNull()
+    controller.setActivePanel('explorer')
+    expect(new TourUiController().getSnapshot().activePanel).toBeNull()
+    controller.setActivePanel('outline')
+    controller.finishNavigation('explorer')
+    expect(controller.getSnapshot().activePanel).toBe('outline')
+    controller.finishNavigation('outline')
+    expect(controller.getSnapshot().activePanel).toBeNull()
+    expect(window.localStorage.getItem('runme.sidePanel.active')).toBe(
+      'documentation'
+    )
+
+    compact.mockReturnValue(false)
+    controller.syncLayout(layout.isCompactLayout())
+    controller.finishNavigation('documentation')
+    expect(controller.getSnapshot().activePanel).toBe('documentation')
+    controller.setActivePanel(null)
+    compact.mockReturnValue(true)
+    controller.syncLayout(layout.isCompactLayout())
+    controller.toggleActivePanel('explorer')
+    compact.mockReturnValue(false)
+    controller.syncLayout(layout.isCompactLayout())
+    expect(controller.getSnapshot().activePanel).toBeNull()
+  })
+
+  it('selects the right panel on the first render of a layout change', () => {
+    const compact = vi.spyOn(layout, 'isCompactLayout').mockReturnValue(false)
+    const controller = new TourUiController()
+    controller.setActivePanel('outline')
+    compact.mockReturnValue(true)
+    // The modal must stay closed before the provider's layout effect runs.
+    expect(controller.getPanelForLayout(true)).toBeNull()
+    controller.syncLayout(true)
+    controller.setActivePanel('explorer')
+    expect(controller.getPanelForLayout(true)).toBe('explorer')
+    compact.mockReturnValue(false)
+    expect(controller.getPanelForLayout(false)).toBe('outline')
+    controller.syncLayout(false)
+    expect(controller.getSnapshot().activePanel).toBe('outline')
+    expect(controller.getPanelForLayout(true)).toBeNull()
   })
 
   it('supports imperative panel control that persists the view model', () => {

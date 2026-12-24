@@ -1,3 +1,4 @@
+import { useCompactLayout } from '../../lib/compactLayout'
 import { localHtmlContent } from '../../lib/externalServices'
 import {
   type ChangeEvent,
@@ -37,6 +38,7 @@ const HtmlCell = memo(
     forceEditRequest = 0,
     readOnly = false,
   }: HtmlCellProps) => {
+    const compact = useCompactLayout()
     const cell = useSyncExternalStore(
       useCallback(
         (listener) => cellData.subscribeToContentChange(listener),
@@ -158,8 +160,12 @@ const HtmlCell = memo(
             className="overflow-hidden rounded-nb-md border border-nb-border bg-white shadow-nb-xs"
             onKeyDown={handleRenderedKeyDown}
             tabIndex={0}
-            role="button"
-            aria-label="Press Enter, Space, or Escape to edit HTML"
+            role={compact || readOnly ? undefined : 'button'}
+            aria-label={
+              compact || readOnly
+                ? undefined
+                : 'Press Enter, Space, or Escape to edit HTML'
+            }
             data-testid="html-rendered"
           >
             <div className="flex items-center justify-between border-b border-nb-border bg-nb-surface-2 px-3 py-2">
@@ -169,7 +175,7 @@ const HtmlCell = memo(
               {!readOnly && (
                 <button
                   type="button"
-                  className="rounded border border-nb-border-strong px-2 py-1 text-xs text-nb-text-muted transition-colors hover:border-nb-accent hover:text-nb-accent"
+                  className="html-edit-button rounded border border-nb-border-strong px-2 py-1 text-xs text-nb-text-muted transition-colors hover:border-nb-accent hover:text-nb-accent"
                   onClick={() => setRendered(false)}
                   data-testid="html-edit-button"
                 >
@@ -182,7 +188,7 @@ const HtmlCell = memo(
         ) : (
           <div
             id={`html-editor-${cell.refId}`}
-            className="rounded-nb-md border border-nb-accent shadow-nb-sm overflow-hidden w-full min-w-0 max-w-full transition-shadow duration-200"
+            className="preview-editor rounded-nb-md border border-nb-accent shadow-nb-sm overflow-hidden w-full min-w-0 max-w-full transition-shadow duration-200"
             onBlur={handleBlur}
             onKeyDown={handleEditorKeyDown}
             data-testid="html-editor"
@@ -191,6 +197,7 @@ const HtmlCell = memo(
               id={`html-editor-${cell.refId}`}
               value={value}
               language="html"
+              shouldFocus={compact && !readOnly}
               fontSize={fontSettings.fontSize}
               fontFamily={fontSettings.fontFamily}
               readOnly={readOnly}
@@ -213,11 +220,22 @@ const HtmlCell = memo(
                   ))}
                 </select>
               </div>
-              <div className="text-xs text-nb-text-muted">
-                Press{' '}
-                <kbd className="px-1 py-0.5 bg-nb-surface-3 rounded">Esc</kbd>{' '}
-                or click away to preview
-              </div>
+              {compact ? (
+                <button
+                  type="button"
+                  className="touch-preview"
+                  disabled={!value.trim()}
+                  onClick={handlePreview}
+                >
+                  Preview
+                </button>
+              ) : (
+                <div className="text-xs text-nb-text-muted">
+                  Press{' '}
+                  <kbd className="px-1 py-0.5 bg-nb-surface-3 rounded">Esc</kbd>{' '}
+                  or click away to preview
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -1,3 +1,4 @@
+import { useCompactLayout } from '../../lib/compactLayout'
 import { isAgentDocumentUri } from '../../lib/agentFeed/conversations'
 import { CellPageMove, CellPageMoveContext } from './CellPageMove'
 import { openLinkedNotebookPage } from '../../lib/openLinkedNotebookPage'
@@ -41,7 +42,7 @@ import {
 } from '../../lib/markdown/sourceCommentProjection'
 import type { CommentSourceRange } from '../CommentedSourceRun'
 import { captureCommentSnapshot } from '../../lib/captureCommentSnapshot'
-import { Button, ScrollArea, Tabs, Text, Tooltip } from '@radix-ui/themes'
+import { Button, DropdownMenu, ScrollArea, Tabs, Text, Tooltip } from '@radix-ui/themes'
 
 import { NotebookPropertiesDialog } from '../NotebookPropertiesDialog'
 import {
@@ -52,6 +53,7 @@ import {
 
 import {
   ArrowPathIcon,
+  EllipsisHorizontalIcon,
   ChatBubbleLeftIcon,
   LinkIcon,
   LockClosedIcon,
@@ -402,7 +404,19 @@ function useNotebookSyncState(docUri: string): NotebookSyncState | null {
 
 function NotebookSyncIndicator({ docUri }: { docUri: string }) {
   const { store } = useNotebookStore()
-  const syncState = useNotebookSyncState(docUri)
+  const { getNotebookData } = useNotebookContext()
+  const stored = useNotebookSyncState(docUri)
+  const [saving, setSaving] = useState<'syncing' | 'error' | null>(null)
+  // The store only knows about edits already committed to the local mirror.
+  // Keep a failed local save retryable until the draft is saved.
+  let syncState = stored
+  if (stored && stored.status !== 'conflicted') {
+    if (saving === 'syncing') {
+      syncState = { ...stored, status: 'syncing' }
+    } else if (saving === 'error' && getNotebookData(docUri)?.hasUnsavedEdits()) {
+      syncState = { ...stored, status: 'error', lastError: 'Local save failed' }
+    }
+  }
 
   const presentation = syncIndicatorPresentation(syncState)
   const canSyncDrive = isDriveItemUri(syncState?.remoteId)
@@ -414,7 +428,7 @@ function NotebookSyncIndicator({ docUri }: { docUri: string }) {
       ? `Notebook is synced with ${syncDestination}. Click to sync now.`
       : presentation.label
   const handleClick = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
+    async (event: ReactMouseEvent<HTMLButtonElement>) => {
       event.preventDefault()
       event.stopPropagation()
       if (!store || !clickable) {
@@ -436,7 +450,28 @@ function NotebookSyncIndicator({ docUri }: { docUri: string }) {
         })
         return
       }
-      void store.sync(docUri).catch((error) => {
+      // Preview → Sync can beat the editor's autosave timer. Flush just this
+      // tab's pending edits before syncing, never an unchanged or unloaded tab.
+      const model = getNotebookData(docUri)
+      if (model?.hasUnsavedEdits()) {
+        setSaving('syncing')
+        try {
+          await model.flushPendingPersist()
+        } catch (error) {
+          setSaving('error')
+          appLogger.warn('Notebook save before sync failed', {
+            attrs: { scope: 'storage.local.sync', localUri: docUri, error: String(error) },
+          })
+          showToast({
+            message: 'Could not save the latest edits. Keep this tab open and retry sync.',
+            tone: 'error',
+          })
+          return
+        }
+      }
+      try {
+        await store.sync(docUri)
+      } catch (error) {
         appLogger.warn('Notebook tab immediate sync failed', {
           attrs: {
             scope: 'storage.local.sync',
@@ -444,9 +479,11 @@ function NotebookSyncIndicator({ docUri }: { docUri: string }) {
             error: String(error),
           },
         })
-      })
+      } finally {
+        setSaving(null)
+      }
     },
-    [clickable, docUri, store, syncState?.status]
+    [clickable, docUri, getNotebookData, store, syncState?.status]
   )
 
   if (!store || !docUri.startsWith('local://file/')) {
@@ -577,6 +614,46 @@ function RunActionButton({
         <PlayIcon />
       )}
     </button>
+  )
+}
+
+/** Expose the existing keyboard and context-menu commands without requiring
+ * hover or a long press. Removing a cell always takes a second tap. */
+function TouchCellActions({
+  cellData,
+  onRemove,
+  isResource,
+}: {
+  cellData: CellData
+  onRemove: () => void
+  isResource: boolean
+}) {
+  const moveCell = useContext(CellPageMoveContext)
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger>
+        <button type="button" className="icon-btn" aria-label="Cell actions">
+          <EllipsisHorizontalIcon className="h-5 w-5" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="end" size="2">
+        <DropdownMenu.Item className="min-h-11" onSelect={() => cellData.addBefore()}>
+          Insert cell above
+        </DropdownMenu.Item>
+        <DropdownMenu.Item className="min-h-11" onSelect={() => cellData.addAfter()}>
+          Insert cell below
+        </DropdownMenu.Item>
+        {moveCell && (
+          <DropdownMenu.Item className="min-h-11" onSelect={moveCell}>
+            Move to page…
+          </DropdownMenu.Item>
+        )}
+        <DropdownMenu.Separator />
+        <DropdownMenu.Item className="min-h-11" color="red" onSelect={onRemove}>
+          {isResource ? 'Remove cell (keep file)' : 'Delete cell'}
+        </DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu.Root>
   )
 }
 
@@ -762,6 +839,7 @@ export function Action({
   onStartComment?: (target: CommentDraftTarget) => void
   isDeepLinkTarget?: boolean
 }) {
+  const compact = useCompactLayout()
   const moveCell = useContext(CellPageMoveContext)
   const { store } = useNotebookStore()
   const { openNotebook, getNotebookData } = useNotebookContext()
@@ -1705,7 +1783,38 @@ export function Action({
     </button>
   )
 
-  if (isOutputReferenceCell(cell)) {
+  const isReference = isOutputReferenceCell(cell)
+  const cellActions = compact ? (
+    !readOnly && (
+      <TouchCellActions
+        cellData={cellData}
+        onRemove={handleRemoveCell}
+        isResource={isResourceCell}
+      />
+    )
+  ) : (
+    <button
+      type="button"
+      aria-label={
+        isReference ? 'Delete reference cell'
+          : isResourceCell ? 'Delete linked resource cell'
+            : 'Delete cell'
+      }
+      title={isResourceCell ? 'Remove cell (the Drive file is kept)' : undefined}
+      className={isReference ? 'icon-btn' :
+        `icon-btn opacity-0 transition-opacity duration-150 group-hover/cell:opacity-100 ${
+          isMarkdownCell || isHtmlCell || isResourceCell
+            ? 'absolute right-2 top-2 h-6 w-6'
+            : 'h-7 w-7'
+        }`}
+      disabled={readOnly}
+      onClick={handleRemoveCell}
+    >
+      <TrashIcon />
+    </button>
+  )
+
+  if (isReference) {
     return (
       <div
         id={`reference-action-${cell.refId}`}
@@ -1741,7 +1850,7 @@ export function Action({
               updateCellLocal(updated)
             }}
           >
-            <div className="flex gap-2 py-1">
+            <div className="reference-actions flex gap-2 py-1">
               <select
                 aria-label="Reference cell type"
                 value={selectedLanguage}
@@ -1762,15 +1871,7 @@ export function Action({
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Delete reference cell"
-                disabled={readOnly}
-                onClick={handleRemoveCell}
-              >
-                <TrashIcon />
-              </button>
+              {cellActions}
             </div>
           </OutputReferenceCell>
         </div>
@@ -1796,7 +1897,7 @@ export function Action({
         data-testid="resource-action"
         data-cell-ref-id={cell.refId}
       >
-        <div className="relative min-w-0 flex-1">
+        <div className="preview-cell relative min-w-0 flex-1">
           <ResourceCell cell={cell} />
           {canCopyCellLink && (
             <CellLinkButton
@@ -1804,16 +1905,7 @@ export function Action({
               className={`absolute right-10 top-2 h-6 w-6 ${cellLinkVisibilityClass}`}
             />
           )}
-          <button
-            type="button"
-            aria-label="Delete linked resource cell"
-            title="Remove cell (the Drive file is kept)"
-            className="icon-btn absolute right-2 top-2 h-6 w-6 opacity-0 transition-opacity duration-150 group-hover/cell:opacity-100"
-            disabled={readOnly}
-            onClick={handleRemoveCell}
-          >
-            <TrashIcon />
-          </button>
+          {cellActions}
         </div>
         {adjustedContextMenu && (
           <div
@@ -1868,7 +1960,7 @@ export function Action({
       >
         {/* Cell content */}
         <div className="min-w-0 flex-1">
-          <div className="relative w-full min-w-0 max-w-full overflow-hidden">
+          <div className="preview-cell relative w-full min-w-0 max-w-full overflow-hidden">
             <MarkdownCell
               cellData={cellData}
               selectedLanguage={selectedLanguage}
@@ -1904,16 +1996,7 @@ export function Action({
                 className={`absolute right-[4.5rem] top-2 h-6 w-6 ${cellLinkVisibilityClass}`}
               />
             )}
-            {/* Trash icon on the right, visible on hover */}
-            <button
-              type="button"
-              aria-label="Delete cell"
-              className="icon-btn absolute right-2 top-2 h-6 w-6 opacity-0 transition-opacity duration-150 group-hover/cell:opacity-100"
-              disabled={readOnly}
-              onClick={handleRemoveCell}
-            >
-              <TrashIcon />
-            </button>
+            {cellActions}
           </div>
         </div>
         {adjustedContextMenu && (
@@ -2014,7 +2097,7 @@ export function Action({
         data-cell-ref-id={cell.refId}
       >
         <div className="min-w-0 flex-1">
-          <div className="relative w-full min-w-0 max-w-full overflow-hidden">
+          <div className="preview-cell relative w-full min-w-0 max-w-full overflow-hidden">
             <HtmlCell
               cellData={cellData}
               selectedLanguage={selectedLanguage}
@@ -2036,15 +2119,7 @@ export function Action({
                 className={`absolute right-[4.5rem] top-2 h-6 w-6 ${cellLinkVisibilityClass}`}
               />
             )}
-            <button
-              type="button"
-              aria-label="Delete cell"
-              className="icon-btn absolute right-2 top-2 h-6 w-6 opacity-0 transition-opacity duration-150 group-hover/cell:opacity-100"
-              disabled={readOnly}
-              onClick={handleRemoveCell}
-            >
-              <TrashIcon />
-            </button>
+            {cellActions}
           </div>
         </div>
         {adjustedContextMenu && (
@@ -2244,7 +2319,7 @@ export function Action({
                   ) : (
                     <>
                       <option value={DEFAULT_RUNNER_PLACEHOLDER}>
-                        {defaultRunnerName
+                        {defaultRunnerName && !(compact && defaultRunnerName === 'default')
                           ? `default (${defaultRunnerName})`
                           : 'default'}
                       </option>
@@ -2323,15 +2398,7 @@ export function Action({
                 onClick={runCode}
                 disabled={readOnly}
               />
-              <button
-                type="button"
-                aria-label="Delete cell"
-                className="icon-btn h-7 w-7 opacity-0 transition-opacity duration-150 group-hover/cell:opacity-100"
-                disabled={readOnly}
-                onClick={handleRemoveCell}
-              >
-                <TrashIcon />
-              </button>
+              {cellActions}
             </div>
           </div>
         </div>
@@ -4233,7 +4300,7 @@ function NotebookTabContent({
                     : 'This notebook has no cells yet.'}
               </p>
               {!readOnly && (
-                <div className="flex items-center gap-2">
+                <div className="notebook-add-actions flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     className="cell-add-btn h-8 w-8"
@@ -4391,7 +4458,7 @@ function NotebookTabContent({
                 )
               })}
               {!readOnly && (
-                <div className="flex justify-center gap-2 py-3">
+                <div className="notebook-add-actions flex flex-wrap justify-center gap-2 py-3">
                   <button
                     type="button"
                     className="flex items-center gap-1.5 rounded-full border border-nb-border-strong bg-white px-3 py-1 text-xs text-nb-text-muted transition-colors duration-150 hover:border-nb-accent hover:text-nb-accent hover:bg-nb-accent-muted"

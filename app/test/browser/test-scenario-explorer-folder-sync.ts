@@ -85,6 +85,19 @@ try {
   browser('screenshot', join(output, 'scenario-explorer-folder-sync-desktop.png'))
 
   browser('set', 'viewport', '390', '844')
+  // A desktop sidebar becomes a closed drawer on a phone. Reopen it through
+  // Files and check that switching layouts preserved the expanded listing.
+  waitFor(`return document.querySelector('button[aria-label="Files"]')?.getAttribute('aria-pressed') === 'false';`, 'phone navigation')
+  browser('find', 'role', 'button', 'click', '--name', 'Files', '--exact')
+  waitFor(`return document.querySelector('#workspace-explorer-box')?.innerText.includes('sync-timer.runme');`, 'expanded folder in Files')
+  const phone = evaluate<{ width: number; height: number; visible: boolean }>(`
+    const button = document.querySelector('button[aria-label="Sync folders"]');
+    const rect = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return { width: rect.width, height: rect.height, visible: button.contains(hit) };
+  `)
+  evidence.phone = phone
+  assert(phone.visible && phone.width >= 44 && phone.height >= 44, 'Sync is reachable in the Files drawer with a 44px phone target')
   addDiskFile('sync-mobile.runme')
   browser('find', 'role', 'button', 'click', '--name', 'Sync folders', '--exact')
   waitFor('return document.querySelector("#workspace-explorer-box")?.textContent.includes("sync-mobile.runme");', 'phone toolbar refresh')
