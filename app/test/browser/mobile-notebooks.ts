@@ -300,6 +300,21 @@ try {
   await page.getByTestId('markdown-rendered').first().focus()
   await page.keyboard.press('Escape')
   await page.locator('[data-testid="markdown-editor"] textarea:focus').waitFor()
+  // A desktop sidebar must never become a modal, even for one render. Its
+  // Back button would steal the caret before the drawer is dismissed.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await more.waitFor()
+  await checkWorkspace()
+  assert.equal(
+    await page.locator('[data-testid="markdown-editor"] textarea:focus').count(),
+    1,
+    'Switching to compact mode must keep the current editor focused'
+  )
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByLabel('Toggle Outline panel').waitFor()
+  await page.waitForFunction(
+    () => document.getElementById('sidepanel-column')?.offsetWidth === 360
+  )
   await page.keyboard.press('Escape')
   await page.getByRole('heading', { name: 'Updated notes' }).waitFor()
   await snapshot('desktop')

@@ -69,7 +69,6 @@ import KeyVaultPanel from '../KeyVault/KeyVaultPanel'
 import { keyVault } from '../../lib/keyvault/store'
 import AuthenticationSettingsPanel from '../AuthenticationSettings/AuthenticationSettingsPanel'
 import { SuggestionGraderSettings } from '../SuggestionGraderSettings/SuggestionGraderSettings'
-import { useCompactLayout } from '../../lib/compactLayout'
 import { tourUiController } from '../../lib/tourUiController'
 import { showToast } from '../../lib/toast'
 
@@ -250,7 +249,6 @@ function OpenDocumentsPanel() {
 }
 
 export function SidePanelToolbar() {
-  const compact = useCompactLayout()
   const versionAttention = useReleaseAttention()
   // This mounted toolbar provides the Information entry point and update badge
   // even when notebook storage is unavailable. Release its UI ownership on
@@ -260,7 +258,7 @@ export function SidePanelToolbar() {
   const vaultSnapshot = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot)
   const vaultUnlocked = vaultSnapshot.status === 'unlocked'
   const vaultStatus = vaultUnlocked ? 'Unlocked' : 'Locked'
-  const { activePanel, togglePanel, setPanel } = useSidePanel()
+  const { activePanel, compact, togglePanel, setPanel } = useSidePanel()
   // Remember the selected view while the shared context marks the panel closed.
   const lastActivePanel = useRef<Exclude<PanelKey, null>>('explorer')
   useEffect(() => {

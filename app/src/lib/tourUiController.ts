@@ -97,9 +97,17 @@ export class TourUiController {
   // A phone drawer is transient. Preserve the desktop selection across resizing
   // without writing drawer interactions to the user's stored preference.
   private desktopPanel = readStoredPanel()
+  private drawerPanel: PanelKey = null
+
+  /** Read the new layout's selection even before React commits a resize.
+   * Treating a desktop panel as an open drawer would steal editor focus. */
+  getPanelForLayout(compact: boolean): PanelKey {
+    return compact ? this.drawerPanel : this.desktopPanel
+  }
+
   private snapshot: TourUiSnapshot = freezeSnapshot({
     revision: 0,
-    activePanel: isCompactLayout() ? null : this.desktopPanel,
+    activePanel: this.getPanelForLayout(isCompactLayout()),
     googleDriveAuthorized: false,
     googleDriveFolderAddedCount: 0,
   })
@@ -115,22 +123,24 @@ export class TourUiController {
 
   readonly setActivePanel = (panel: PanelKey): TourUiSnapshot => {
     assertPanelKey(panel)
-    if (!isCompactLayout()) {
+    if (isCompactLayout()) {
+      this.drawerPanel = panel
+    } else {
       this.desktopPanel = panel
       persistPanel(panel)
     }
     return this.update({ activePanel: panel })
   }
 
-  /** Switch layout without remounting notebook views or changing their focus. */
+  /** Publish the visible panel to agents. Leaving compact mode retires the drawer. */
   readonly syncLayout = (compact: boolean) => {
-    const activePanel = compact ? null : this.desktopPanel
-    if (activePanel !== this.snapshot.activePanel) this.update({ activePanel })
+    if (!compact) this.drawerPanel = null
+    this.update({ activePanel: this.getPanelForLayout(compact) })
   }
 
   /** A slow open must not dismiss another panel the user has since selected. */
   readonly finishNavigation = (from: Exclude<PanelKey, null>) => {
-    if (isCompactLayout() && this.snapshot.activePanel === from) {
+    if (isCompactLayout() && this.drawerPanel === from) {
       this.setActivePanel(null)
     }
   }
@@ -140,7 +150,7 @@ export class TourUiController {
   ): TourUiSnapshot => {
     assertPanelKey(panel)
     return this.setActivePanel(
-      this.snapshot.activePanel === panel ? null : panel
+      this.getPanelForLayout(isCompactLayout()) === panel ? null : panel
     )
   }
 
@@ -201,6 +211,7 @@ export class TourUiController {
       ...snapshot,
     })
     this.desktopPanel = this.snapshot.activePanel
+    this.drawerPanel = null
     for (const listener of this.listeners) listener()
   }
 

@@ -69,6 +69,23 @@ describe('tourUiController', () => {
     expect(controller.getSnapshot().activePanel).toBeNull()
   })
 
+  it('selects the right panel on the first render of a layout change', () => {
+    const compact = vi.spyOn(layout, 'isCompactLayout').mockReturnValue(false)
+    const controller = new TourUiController()
+    controller.setActivePanel('outline')
+    compact.mockReturnValue(true)
+    // The modal must stay closed before the provider's layout effect runs.
+    expect(controller.getPanelForLayout(true)).toBeNull()
+    controller.syncLayout(true)
+    controller.setActivePanel('explorer')
+    expect(controller.getPanelForLayout(true)).toBe('explorer')
+    compact.mockReturnValue(false)
+    expect(controller.getPanelForLayout(false)).toBe('outline')
+    controller.syncLayout(false)
+    expect(controller.getSnapshot().activePanel).toBe('outline')
+    expect(controller.getPanelForLayout(true)).toBeNull()
+  })
+
   it('supports imperative panel control that persists the view model', () => {
     tourUiController.setActivePanel('documentation')
     expect(tourUiController.getSnapshot().activePanel).toBe('documentation')

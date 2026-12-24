@@ -32,8 +32,9 @@ app, or `CHROMIUM_PATH` to use a system browser. Viewport screenshots go in
 - At 320 × 580 the Run button fits. Tapping outside a drawer closes it.
   At 844 × 390 the compact controls are still present.
 - At desktop width the saved panel returns, selecting a heading leaves it open,
-  and Escape switches between source and rendered Markdown. Returning to phone
-  size leaves the desktop selection intact and the drawer closed.
+  and Escape switches between source and rendered Markdown. Narrow the window
+  with Outline open while editing. The drawer starts closed, the editor keeps
+  focus, and widening the window restores Outline. Escape still previews the cell.
 - After sync, open Files and reload. Verify that the drawer starts closed and
   the updated heading and expected cell count survive.
 

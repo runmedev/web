@@ -1,5 +1,4 @@
-import { useCompactLayout, useCompactViewport } from '../../lib/compactLayout'
-import { tourUiController } from '../../lib/tourUiController'
+import { useCompactViewport } from '../../lib/compactLayout'
 import Actions from '../Actions/Actions'
 import {
   DriveReportLinkStatus,
@@ -19,7 +18,7 @@ import { DocumentationInitializer } from '../Documentation/DocumentationInitiali
 import { OnboardingInitializer } from '../Onboarding/OnboardingInitializer'
 import TourGuideOverlay from '../TourGuide/TourGuideOverlay'
 import TourUiStateBridge from '../TourGuide/TourUiStateBridge'
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import StorageRecoveryBanner from '../StorageRecoveryBanner'
 import { storageRecovery } from '../../storage/storageRecovery'
 import {
@@ -65,10 +64,8 @@ export default function MainPage() {
   )
   const restarting =
     recovery.phase === 'preparing' || recovery.phase === 'restarting'
-  const { activePanel, setPanel } = useSidePanel()
-  const compact = useCompactLayout()
+  const { activePanel, compact, setPanel } = useSidePanel()
   const workspace = useCompactViewport(compact)
-  useLayoutEffect(() => tourUiController.syncLayout(compact), [compact])
   const sidePanelVisible = Boolean(activePanel)
   const toolbar = useRef<HTMLDivElement>(null)
 
