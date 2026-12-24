@@ -185,6 +185,33 @@ try {
       ?.getBoundingClientRect()
     return rect && rect.top > 96 && rect.bottom <= innerHeight
   })
+  // A keyboard or rotation can shrink the screen while the last cell owns
+  // focus. Check coordinates before a tap can scroll the target into view.
+  await page.getByRole('button', { name: 'Edit Markdown' }).last().tap()
+  await page.locator('[data-testid="markdown-editor"] textarea:focus').waitFor()
+  await page.setViewportSize({ width: 390, height: 430 })
+  await page.waitForFunction(() => {
+    const source = document.querySelector('[data-testid="markdown-editor"]')
+    const button = source
+      ?.querySelector('.touch-preview')
+      ?.getBoundingClientRect()
+    const editor = source
+      ?.querySelector('.monaco-editor')
+      ?.getBoundingClientRect()
+    return (
+      button &&
+      button.top >= 90 &&
+      button.height >= 44 &&
+      editor &&
+      editor.height >= 100 &&
+      editor.bottom <= innerHeight &&
+      source?.contains(document.activeElement)
+    )
+  })
+  await snapshot('short-viewport')
+  await preview.tap()
+  await page.getByRole('heading', { name: 'Sign off' }).waitFor()
+  await page.setViewportSize({ width: 390, height: 844 })
   await outline.tap()
   await page.getByRole('button', { name: 'Next steps', exact: true }).tap()
   await checkWorkspace()

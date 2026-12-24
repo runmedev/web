@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 
 // A phone in landscape may report a fine pointer (e.g. a paired mouse).
 // Keep the touch controls available on short screens and small tablets.
@@ -20,4 +20,27 @@ function subscribe(listener: () => void) {
 
 export function useCompactLayout() {
   return useSyncExternalStore(subscribe, isCompactLayout, () => false)
+}
+
+/** Some keyboards resize only the visual viewport. Keep the scrollable
+ * workspace above them without rerendering the notebook or fighting zoom. */
+export function useCompactViewport(compact: boolean) {
+  const workspace = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const root = workspace.current
+    const viewport = window.visualViewport
+    if (!compact || !root || !viewport) return
+    const resize = () => {
+      if (viewport.scale !== 1) return
+      root.style.height =
+        viewport.height < window.innerHeight ? `${viewport.height}px` : ''
+    }
+    resize()
+    viewport.addEventListener('resize', resize)
+    return () => {
+      viewport.removeEventListener('resize', resize)
+      root.style.height = ''
+    }
+  }, [compact])
+  return workspace
 }

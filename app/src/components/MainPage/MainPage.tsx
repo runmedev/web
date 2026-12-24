@@ -1,4 +1,4 @@
-import { useCompactLayout } from '../../lib/compactLayout'
+import { useCompactLayout, useCompactViewport } from '../../lib/compactLayout'
 import { tourUiController } from '../../lib/tourUiController'
 import Actions from '../Actions/Actions'
 import {
@@ -67,6 +67,7 @@ export default function MainPage() {
     recovery.phase === 'preparing' || recovery.phase === 'restarting'
   const { activePanel, setPanel } = useSidePanel()
   const compact = useCompactLayout()
+  const workspace = useCompactViewport(compact)
   useLayoutEffect(() => tourUiController.syncLayout(compact), [compact])
   const sidePanelVisible = Boolean(activePanel)
   const toolbar = useRef<HTMLDivElement>(null)
@@ -86,6 +87,7 @@ export default function MainPage() {
     <CommentsPanelProvider navigationOpen={sidePanelVisible}>
       <div
         id="main-page"
+        ref={workspace}
         data-compact={compact}
         className="flex h-dvh w-full bg-nb-bg"
       >

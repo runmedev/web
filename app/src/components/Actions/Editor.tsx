@@ -1,4 +1,4 @@
-import { useCompactLayout } from "../../lib/compactLayout";
+import { isCompactLayout, useCompactLayout } from "../../lib/compactLayout";
 import { CellPageMoveContext } from "./CellPageMove";
 import { memo, useContext, useCallback, useEffect, useRef, useState } from "react";
 
@@ -136,6 +136,7 @@ const Editor = memo(
     // We keep track of the wrapping div so we can read its width. Monaco needs
     // explicit dimensions; without this the editor defaults to width/height 0.
     const containerRef = useRef<HTMLDivElement>(null);
+    const [focused, setFocused] = useState(false);
     const [height, setHeight] = useState<number>(160);
     // Tracks whether we've hit the maximum allowed editor height. When clamped
     // we allow Monaco to show a scrollbar; otherwise we hide it so short notes
@@ -172,7 +173,19 @@ const Editor = memo(
         120,
         (editorRef.current.getContentHeight?.() ?? 120) + 20
       );
-      const maxHeight = Math.max(200, window.innerHeight * 0.6);
+      let maxHeight = Math.max(200, window.innerHeight * 0.6);
+      // A keyboard can leave less space than the usual Monaco minimum.
+      // Measure the notebook pane and reserve room for the Preview row.
+      const container = containerRef.current;
+      const pane = isCompactLayout()
+        ? container?.closest<HTMLElement>(".notebook-scroll-area")
+        : null;
+      if (pane?.clientHeight) {
+        const toolbar = container?.closest(".preview-editor")
+          ?.querySelector<HTMLElement>(".cell-toolbar");
+        const available = pane.clientHeight - (toolbar?.offsetHeight ?? 0) - 8;
+        maxHeight = Math.min(maxHeight, Math.max(80, available));
+      }
       const desiredHeight = Math.min(contentHeight, maxHeight);
       setHeight(desiredHeight);
       setIsClamped(desiredHeight >= maxHeight - 1);
@@ -254,7 +267,28 @@ const Editor = memo(
 
     useEffect(() => {
       adjustHeight();
-    }, [value, adjustHeight]);
+    }, [value, compact, adjustHeight]);
+
+    // Observe only the focused editor. A height-only resize doesn't change
+    // its width or text, so neither Monaco nor the width observer handles it.
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!compact || !focused || !container) return;
+      const pane = container.closest(".notebook-scroll-area");
+      if (!pane) return;
+      const observer = new ResizeObserver(() => {
+        if (!container.contains(document.activeElement)) return;
+        adjustHeight();
+        const source = container.closest(".preview-editor") ?? container;
+        const bounds = source.getBoundingClientRect();
+        const visible = pane.getBoundingClientRect();
+        if (bounds.top < visible.top || bounds.bottom > visible.bottom) {
+          source.scrollIntoView({ block: "start", inline: "nearest" });
+        }
+      });
+      observer.observe(pane);
+      return () => observer.disconnect();
+    }, [compact, focused, adjustHeight]);
 
     useEffect(() => {
       if (!editorRef.current || width <= 0) {
@@ -286,6 +320,8 @@ const Editor = memo(
         className="w-full min-w-0 max-w-full"
         style={{ contain: "inline-size" }}
         ref={setContainerRef}
+        onFocusCapture={() => setFocused(true)}
+        onBlurCapture={() => setFocused(false)}
         // Monaco owns its context menu, including selection and clipboard actions.
         onContextMenu={(event) => event.stopPropagation()}
       >

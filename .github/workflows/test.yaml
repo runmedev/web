@@ -84,7 +84,8 @@ jobs:
           src/lib/explorerSync.test.ts
           src/contexts/WorkspaceContext.test.tsx
           src/components/Workspace/WorkspaceExplorer.test.tsx
-          src/components/Actions/MarkdownCell.test.tsx src/lib/tourUiController.test.ts
+          src/components/Actions/MarkdownCell.test.tsx
+          src/lib/compactLayout.test.tsx src/lib/tourUiController.test.ts
           --maxWorkers=2 --minWorkers=1
       - name: Test agent feeds
         run: pnpm -C app exec vitest run src/lib/agentFeed src/components/AgentFeed --maxWorkers=2 --minWorkers=1

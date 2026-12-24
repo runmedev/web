@@ -23,6 +23,9 @@ app, or `CHROMIUM_PATH` to use a system browser. Viewport screenshots go in
   current notebook and check that the drawer closes. Repeat with Open.
 - Select a page in Outline. Reopen Outline and tap a heading near the end of a
   long cell. The heading must be visible. A selected cell receives focus.
+- Edit the last long cell and shrink the screen to 390 × 430. Check that
+  Preview and the focused editor both fit before touching the screen again.
+  The test records this in `short-viewport.png`.
 - Tap Edit, enter Markdown, rotate the phone, then tap Preview. The updated
   heading must render. Use Cell actions to insert a cell below and delete the
   new cell. Check the HTML preview round trip as well.
