@@ -1,4 +1,10 @@
-import { CELL_PAGE, PAGE_PREFIX } from '../notebookPages'
+import {
+  CELL_PAGE,
+  DEFAULT_PAGE,
+  PAGE_PREFIX,
+  pageDeletedKey,
+  pageNameKey,
+} from '../notebookPages'
 import {
   type ExecutionFinishRecord,
   advanceExecutionFinishes,
@@ -157,6 +163,11 @@ export function materializeOperationLog(
     ordered.ordered.map((operation) => [operation.op_id, operation])
   )
   const pageProperties = new Map<string, string | null>()
+  const firstPositions = new Map<
+    string,
+    { opId: string; value: string | null }
+  >()
+  let reordered = false
   const cellPages = new Map<string, string | null>()
   let notebookState: Register<NotebookUpdatePayload> | undefined
 
@@ -287,8 +298,19 @@ export function materializeOperationLog(
           typeof key === 'string' &&
           key.startsWith(PAGE_PREFIX) &&
           (typeof value === 'string' || value === null)
-        )
+        ) {
+          if (!pageProperties.has(DEFAULT_PAGE) && key.endsWith('/position')) {
+            const first = firstPositions.get(key)
+            if (!first)
+              firstPositions.set(key, { opId: operation.op_id, value })
+            else if (
+              !reordered &&
+              operationObserves(operation, first.opId, operationById)
+            )
+              reordered = true
+          }
           pageProperties.set(key, value)
+        }
         break
       }
       case 'cell.set_page': {
@@ -658,6 +680,39 @@ export function materializeOperationLog(
   for (const [key, value] of pageProperties) {
     if (value === null) delete metadata[key]
     else metadata[key] = value
+  }
+  // Older editors did not record a default. Only recover one when the log
+  // retains the original allocation followed by a reorder. A flat import,
+  // duplicate origin, or deleted original gives no reliable ownership signal.
+  if (
+    reordered &&
+    !pageProperties.has(DEFAULT_PAGE) &&
+    !(DEFAULT_PAGE in metadata)
+  ) {
+    const origins: string[] = []
+    for (const [key, { value }] of firstPositions) {
+      try {
+        const position = JSON.parse(value ?? 'null')
+        validatePositionId(position)
+        // pagePosition() starts at zero in an empty notebook. Every
+        // subsequent creation appends to the right of that first page.
+        if (position.length === 1 && position[0][0] === 0)
+          origins.push(key.slice(PAGE_PREFIX.length, -'/position'.length))
+      } catch {
+        // A corrupt allocation cannot establish the original default.
+        origins.length = 0
+        break
+      }
+    }
+    const [id] = origins
+    if (
+      origins.length === 1 &&
+      id &&
+      !id.includes('/') &&
+      typeof metadata[pageNameKey(id)] === 'string' &&
+      metadata[pageDeletedKey(id)] !== 'true'
+    )
+      metadata[DEFAULT_PAGE] = id
   }
   return {
     notebook: {

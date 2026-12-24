@@ -1732,7 +1732,85 @@ describe('Actions tabs', () => {
       ).toBe('active')
     })
     expect(deepLinkScrollCalls()).toHaveLength(1)
+    // Back delivers the consumed URL without doc. It must still belong to
+    // the original notebook, even while the restored tab is selected.
+    const entry = window.history.state
+    expect(entry.runmeCellLink.uri).toBe(targetUri)
+    act(() => {
+      window.history.replaceState(null, '', '/')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    act(() => {
+      window.history.replaceState(entry, '', '/#cell=target-cell')
+      window.dispatchEvent(new PopStateEvent('popstate', { state: entry }))
+    })
+    expect(deepLinkScrollCalls()).toHaveLength(1)
     expect(toastMocks.showToast).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['stale fragment in a page tab', 'other-notebook-cell', true],
+    ['a scoped fragment for another page', 'intro', true],
+    ['an unassigned cell after reordering', 'original', false],
+    ['a valid cell on the second page', 'detail', false],
+  ] as const)('shows the correct page for %s', async (_, fragment, pageTab) => {
+    const uri = 'local://file/paged'
+    const tab = pageTab
+      ? 'page://notebook/' + encodeURIComponent(uri) + '/b'
+      : uri
+    const notebook = create(parser_pb.NotebookSchema, {
+      metadata: {
+        'runme.dev/pages/a/name': 'Notes',
+        'runme.dev/pages/b/name': 'Details',
+        'runme.dev/pages/defaultPageId': 'b',
+      },
+      cells: [
+        { refId: 'intro', value: 'First page text', pageId: 'a' },
+        { refId: 'original', value: 'Original text' },
+        {
+          refId: 'detail',
+          value: 'Second page text',
+          pageId: 'b',
+        },
+      ].map(({ refId, value, pageId }) =>
+        create(parser_pb.CellSchema, {
+          kind: parser_pb.CellKind.MARKUP,
+          languageId: 'markdown',
+          refId,
+          value,
+          metadata: pageId ? { 'runme.dev/pageId': pageId } : {},
+        })
+      ),
+    })
+    const data = new Map(
+      notebook.cells.map((cell) => [cell.refId, new StubCellData(cell)])
+    )
+    contextMocks.currentDoc = tab
+    contextMocks.workspaceDocuments = [
+      { uri: tab, title: 'Details', state: 'loaded' },
+    ]
+    contextMocks.notebookSnapshots.set(uri, { uri, loaded: true, notebook })
+    contextMocks.getNotebookData.mockReturnValue({
+      getCell: (id: string) => data.get(id),
+      getNotebook: () => notebook,
+    })
+    const hash = '#cell=' + fragment
+    window.history.replaceState(
+      fragment === 'intro' ? { runmeCellLink: { uri: tab, hash } } : null,
+      '',
+      '/' + hash
+    )
+
+    render(<Actions />)
+    expect(screen.queryByText('First page text')).toBeNull()
+    expect(screen.getByText('Second page text')).toBeTruthy()
+    expect(screen.getByText('Original text')).toBeTruthy()
+    expect(toastMocks.showToast).not.toHaveBeenCalled()
+    if (!pageTab) {
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith(
+        expect.objectContaining({ block: 'center' })
+      )
+    }
   })
 
   it('reports a deep link whose cell no longer exists', async () => {
@@ -3137,44 +3215,82 @@ describe('Action component', () => {
     expect(window.location.hash).toBe('#cell=markup%2Fintro')
   })
 
-  it('routes Drive-backed page links through shared-link coordination', async () => {
+  it('scopes a Drive cell link to its imported page while the source tab is still selected', async () => {
     const targetUri = 'https://drive.google.com/file/d/file123/view'
-    const enqueue = vi
-      .spyOn(driveLinkCoordinator, 'enqueue')
-      .mockResolvedValue(undefined)
-    const getSnapshot = vi
-      .spyOn(driveLinkCoordinator, 'getSnapshot')
-      .mockReturnValue({
-        intents: [],
-        authBlocked: false,
-        lastErrorMessage: null,
+    const source = 'local://file/notes'
+    const localUri = 'local://file/imported'
+    const page = 'page://notebook/' + encodeURIComponent(localUri) + '/review'
+    const open = vi
+      .spyOn(driveLinkCoordinator, 'openWithStatus')
+      .mockResolvedValue({
+        status: 'opened',
+        code: 'DRIVE_LINK_OPENED',
+        intentId: 'intent',
+        fileId: 'file123',
+        stage: 'open',
+        message: 'Imported',
+        localUri,
       })
     const cell = create(parser_pb.CellSchema, {
       refId: 'markdown-drive-link',
       kind: parser_pb.CellKind.MARKUP,
       languageId: 'markdown',
-      value: `[Notes](/?doc=${encodeURIComponent(targetUri)}&page=review)`,
+      value: `[Read review](/?doc=${encodeURIComponent(targetUri)}&page=review#cell=target)`,
       metadata: {},
     })
-
-    render(
-      <Action
-        cellData={new StubCellData(cell) as unknown as CellData}
-        isFirst={false}
-      />
-    )
-
-    fireEvent.click(screen.getByRole('link', { name: 'Notes' }))
-
-    await waitFor(() => {
-      expect(enqueue).toHaveBeenCalledWith(targetUri, 'manual', {
+    const target = create(parser_pb.CellSchema, {
+      refId: 'target',
+      kind: parser_pb.CellKind.MARKUP,
+      languageId: 'markdown',
+      value: 'Review text',
+      metadata: { 'runme.dev/pageId': 'review' },
+    })
+    contextMocks.currentDoc = source
+    contextMocks.workspaceDocuments = [
+      { uri: source, title: 'Notes', state: 'loaded' },
+    ]
+    const sourceData = new StubCellData(cell)
+    const targetData = new StubCellData(target)
+    contextMocks.getNotebookData.mockImplementation((uri: string) => ({
+      getCell: () => (uri === source ? sourceData : targetData),
+    }))
+    contextMocks.notebookSnapshots.set(source, {
+      uri: source,
+      loaded: true,
+      notebook: create(parser_pb.NotebookSchema, { cells: [cell] }),
+    })
+    const view = render(<Actions />)
+    try {
+      fireEvent.click(screen.getByRole('link', { name: 'Read review' }))
+      await waitFor(() => expect(window.location.hash).toBe('#cell=target'))
+      expect(open).toHaveBeenCalledWith(targetUri, 'manual', {
         pageId: 'review',
       })
-    })
-    expect(contextMocks.openNotebook).not.toHaveBeenCalled()
-
-    enqueue.mockRestore()
-    getSnapshot.mockRestore()
+      expect(contextMocks.openNotebook).not.toHaveBeenCalled()
+      expect(toastMocks.showToast).not.toHaveBeenCalled()
+      contextMocks.currentDoc = page
+      contextMocks.workspaceDocuments = [
+        ...contextMocks.workspaceDocuments,
+        { uri: page, title: 'Review', state: 'loaded' },
+      ]
+      contextMocks.notebookSnapshots.set(localUri, {
+        uri: localUri,
+        loaded: true,
+        notebook: create(parser_pb.NotebookSchema, {
+          metadata: { 'runme.dev/pages/review/name': 'Review' },
+          cells: [target],
+        }),
+      })
+      view.rerender(<Actions />)
+      await waitFor(() =>
+        expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith(
+          expect.objectContaining({ block: 'center' })
+        )
+      )
+      expect(toastMocks.showToast).not.toHaveBeenCalled()
+    } finally {
+      open.mockRestore()
+    }
   })
 
   it('copies a deep link for the cell from its context menu', async () => {

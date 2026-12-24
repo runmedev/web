@@ -6,6 +6,7 @@ import {
 import type { PositionId } from './operationLog/types'
 
 export const PAGE_PREFIX = 'runme.dev/pages/'
+export const DEFAULT_PAGE = PAGE_PREFIX + 'defaultPageId'
 export const CELL_PAGE = 'runme.dev/pageId'
 export const pageDeletedKey = (id: string) => PAGE_PREFIX + id + '/deleted'
 export const pageNameKey = (id: string) => PAGE_PREFIX + id + '/name'
@@ -15,6 +16,7 @@ export interface NotebookPage {
   id: string
   name: string
   position: PositionId | null
+  isDefault?: boolean
 }
 
 /** Keep a damaged or imported page openable even if its position is missing. */
@@ -35,7 +37,7 @@ export function notebookPages(
     } catch {
       /* Missing positions sort last by stable ID. */
     }
-    pages.push({ id, name, position })
+    pages.push({ id, name, position, isDefault: metadata[DEFAULT_PAGE] === id })
   }
   return pages.sort(
     (a, b) =>
@@ -60,12 +62,28 @@ export function pagePosition(
   )
 }
 
-/** Missing and deleted page references resolve to the first page in notebook order. */
+/** Unassigned cells stay on their original page. Dangling IDs still
+ * recover on the first visible page, independently of the default. */
 export function resolvePage(
   id: string | undefined,
   pages: NotebookPage[]
 ): string | undefined {
-  return pages.find((p) => p.id === id)?.id ?? pages[0]?.id
+  if (!id) return pages.find((page) => page.isDefault)?.id ?? pages[0]?.id
+  return pages.find((page) => page.id === id)?.id ?? pages[0]?.id
+}
+
+/** Pin the current fallback before moving pages in an older notebook or
+ * one whose default was deleted. Never overwrite a live default on a move. */
+export function movePageProperties(
+  pages: NotebookPage[],
+  id: string,
+  left?: NotebookPage,
+  right?: NotebookPage
+): Record<string, string> {
+  const changes = { [pagePositionKey(id)]: pagePosition(left, right) }
+  if (pages.length && !pages.some((page) => page.isDefault))
+    changes[DEFAULT_PAGE] = pages[0].id
+  return changes
 }
 
 /** Create an ordinary stable ID and preserve preexisting unassigned cells on Main. */
@@ -85,6 +103,7 @@ export function createPageProperties(
     changes[pagePositionKey(main)] = position
     left = { id: main, name: 'Main', position: JSON.parse(position) }
   }
+  if (!pages.length) changes[DEFAULT_PAGE] = left?.id ?? id
   changes[pagePositionKey(id)] = pagePosition(left)
   return { id, changes }
 }

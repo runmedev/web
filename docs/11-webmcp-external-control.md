@@ -75,7 +75,7 @@ console.log(verified.pages.find(p => p.id === page.id).cellRefIds.includes(added
 | Remove a page and keep its cells | `await notebooks.removePage({target, pageId})` |
 | Show a page to the user | `await notebooks.showPage({target, pageId})` opens or focuses its workspace tab. |
 
-The first page is the default. Unassigned cells and cells whose page was removed appear there. A notebook without stored pages lists one implicit Main page with `id: null`. Renaming it returns its new, stable ID. Adding a second page materializes Main first. Page writes accept an optional `expectedRevision` from the latest listing. If a write conflicts or its outcome is uncertain, reread the layout before retrying.
+Unassigned cells stay on the original Main page even after renaming or reordering. Cells from a removed page appear on the first remaining page. Older notebooks without a known default keep their current first page as the default when reordered. A notebook without stored pages lists one implicit Main page with `id: null`. Renaming it returns its new, stable ID. Adding a second page materializes Main first. Page writes accept an optional `expectedRevision` from the latest listing. If a write conflicts or its outcome is uncertain, reread the layout before retrying.
 
 ## ExecuteCode operation lifecycle
 

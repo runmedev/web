@@ -16,8 +16,11 @@ import {
 } from '../../runme/client'
 import {
   CELL_PAGE,
+  DEFAULT_PAGE,
+  createPageProperties,
   notebookPages,
   pageNameKey,
+  pagePosition,
   pagePositionKey,
   resolvePage,
 } from '../notebookPages'
@@ -290,3 +293,60 @@ it('merges page organization separately from source edits in either delivery ord
     )
   }
 })
+
+it.each([true, false])(
+  'reopens reordered pages with the original owner (legacy: %s)',
+  async (legacy) => {
+    const initial = notebook([{ id: 'a', value: 'Introduction' }])
+    const { changes } = createPageProperties([], 'Review')
+    if (legacy) delete changes[DEFAULT_PAGE]
+    initial.metadata = changes
+    const [main, review] = notebookPages(changes)
+    const seed = await apply(notebook([]), initial, [], 'seed')
+    const moved = cloneNotebook(initial)
+    moved.metadata[pageNameKey(main.id)] = 'Notes'
+    moved.metadata[pagePositionKey(main.id)] = pagePosition(review)
+    const edits = await apply(initial, moved, seed, 'editor')
+    const history = [...seed, ...edits]
+    const reopened = materializedLogToNotebook(materializeOperationLog(history))
+    expect(notebookPages(reopened.metadata)[0].id).toBe(review.id)
+    expect(resolvePage(undefined, notebookPages(reopened.metadata))).toBe(
+      main.id
+    )
+    expect(reopened.cells[0].metadata[CELL_PAGE]).toBeUndefined()
+    const updated = cloneNotebook(reopened)
+    updated.cells[0].value = 'Edited'
+    const saved = await apply(reopened, updated, history, 'writer')
+    expect(saved.map((op) => op.kind)).toEqual(['cell.update'])
+    const result = materializedLogToNotebook(
+      materializeOperationLog([...history, ...saved])
+    )
+    expect(result.cells[0].value).toBe('Edited')
+    expect(resolvePage(undefined, notebookPages(result.metadata))).toBe(main.id)
+  }
+)
+
+it.each(['invalid', 'duplicate'])(
+  'keeps the visible fallback for %s original positions',
+  async (damage) => {
+    const initial = notebook([{ id: 'a', value: 'Notes' }])
+    const { id, changes } = createPageProperties([], 'Main')
+    delete changes[DEFAULT_PAGE]
+    changes[pagePositionKey(id)] =
+      damage === 'duplicate' ? pagePosition() : 'broken'
+    initial.metadata = changes
+    const seed = await apply(notebook([]), initial, [], 'seed')
+    const moved = cloneNotebook(initial)
+    moved.metadata[pagePositionKey(id)] = pagePosition(
+      undefined,
+      notebookPages(initial.metadata)[0]
+    )
+    const edits = await apply(initial, moved, seed, 'editor')
+    const result = materializedLogToNotebook(
+      materializeOperationLog([...seed, ...edits])
+    )
+    expect(result.metadata[DEFAULT_PAGE]).toBeUndefined()
+    expect(resolvePage(undefined, notebookPages(result.metadata))).toBe(id)
+    expect(result.cells[0].value).toBe('Notes')
+  }
+)

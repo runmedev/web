@@ -1217,11 +1217,10 @@ it('manages page order and cell membership through notebook helpers', async () =
   })
   await notebooks.renamePage({ target, pageId: page.id, name: 'Review' })
   await notebooks.movePage({ target, pageId: page.id, beforePageId: main.id })
-  expect((await notebooks.listPages({ target })).pages[0]).toEqual({
-    id: page.id,
-    name: 'Review',
-    cellRefIds: [first.refId, added.cell.refId],
-  })
+  expect((await notebooks.listPages({ target })).pages).toEqual([
+    { id: page.id, name: 'Review', cellRefIds: [added.cell.refId] },
+    { ...main, cellRefIds: [first.refId] },
+  ])
   await notebooks.moveCellToPage({
     target,
     refId: first.refId,

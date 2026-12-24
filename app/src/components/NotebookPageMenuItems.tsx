@@ -1,15 +1,14 @@
 import { ContextMenu, DropdownMenu } from '@radix-ui/themes'
 import type { NotebookData } from '../lib/notebookData'
 import {
-  pagePositionKey,
-  pagePosition,
+  movePageProperties,
   pageDeletedKey,
   type NotebookPage,
 } from '../lib/notebookPages'
 
 /** Allocate a position between the target's neighbors in the shared page order. */
 export function moveNotebookPage(
-  data: Pick<NotebookData, 'setMetadataProperty'>,
+  data: Pick<NotebookData, 'setMetadataProperty' | 'setMetadataProperties'>,
   pages: NotebookPage[],
   id: string,
   target: string,
@@ -20,9 +19,8 @@ export function moveNotebookPage(
   const index = rest.findIndex((p) => p.id === target)
   if (index < 0) return
   const at = index + Number(after)
-  data.setMetadataProperty(
-    pagePositionKey(id),
-    pagePosition(rest[at - 1], rest[at])
+  data.setMetadataProperties(
+    movePageProperties(pages, id, rest[at - 1], rest[at])
   )
 }
 
@@ -37,7 +35,7 @@ export function NotebookPageMenuItems({
   contextMenu?: boolean
   pages: NotebookPage[]
   id: string
-  data: Pick<NotebookData, 'setMetadataProperty'>
+  data: Pick<NotebookData, 'setMetadataProperty' | 'setMetadataProperties'>
   rename: () => void
 }) {
   const Item = contextMenu ? ContextMenu.Item : DropdownMenu.Item
