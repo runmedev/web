@@ -4,7 +4,10 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { driveLinkCoordinator } from '../../lib/driveLinkCoordinator'
 import { getNotebookDataController } from '../../lib/notebookDataController'
 import { appState } from '../../lib/runtime/AppState'
-import { openLinkedNotebookPage } from '../../lib/openLinkedNotebookPage'
+import {
+  navigateNotebookFragment,
+  openLinkedNotebookPage,
+} from '../../lib/openLinkedNotebookPage'
 import {
   normalizeNotebookReferenceUri,
   parsePastedNotebookReference,
@@ -23,12 +26,21 @@ import {
 } from '../../lib/explorerNotebookSearch'
 
 async function openLink(text: string) {
-  const { notebookUri: uri, pageId } = parsePastedNotebookReference(text)
+  const {
+    notebookUri: uri,
+    pageId,
+    cellRefId,
+  } = parsePastedNotebookReference(text)
   if (uri.startsWith('local://file/') || uri.startsWith('fs://')) {
-    if (pageId) {
+    if (pageId || cellRefId) {
       const localUri = await appState.loadNotebook(uri)
-      openLinkedNotebookPage(localUri, pageId)
-    } else await appState.openNotebook(uri)
+      if (pageId) openLinkedNotebookPage(localUri, pageId)
+      else await appState.focusNotebook(localUri)
+      navigateNotebookFragment(localUri, pageId, cellRefId)
+    } else {
+      await appState.openNotebook(uri)
+      navigateNotebookFragment(uri)
+    }
     return
   }
   if (isDriveItemUri(uri)) {
@@ -48,10 +60,14 @@ async function openLink(text: string) {
         if (existing) {
           await appState.focusNotebook(existing.uri)
           openLinkedNotebookPage(existing.uri, pageId)
+          navigateNotebookFragment(existing.uri, pageId, cellRefId)
           return
         }
       }
-      await driveLinkCoordinator.enqueue(remoteUri, 'manual', { pageId })
+      await driveLinkCoordinator.enqueue(remoteUri, 'manual', {
+        pageId,
+        cellRefId: cellRefId ?? null,
+      })
       return
     }
   }
@@ -123,8 +139,10 @@ function LinkForm({ onOpen }: { onOpen: () => void }) {
     if (busy || (!uri && searching)) return
     setBusy(true)
     try {
-      if (uri) await appState.openNotebook(uri)
-      else await openLink(text)
+      if (uri) {
+        await appState.openNotebook(uri)
+        navigateNotebookFragment(uri)
+      } else await openLink(text)
       if (formRef.current?.isConnected) onOpen()
     } catch (err) {
       setError(

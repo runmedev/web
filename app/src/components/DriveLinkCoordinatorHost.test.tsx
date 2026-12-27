@@ -101,6 +101,31 @@ describe("DriveLinkCoordinatorHost", () => {
     mocks.store.updateFolder.mockReset();
   });
 
+  it("applies a reviewed cell target to the resolved mirror only on focus", async () => {
+    const localUri = "local://file/report";
+    mocks.openNotebook.mockResolvedValue({ localUri, entry: { name: "Report" } });
+    render(
+      <MemoryRouter>
+        <DriveLinkCoordinatorHost />
+      </MemoryRouter>,
+    );
+    const { openNotebook } = mocks.configure.mock.calls[0][0];
+    window.history.replaceState(null, "", "/#cell=previous");
+    try {
+      await openNotebook(localUri, { focus: false, cellRefId: "new" });
+      expect(window.location.hash).toBe("#cell=previous");
+      await openNotebook(localUri, { focus: true, cellRefId: "new" });
+      expect(window.history.state.runmeCellLink).toEqual({
+        uri: localUri,
+        hash: "#cell=new",
+      });
+      await openNotebook(localUri, { focus: true, cellRefId: null });
+      expect(window.location.hash).toBe("");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it("rechecks URL drive-link intents when the router location changes", async () => {
     const firstUrl =
       "/?doc=https%3A%2F%2Fdrive.google.com%2Ffile%2Fd%2Ffile123%2Fview";

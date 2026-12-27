@@ -36,7 +36,8 @@ function escapeMarkdownLinkText(text: string): string {
 
 export function buildNotebookShareUrl(
   remoteUri: string,
-  pageId?: string
+  pageId?: string,
+  cellRefId?: string
 ): string {
   const trimmed = remoteUri.trim()
   if (!trimmed) {
@@ -46,6 +47,7 @@ export function buildNotebookShareUrl(
   const url = getShareBaseUrl()
   url.searchParams.set('doc', trimmed)
   if (pageId) url.searchParams.set('page', pageId)
+  if (cellRefId) url.hash = buildNotebookCellFragment(cellRefId)
   return url.toString()
 }
 
@@ -165,10 +167,11 @@ export function parseNotebookShareLink(
 export function buildNotebookMarkdownLink(
   name: string,
   remoteUri: string,
-  pageId?: string
+  pageId?: string,
+  cellRefId?: string
 ): string {
   const linkText = escapeMarkdownLinkText(getNotebookLinkText(name))
-  return `[${linkText}](${buildNotebookShareUrl(remoteUri, pageId)})`
+  return `[${linkText}](${buildNotebookShareUrl(remoteUri, pageId, cellRefId)})`
 }
 
 export function buildNotebookCellMarkdownLink(
@@ -328,6 +331,7 @@ function unwrapNotebookReference(reference: string): string {
 export function parsePastedNotebookReference(reference: string): {
   notebookUri: string
   pageId?: string
+  cellRefId?: string
 } {
   const trimmed = unwrapNotebookReference(reference)
   if (!trimmed) {
@@ -338,9 +342,11 @@ export function parsePastedNotebookReference(reference: string): {
     const url = new URL(trimmed)
     const doc = url.searchParams.get('doc')?.trim()
     if (doc) {
+      const cellRefId = parseNotebookCellFragment(url.hash)
       return {
         notebookUri: doc,
         pageId: url.searchParams.get('page') || undefined,
+        ...(cellRefId ? { cellRefId } : {}),
       }
     }
   } catch {

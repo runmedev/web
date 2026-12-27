@@ -394,6 +394,7 @@ describe("driveLinkCoordinator intent storage", () => {
 
     await driveLinkCoordinator.enqueue(remoteUri, "manual", {
       pageId: "review",
+      cellRefId: "row-2",
     });
     const intent = driveLinkCoordinator.getSnapshot().intents[0];
     expect(intent?.status).toBe("awaiting_review");
@@ -404,6 +405,7 @@ describe("driveLinkCoordinator intent storage", () => {
     expect(deps.openNotebook).toHaveBeenCalledWith("local://file/file123", {
       focus: true,
       pageId: "review",
+      cellRefId: "row-2",
     });
     expect(driveLinkCoordinator.getSnapshot().intents).toEqual([]);
     const { loadSharedNotebookTrustRecords } = await import(

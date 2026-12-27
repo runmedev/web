@@ -1,9 +1,19 @@
 import { useCompactLayout } from '../../lib/compactLayout'
 import { isAgentDocumentUri } from '../../lib/agentFeed/conversations'
 import { CellPageMove, CellPageMoveContext } from './CellPageMove'
-import { openLinkedNotebookPage } from '../../lib/openLinkedNotebookPage'
+import {
+  bindNotebookFragment,
+  cellLinkTargetFromHistory,
+  navigateNotebookFragment,
+  openLinkedNotebookPage,
+} from '../../lib/openLinkedNotebookPage'
 import { NotebookPageTabMenu } from './NotebookPageTabMenu'
-import { CELL_PAGE, notebookPages, resolvePage } from '../../lib/notebookPages'
+import {
+  CELL_PAGE,
+  notebookPages,
+  resolvePage,
+  viewPage,
+} from '../../lib/notebookPages'
 import {
   notebookPageUri,
   parseNotebookPageUri,
@@ -1112,42 +1122,23 @@ export function Action({
 
       void (async () => {
         try {
-          let localUri: string
-          if (isLocalNotebook) {
-            const result = await openNotebook(target.notebookUri)
-            localUri = result.localUri
-            showDocument(result.localUri, {
-              title: result.entry.name,
+          if (!isLocalNotebook) {
+            // The host applies the latest target after import or trust review.
+            await driveLinkCoordinator.enqueue(target.notebookUri, 'manual', {
+              pageId: target.pageId,
+              cellRefId: target.cellRefId,
             })
-            setCurrentDoc(result.localUri)
-            openLinkedNotebookPage(result.localUri, target.pageId)
-          } else {
-            const result = await driveLinkCoordinator.openWithStatus(
-              target.notebookUri,
-              'manual',
-              { pageId: target.pageId }
-            )
-            if (result.status !== 'opened' || !result.localUri) return
-            localUri = result.localUri
+            return
           }
-
-          const nextUrl = new URL(window.location.href)
-          nextUrl.hash = target.cellRefId
-            ? `cell=${encodeURIComponent(target.cellRefId)}`
-            : ''
-          // React may still have the source tab selected when popstate fires.
-          // Keep the destination with this history entry, including on Back.
-          const uri = target.pageId
-            ? notebookPageUri(localUri, target.pageId)
-            : localUri
-          window.history.pushState(
+          const result = await openNotebook(target.notebookUri)
+          showDocument(result.localUri, { title: result.entry.name })
+          setCurrentDoc(result.localUri)
+          openLinkedNotebookPage(result.localUri, target.pageId)
+          navigateNotebookFragment(
+            result.localUri,
+            target.pageId,
             target.cellRefId
-              ? { runmeCellLink: { uri, hash: nextUrl.hash } }
-              : null,
-            '',
-            `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`
           )
-          window.dispatchEvent(new PopStateEvent('popstate'))
         } catch (error) {
           appLogger.error('Failed to open rendered Markdown notebook link', {
             attrs: {
@@ -2561,10 +2552,15 @@ function NotebookTabContent({
     : undefined
   // A page tab always renders its own page. An unscoped notebook link can
   // select a cell on any page, including before that page has mounted.
-  const currentPage = resolvePage(
-    initialPage ?? (linkedCell ? linkedCell.metadata[CELL_PAGE] : pages[0]?.id),
-    pages
-  )
+  const currentPage = viewPage(pages, initialPage, linkedCell)
+  // The notebook tab reuses its viewport when a different page becomes
+  // first. Reset before the cell-link effect scrolls to a specific target.
+  useLayoutEffect(() => {
+    const viewport = notebookRootRef.current?.querySelector<HTMLElement>(
+      '.notebook-scroll-area > .rt-ScrollAreaViewport'
+    )
+    if (viewport) viewport.scrollTop = 0
+  }, [currentPage])
   const moveDestinations = readOnly
     ? []
     : pages.filter((page) => page.id !== currentPage)
@@ -4816,15 +4812,6 @@ function renderWorkspaceDocument({
   return <UnknownDocumentTab uri={document.uri} />
 }
 
-/** A fragment alone cannot identify its notebook after a tab switch. */
-function cellLinkTargetFromHistory(): string | null {
-  if (typeof window === 'undefined') return null
-  const target = window.history.state?.runmeCellLink
-  return target?.hash === window.location.hash && typeof target.uri === 'string'
-    ? target.uri
-    : null
-}
-
 export default function Actions() {
   const {
     useWorkspaceDocuments,
@@ -4995,13 +4982,7 @@ export default function Actions() {
     }
     // URL initialization consumes doc/page. Retain the resolved local tab so
     // reload and Back cannot reinterpret the remaining hash in another tab.
-    window.history.replaceState(
-      {
-        ...window.history.state,
-        runmeCellLink: { uri: targetDocUri, hash: window.location.hash },
-      },
-      ''
-    )
+    bindNotebookFragment(targetDocUri)
     setDeepLinkTargetDocUri(targetDocUri)
   }, [
     currentDocIsOpen,
@@ -5201,6 +5182,7 @@ export default function Actions() {
     (uri: string) => {
       if (uri === DRIVE_LINK_STATUS_TAB_URI)
         dismissedDriveStatus.current = driveLinkSnapshot
+      if (cellLinkTargetFromHistory() === uri) navigateNotebookFragment(uri)
       closeWorkspaceDocument(uri)
     },
     [closeWorkspaceDocument, driveLinkSnapshot]

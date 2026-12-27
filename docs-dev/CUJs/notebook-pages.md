@@ -12,6 +12,13 @@
 2. Right-click the Investigation page tab and choose **Copy link to page**. Rename and reorder the page. Paste the original URL into **Open notebook** and verify it opens the renamed page.
 3. Remove the linked page and reopen its link. Use **Open first page** to return to the remaining content.
 
+## Reopen a reordered notebook
+
+1. In a test notebook, alternate between Notes and Summary while adding two cells to each. Copy a cell link from Notes. Scroll down in the notebook tab, then move Summary to the top of the Outline.
+2. Check that the notebook tab starts at the top of Summary and shows only its two cells. Reload the bare document link and verify the same result.
+3. Paste the Notes cell link in **Open notebook**. Confirm the Outline marks Notes and the editor scrolls to the linked cell. Open the Summary page tab and check that only Summary cells appear.
+4. Close the notebook tab and reopen its bare link. Confirm Summary appears first. Compare the original cell IDs and outputs with the saved notebook and verify the copied link still works.
+
 ## Arrange and close workspace tabs
 
 1. Open a notebook and two of its pages. Drag a page title onto the left half of the notebook tab, then onto the right half of another page tab. Verify the insertion marker and resulting order. Reload and verify the tab order. The page order in the Outline stays the same.

@@ -29,6 +29,11 @@ export type DriveLinkIntentStatus =
 
 export type DriveLinkIntentAction = "open_shared_file" | "mount_shared_folder";
 
+/** Carry manual cell targets through authentication and trust review. */
+export type DriveLinkNavigation = Partial<
+  Pick<DriveLinkIntent, "focus" | "pageId" | "cellRefId">
+>;
+
 export interface DriveLinkIntent {
   id: string;
   remoteUri: string;
@@ -37,6 +42,8 @@ export interface DriveLinkIntent {
   /** Whether the imported notebook should become the visible document. */
   focus: boolean;
   pageId?: string;
+  // A pasted bare link clears a previous target. URL opens own their hash.
+  cellRefId?: string | null;
   status: DriveLinkIntentStatus;
   createdAt: string;
   updatedAt: string;
@@ -84,7 +91,7 @@ type DriveLinkCoordinatorDeps = {
   getWorkspaceItems: () => string[];
   openNotebook: (
     localUri: string,
-    options?: { focus?: boolean; pageId?: string },
+    options?: DriveLinkNavigation,
   ) => Promise<void> | void;
 };
 
@@ -317,7 +324,7 @@ class DriveLinkCoordinatorRuntime {
   async enqueue(
     remoteUri: string,
     source: "url" | "manual" = "manual",
-    options: { focus?: boolean; pageId?: string } = {},
+    options: DriveLinkNavigation = {},
   ): Promise<void> {
     await this.openWithStatus(remoteUri, source, options);
   }
@@ -325,7 +332,7 @@ class DriveLinkCoordinatorRuntime {
   async openWithStatus(
     remoteUri: string,
     source: "url" | "manual" = "manual",
-    options: { focus?: boolean; pageId?: string } = {},
+    options: DriveLinkNavigation = {},
   ): Promise<DriveLinkDiagnostic> {
     const action = this.resolveAction(remoteUri);
     const focus = options.focus !== false;
@@ -333,8 +340,17 @@ class DriveLinkCoordinatorRuntime {
       (intent) => intent.remoteUri === remoteUri && intent.action === action,
     );
     if (existing) {
-      if (focus && (!existing.focus || existing.pageId !== options.pageId)) {
-        this.updateIntent(existing.id, { focus: true, pageId: options.pageId });
+      if (
+        focus &&
+        (!existing.focus ||
+          existing.pageId !== options.pageId ||
+          existing.cellRefId !== options.cellRefId)
+      ) {
+        this.updateIntent(existing.id, {
+          focus: true,
+          pageId: options.pageId,
+          cellRefId: options.cellRefId,
+        });
       }
       if (
         existing.status === "failed" ||
@@ -362,6 +378,7 @@ class DriveLinkCoordinatorRuntime {
         source,
         focus,
         pageId: options.pageId,
+        cellRefId: options.cellRefId,
         status: "pending",
         createdAt: nowIso(),
         updatedAt: nowIso(),
@@ -671,6 +688,7 @@ class DriveLinkCoordinatorRuntime {
           await deps.openNotebook(localFileUri, {
             focus: navigation.focus,
             pageId: navigation.pageId,
+            cellRefId: navigation.cellRefId,
           });
         }
 

@@ -107,3 +107,16 @@ export function createPageProperties(
   changes[pagePositionKey(id)] = pagePosition(left)
   return { id, changes }
 }
+
+/** A bare notebook opens at the top of the Outline. Only a linked cell
+ * without an assignment needs the stable default for its membership. */
+export function viewPage(
+  pages: NotebookPage[],
+  pageId?: string,
+  linkedCell?: { metadata: Record<string, string> }
+) {
+  return resolvePage(
+    pageId ?? (linkedCell ? linkedCell.metadata[CELL_PAGE] : pages[0]?.id),
+    pages
+  )
+}
