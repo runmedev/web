@@ -386,6 +386,29 @@ describe("driveLinkCoordinator intent storage", () => {
     });
   });
 
+  it("uses the latest destination when a bare open supersedes a link during review", async () => {
+    const remoteUri = "https://drive.google.com/file/d/file123/view";
+    const { driveLinkCoordinator } = await import("./driveLinkCoordinator");
+    const deps = createCoordinatorDeps("partner@external.example");
+    driveLinkCoordinator.configure(deps);
+
+    await driveLinkCoordinator.enqueue(remoteUri, "manual", {
+      pageId: "notes",
+      cellRefId: "row-2",
+    });
+    const [intent] = driveLinkCoordinator.getSnapshot().intents;
+    expect(intent.status).toBe("awaiting_review");
+    await driveLinkCoordinator.enqueue(remoteUri, "manual");
+    await driveLinkCoordinator.trustAndOpen(intent.id);
+
+    expect(deps.openNotebook).toHaveBeenCalledTimes(1);
+    expect(deps.openNotebook).toHaveBeenCalledWith("local://file/file123", {
+      focus: true,
+      pageId: undefined,
+      cellRefId: undefined,
+    });
+  });
+
   it("persists explicit document trust before opening a reviewed notebook", async () => {
     const remoteUri = "https://drive.google.com/file/d/file123/view";
     const { driveLinkCoordinator } = await import("./driveLinkCoordinator");
