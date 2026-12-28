@@ -6,7 +6,7 @@ import {
   notebookPages,
   pageDeletedKey,
   pageNameKey,
-  resolvePage,
+  groupCellsByPage,
 } from '../notebookPages'
 import { showWorkspaceDocument } from '../workspaceDocuments/workspaceDocumentController'
 import { notebookPageUri } from '../workspaceDocuments/workspaceDocumentTypes'
@@ -81,18 +81,13 @@ export function createNotebookPageApi(
   return {
     listPages: async (args: PageTarget) => {
       const data = model(args)
-      const doc = data.getNotebook()
-      const pages = notebookPages(doc.metadata)
-      const records = (pages.length ? pages : [{ id: null, name: 'Main' }]).map(
-        ({ id, name }) => ({ id, name, cellRefIds: [] as string[] })
+      const records = groupCellsByPage(data.getNotebook()).map(
+        ({ id, name, cells }) => ({
+          id,
+          name,
+          cellRefIds: cells.map((cell) => cell.refId),
+        })
       )
-      const byId = new Map(records.map((page) => [page.id, page]))
-      const fallback = resolvePage(undefined, pages)
-      for (const cell of doc.cells) {
-        const id = cell.metadata[CELL_PAGE] || fallback
-        const page = byId.get(id ?? null) ?? records[0]
-        page.cellRefIds.push(cell.refId)
-      }
       return { handle: makeHandle(data), pages: records }
     },
     createPage: async (args: PageTarget & { name: string }) => {

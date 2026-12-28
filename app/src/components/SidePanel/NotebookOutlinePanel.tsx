@@ -15,7 +15,13 @@ import { copyNotebookCellShareUrl } from '../../lib/shareLinks'
 import { showToast } from '../../lib/toast'
 import { useWorkspaceDocumentContext } from '../../contexts/WorkspaceDocumentContext'
 import { NotebookPageTree } from './NotebookPageTree'
-import { CELL_PAGE, notebookPages, resolvePage } from '../../lib/notebookPages'
+import { useLinkedCellId } from '../../lib/openLinkedNotebookPage'
+import {
+  CELL_PAGE,
+  notebookPages,
+  resolvePage,
+  viewPage,
+} from '../../lib/notebookPages'
 import {
   notebookPageUri,
   parseNotebookPageUri,
@@ -70,7 +76,13 @@ export default function NotebookOutlinePanel() {
   const entry = useNotebookList().find((n) => n.uri === notebookUri)
   const metadata = notebookSnapshot?.notebook.metadata
   const pages = useMemo(() => notebookPages(metadata ?? {}), [metadata])
-  const current = resolvePage(view?.pageId ?? pages[0]?.id, pages)
+  const linkedCellId = useLinkedCellId(notebookUri)
+  const linkedCell = linkedCellId
+    ? notebookSnapshot?.notebook.cells.find(
+        (cell) => cell.refId === linkedCellId
+      )
+    : undefined
+  const current = viewPage(pages, view?.pageId, linkedCell)
   const data =
     entry?.readOnly ||
     entry?.releasePending ||

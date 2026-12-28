@@ -255,6 +255,28 @@ describe('createAppJsGlobals notebook reference helpers', () => {
     expect(info.opened).toBe('local://file/opened')
   })
 
+  it('only navigates to a cell on visible opens and clears it on bare focus', async () => {
+    const uri = 'local://file/report'
+    const reference =
+      'https://example.org/?doc=' + encodeURIComponent(uri) + '#cell=row%2F2'
+    const { notebooks } = createAppJsGlobals({
+      runme: createRunme(),
+      openNotebook: async () => uri,
+      focusNotebook: vi.fn(),
+    })
+    const info = await notebooks.open(reference)
+    expect(info.shareUrl).toContain('#cell=row%2F2')
+    expect(info.markdownLink).toContain('#cell=row%2F2)')
+    expect(window.location.hash).toBe('')
+    await notebooks.focus(reference)
+    expect(window.history.state.runmeCellLink).toEqual({
+      uri,
+      hash: '#cell=row%2F2',
+    })
+    await notebooks.focus(uri)
+    expect(window.location.hash).toBe('')
+  })
+
   it('preserves a page reference when sharing and only selects its tab on visible navigation', async () => {
     const uri = 'local://file/mirror'
     const reference = '[Recovery](https://web.runme.dev/?doc=fs%3A%2F%2Fmount%2Fnotes&page=recovery)'
@@ -319,7 +341,7 @@ describe('createAppJsGlobals notebook reference helpers', () => {
     })
   })
 
-  it('focuses an imported Drive reference when showing it', async () => {
+  it('delegates focus to the Drive host without replaying a stale request', async () => {
     const first = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({
       id: 'local://file/imported',
       name: 'Eval Write.json',
@@ -331,7 +353,7 @@ describe('createAppJsGlobals notebook reference helpers', () => {
         })),
       },
     } as any)
-    vi.spyOn(driveLinkCoordinator, 'openWithStatus').mockResolvedValue({
+    const open = vi.spyOn(driveLinkCoordinator, 'openWithStatus').mockResolvedValue({
       status: 'opened',
       localUri: 'local://file/imported',
       code: 'DRIVE_LINK_OPENED',
@@ -348,9 +370,18 @@ describe('createAppJsGlobals notebook reference helpers', () => {
     const remoteUri =
       'https://drive.google.com/file/d/1iTN_c0h93BQS0WnAJiAT88JZHhhmnNRI/view'
 
-    const info = await globals.notebooks.show(remoteUri)
+    const info = await globals.notebooks.show(
+      'https://example.org/?doc=' +
+        encodeURIComponent(remoteUri) +
+        '&page=notes#cell=row'
+    )
 
-    expect(focused).toHaveBeenCalledWith('local://file/imported')
+    expect(open).toHaveBeenCalledWith(remoteUri, 'manual', {
+      focus: true,
+      pageId: 'notes',
+      cellRefId: 'row',
+    })
+    expect(focused).not.toHaveBeenCalled()
     expect(info).toMatchObject({
       opened: 'local://file/imported',
       focused: 'local://file/imported',

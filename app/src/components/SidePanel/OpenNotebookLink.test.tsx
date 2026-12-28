@@ -80,6 +80,7 @@ describe('Open notebook link', () => {
         } else {
           expect(enqueue).toHaveBeenCalledWith(drive, 'manual', {
             pageId: 'recovery',
+            cellRefId: null,
           })
           expect(focus).not.toHaveBeenCalled()
         }
@@ -91,6 +92,41 @@ describe('Open notebook link', () => {
       }
     }
   )
+
+  it('honors a pasted cell target and clears it on a bare reopen', async () => {
+    const uri = 'local://file/report'
+    const open = vi.spyOn(appState, 'openNotebook').mockResolvedValue(undefined)
+    const load = vi.spyOn(appState, 'loadNotebook').mockResolvedValue(uri)
+    const focus = vi
+      .spyOn(appState, 'focusNotebook')
+      .mockResolvedValue(undefined)
+    try {
+      render(
+        <Theme>
+          <OpenNotebookLink />
+        </Theme>
+      )
+      for (const hash of ['#cell=row%2F1', '']) {
+        fireEvent.click(screen.getByRole('button', { name: 'Open notebook' }))
+        fireEvent.change(screen.getByRole('combobox'), {
+          target: {
+            value: 'https://example.org/?doc=' + encodeURIComponent(uri) + hash,
+          },
+        })
+        fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(window.location.hash).toBe(hash)
+        expect(window.history.state?.runmeCellLink?.uri).toBe(
+          hash ? uri : undefined
+        )
+      }
+    } finally {
+      open.mockRestore()
+      load.mockRestore()
+      focus.mockRestore()
+      window.history.replaceState(null, '', '/')
+    }
+  })
 
   it.each(['keyboard', 'click'])(
     'finds names inside collapsed folders and opens the chosen %s match',
@@ -189,6 +225,7 @@ describe('Open notebook link', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(enqueue).toHaveBeenCalledWith(drive, 'manual', {
       pageId: 'recovery',
+      cellRefId: null,
     })
     enqueue.mockRestore()
   })

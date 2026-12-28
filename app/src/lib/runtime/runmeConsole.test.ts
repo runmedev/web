@@ -774,6 +774,38 @@ describe('createNotebooksApi', () => {
     ).toBeUndefined()
   })
 
+  it.each([{ beforeRefId: 'end' }, { index: 0 }])(
+    'preserves batch order before a fixed anchor at %j',
+    async (at) => {
+      const notebook = create(parser_pb.NotebookSchema, {
+        cells: [create(parser_pb.CellSchema, { refId: 'end', value: 'End' })],
+      })
+      const model = new FakeNotebookData('local://one', 'One', notebook)
+      const api = createNotebooksApi({
+        resolveNotebook: () => model,
+        listNotebooks: () => [model],
+      })
+      const updated = await api.update({
+        target: { uri: 'local://one' },
+        operations: [
+          {
+            op: 'insert',
+            at,
+            cells: [
+              { kind: 'markup', value: 'First' },
+              { kind: 'markup', value: 'Second' },
+            ],
+          },
+        ],
+      })
+      expect(updated.notebook.cells.map((cell) => cell.value)).toEqual([
+        'First',
+        'Second',
+        'End',
+      ])
+    }
+  )
+
   it('creates inserted markup cells as markup before applying their spec', async () => {
     const notebook = create(parser_pb.NotebookSchema, { cells: [] })
     const model = new FakeNotebookData('local://one', 'One', notebook)

@@ -7,6 +7,31 @@ import { serializeNotebookToMarkdown } from './serializeNotebookToMarkdown'
 const textEncoder = new TextEncoder()
 
 describe('serializeNotebookToMarkdown', () => {
+  it('follows Outline order without moving the source cells', () => {
+    const notebook = create(parser_pb.NotebookSchema, {
+      metadata: {
+        'runme.dev/pages/defaultPageId': 'notes',
+        'runme.dev/pages/notes/name': 'Notes',
+        'runme.dev/pages/notes/position': '[[0,"a",1]]',
+        'runme.dev/pages/summary/name': 'Summary',
+        'runme.dev/pages/summary/position': '[[-1,"a",2]]',
+      },
+      cells: ['n1', 's1', 'n2', 's2'].map((value) =>
+        create(parser_pb.CellSchema, {
+          refId: value,
+          value,
+          kind: parser_pb.CellKind.MARKUP,
+          languageId: 'markdown',
+          metadata: value.startsWith('s')
+            ? { 'runme.dev/pageId': 'summary' }
+            : {},
+        })
+      ),
+    })
+    expect(serializeNotebookToMarkdown(notebook)).toBe('s1\n\ns2\n\nn1\n\nn2\n')
+    expect(notebook.cells.map((c) => c.refId)).toEqual(['n1', 's1', 'n2', 's2'])
+  })
+
   it('renders markdown cells, code cells, and text outputs', () => {
     const notebook = create(parser_pb.NotebookSchema, {
       cells: [

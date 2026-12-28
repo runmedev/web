@@ -77,7 +77,10 @@ import {
 } from '../markdownImport'
 import { createNotebookDiffRuntimeApi } from '../notebookDiff/runtime'
 import { detectNotebookFileFormat } from '../notebookFormat'
-import { openLinkedNotebookPage } from '../openLinkedNotebookPage'
+import {
+  navigateNotebookFragment,
+  openLinkedNotebookPage,
+} from '../openLinkedNotebookPage'
 import { CELL_PAGE, notebookPages } from '../notebookPages'
 import {
   type OutputReferenceStore,
@@ -137,6 +140,7 @@ type WorkspaceApi = {
 }
 
 type NotebookReferenceInfo = {
+  cellRefId?: string
   pageId?: string
   input?: string
   uri: string
@@ -450,13 +454,19 @@ export function createAppJsGlobals({
     }
     return await appState.loadNotebook(uri)
   }
-  const focusNotebookForRuntime = async (uri: string, pageId?: string) => {
+  const focusNotebookForRuntime = async (
+    uri: string,
+    reference?: NotebookReferenceInfo
+  ) => {
     if (focusNotebook) {
       await focusNotebook(uri)
     } else {
       await appState.focusNotebook(uri)
     }
-    openLinkedNotebookPage(uri, pageId)
+    if (reference) {
+      openLinkedNotebookPage(uri, reference.pageId)
+      navigateNotebookFragment(uri, reference.pageId, reference.cellRefId)
+    }
   }
   const resolveLocalMirrorStore = () => {
     if (!appState.localNotebooks) {
@@ -915,9 +925,11 @@ export function createAppJsGlobals({
     reference?: unknown
   ): Promise<NotebookReferenceInfo> => {
     const input = typeof reference === 'string' ? reference : undefined
-    const { notebookUri: parsedUri, pageId } = parsePastedNotebookReference(
-      resolveReferenceInput(reference)
-    )
+    const {
+      notebookUri: parsedUri,
+      pageId,
+      cellRefId,
+    } = parsePastedNotebookReference(resolveReferenceInput(reference))
     const driveUri = canonicalizeDriveUri(parsedUri)
     const uri = driveUri ?? parsedUri
     const localStore = appState.localNotebooks
@@ -957,14 +969,20 @@ export function createAppJsGlobals({
     return {
       input,
       ...(pageId ? { pageId } : {}),
+      ...(cellRefId ? { cellRefId } : {}),
       uri,
       localUri,
       remoteUri,
       googleDriveUrl:
         remoteUri && isDriveItemUri(remoteUri) ? remoteUri : undefined,
       shareTarget,
-      shareUrl: buildNotebookShareUrl(shareTarget, pageId),
-      markdownLink: buildNotebookMarkdownLink(resolvedTitle, shareTarget, pageId),
+      shareUrl: buildNotebookShareUrl(shareTarget, pageId, cellRefId),
+      markdownLink: buildNotebookMarkdownLink(
+        resolvedTitle,
+        shareTarget,
+        pageId,
+        cellRefId
+      ),
       title: resolvedTitle,
       name: resolvedTitle,
       source:
@@ -989,7 +1007,7 @@ export function createAppJsGlobals({
     ) {
       const opened = await openNotebookForRuntime(info.localUri)
       if (options.focus) {
-        await focusNotebookForRuntime(opened, info.pageId)
+        await focusNotebookForRuntime(opened, info)
       }
       return {
         ...info,
@@ -1004,6 +1022,7 @@ export function createAppJsGlobals({
         'manual',
         {
           focus: options.focus,
+          ...(options.focus ? { cellRefId: info.cellRefId ?? null } : {}),
           ...(options.focus && info.pageId ? { pageId: info.pageId } : {}),
         }
       )
@@ -1014,8 +1033,8 @@ export function createAppJsGlobals({
         throw new Error('This Drive reference did not open a notebook file.')
       }
       const imported = await resolveNotebookReference(reference)
-      if (options.focus)
-        await focusNotebookForRuntime(result.localUri, info.pageId)
+      // DriveLinkCoordinatorHost already applied the latest page and cell.
+      // Replaying the original request here could undo a newer selection.
       return {
         ...imported,
         ...result,
@@ -1035,7 +1054,7 @@ export function createAppJsGlobals({
         `Unable to focus notebook reference ${info.uri}. Call notebooks.open(reference) first and wait for any Drive import to finish.`
       )
     }
-    await focusNotebookForRuntime(info.localUri, info.pageId)
+    await focusNotebookForRuntime(info.localUri, info)
     return {
       ...info,
       focused: info.localUri,

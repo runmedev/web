@@ -2,7 +2,10 @@ import {
   loadProfileNotebookPolicy,
   managedNotebookTrust,
 } from "../lib/sharedNotebookTrust";
-import { openLinkedNotebookPage } from "../lib/openLinkedNotebookPage";
+import {
+  navigateNotebookFragment,
+  openLinkedNotebookPage,
+} from "../lib/openLinkedNotebookPage";
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 
@@ -55,17 +58,22 @@ export function DriveLinkCoordinatorHost() {
       addWorkspaceItem: addItem,
       removeWorkspaceItem: removeItem,
       getWorkspaceItems: getItems,
-      openNotebook: async (
-        localUri: string,
-        options?: { focus?: boolean; pageId?: string },
-      ) => {
+      openNotebook: async (localUri, getNavigation) => {
         const result = await openNotebook(localUri);
-        if (options?.focus !== false) {
+        const options = getNavigation();
+        if (options?.focus) {
           showDocument(result.localUri, {
             title: result.entry.name,
           });
           setCurrentDoc(result.localUri);
-          openLinkedNotebookPage(result.localUri, options?.pageId);
+          openLinkedNotebookPage(result.localUri, options.pageId);
+          if (options.cellRefId !== undefined) {
+            navigateNotebookFragment(
+              result.localUri,
+              options.pageId,
+              options.cellRefId,
+            );
+          }
         }
       },
     });

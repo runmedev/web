@@ -12,9 +12,23 @@
 2. Right-click the Investigation page tab and choose **Copy link to page**. Rename and reorder the page. Paste the original URL into **Open notebook** and verify it opens the renamed page.
 3. Remove the linked page and reopen its link. Use **Open first page** to return to the remaining content.
 
+## Reopen a reordered notebook
+
+1. In a test notebook, alternate between Notes and Summary while adding two cells to each. Copy a cell link from Notes. Scroll down in the notebook tab, then move Summary to the top of the Outline.
+2. Check that the notebook tab starts at the top of Summary and shows only its two cells. Reload the bare document link and verify the same result.
+3. Paste the Notes cell link in **Open notebook**. Confirm the Outline marks Notes and the editor scrolls to the linked cell. Open the Summary page tab and check that only Summary cells appear.
+4. Close the notebook tab and reopen its bare link. Confirm Summary appears first. Compare the original cell IDs and outputs with the saved notebook and verify the copied link still works.
+
 ## Arrange and close workspace tabs
 
 1. Open a notebook and two of its pages. Drag a page title onto the left half of the notebook tab, then onto the right half of another page tab. Verify the insertion marker and resulting order. Reload and verify the tab order. The page order in the Outline stays the same.
 2. Select each tab. Its white surface, including its close button, should meet the document below. Inactive tabs have a short vertical separator.
 3. Right-click a middle tab and choose **Close All Tabs to the Right**. Verify the clicked tab and its left neighbors remain. The command is disabled on the last tab.
 4. Right-click a remaining tab and choose **Close All Tabs**. Reopen the notebook from Explorer and verify its pages and cells are still available.
+
+## Check reading order in generated copies
+
+1. Create a disposable .runme notebook with four Markdown cells in order N1, S1, N2, S2. Name the original page Notes, add Summary, and assign S1 and S2 to Summary.
+2. Move Summary first. Save and reopen. Check that Summary contains S1 then S2 and Notes contains N1 then N2.
+3. Generate a Drive Markdown index and a Colab copy. Both should read S1, S2, N1, N2 after any generated notice. Move Notes first and regenerate. Expect N1, N2, S1, S2.
+4. Compare the cell IDs with `notebooks.listPages({target})` in Outline order. The editable `notebooks.get(target).notebook.cells` array stays in source order N1, S1, N2, S2. Numeric insertions and Runme's Run All use that source order. Colab runs its own copy in exported order, so review cross-page dependencies before running it.

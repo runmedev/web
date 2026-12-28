@@ -45,6 +45,8 @@ import {
   VERSION_INFO_DOCUMENT_URI,
 } from '../../lib/workspaceDocuments/workspaceDocumentTypes'
 import { ActionOutputItems } from './ActionOutputItems'
+import { navigateNotebookFragment } from '../../lib/openLinkedNotebookPage'
+import NotebookOutlinePanel from '../SidePanel/NotebookOutlinePanel'
 import Actions, { Action } from './Actions'
 
 function ThemeWrapper({ children }: { children: ReactNode }) {
@@ -229,6 +231,7 @@ vi.mock('../../contexts/NotebookContext', () => ({
     requestWriteAccess: contextMocks.requestWriteAccess,
     refreshReadOnlyNotebook: contextMocks.refreshReadOnlyNotebook,
     getOpenNotebooks: () => contextMocks.openNotebooks,
+    useNotebookList: () => contextMocks.openNotebooks,
     useNotebookSnapshot: (uri: string) =>
       contextMocks.notebookSnapshots.get(uri) ?? null,
   }),
@@ -366,7 +369,9 @@ vi.mock('@runmedev/renderers', () => ({
   setContext: vi.fn(),
 }))
 
-vi.mock('../../contexts/CellContext', () => ({}))
+vi.mock('../../contexts/CellContext', async () => ({
+  parser_pb: (await import('../../runme/client')).parser_pb,
+}))
 
 // Minimal stub CellData to drive runID changes.
 class StubCellData {
@@ -1811,6 +1816,106 @@ describe('Actions tabs', () => {
         expect.objectContaining({ block: 'center' })
       )
     }
+  })
+
+  it('keeps interleaved cells scoped across reorder, reload, cell links and bare reopen', async () => {
+    const uri = 'local://file/report'
+    const page = 'page://notebook/' + encodeURIComponent(uri) + '/summary'
+    const cells = ['notes', 'summary', 'notes', 'summary'].map((id, index) =>
+      create(parser_pb.CellSchema, {
+        refId: 'row-' + index,
+        kind: parser_pb.CellKind.MARKUP,
+        languageId: 'markdown',
+        value: id + ' ' + index,
+        metadata: { 'runme.dev/pageId': id },
+        outputs: [{ metadata: { label: 'output-' + index } }],
+      })
+    )
+    const original = cells.map((cell) => clone(parser_pb.CellSchema, cell))
+    const data = new Map(
+      cells.map((cell) => [cell.refId, new StubCellData(cell)])
+    )
+    contextMocks.getNotebookData.mockReturnValue({
+      getCell: (id: string) => data.get(id),
+    })
+    const snapshot = (position: number) => {
+      const notebook = create(parser_pb.NotebookSchema, {
+        metadata: {
+          'runme.dev/pages/defaultPageId': 'notes',
+          'runme.dev/pages/notes/name': 'Notes',
+          'runme.dev/pages/notes/position': '[[0,"a",1]]',
+          'runme.dev/pages/summary/name': 'Summary',
+          'runme.dev/pages/summary/position': JSON.stringify([
+            [position, 'b', 1],
+          ]),
+        },
+        cells,
+      })
+      contextMocks.notebookSnapshots.set(uri, { uri, loaded: true, notebook })
+    }
+    contextMocks.currentDoc = uri
+    const tab = { uri, title: 'Report', state: 'loaded' as const }
+    contextMocks.workspaceDocuments = [tab]
+    snapshot(1)
+    const visible = () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[role="tabpanel"][data-state="active"] [data-cell-ref-id]'
+        )
+      ).map((node) => node.dataset.cellRefId)
+    const viewport = () =>
+      document.querySelector<HTMLElement>('.rt-ScrollAreaViewport')!
+    const workspace = () => (
+      <>
+        <Actions />
+        <NotebookOutlinePanel />
+      </>
+    )
+    const current = () =>
+      document.querySelector('#notebook-outline-panel [aria-current="page"]')
+        ?.textContent
+    const view = render(workspace())
+    expect(visible()).toEqual(['row-0', 'row-2'])
+    expect(current()).toContain('Notes')
+    viewport().scrollTop = 350
+    snapshot(-1)
+    view.rerender(workspace())
+    expect(visible()).toEqual(['row-1', 'row-3'])
+    expect(current()).toContain('Summary')
+    expect(viewport().scrollTop).toBe(0)
+    view.unmount()
+
+    window.history.replaceState(null, '', '/?doc=' + encodeURIComponent(uri))
+    const reloaded = render(workspace())
+    expect(visible()).toEqual(['row-1', 'row-3'])
+    expect(current()).toContain('Summary')
+    window.history.replaceState(null, '', '/#cell=row-2')
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(visible()).toEqual(['row-0', 'row-2'])
+    expect(current()).toContain('Notes')
+    expect(
+      vi.mocked(Element.prototype.scrollIntoView).mock.instances
+    ).toContain(document.querySelector('[data-cell-ref-id="row-2"]'))
+    contextMocks.workspaceDocuments = [
+      tab,
+      { uri: page, title: 'Summary', state: 'loaded' },
+    ]
+    contextMocks.currentDoc = page
+    reloaded.rerender(workspace())
+    expect(visible()).toEqual(['row-1', 'row-3'])
+    expect(current()).toContain('Summary')
+    fireEvent.click(screen.getByRole('button', { name: 'Close Report' }))
+    contextMocks.workspaceDocuments = contextMocks.workspaceDocuments.slice(1)
+    reloaded.rerender(workspace())
+    contextMocks.workspaceDocuments = [tab]
+    contextMocks.currentDoc = uri
+    reloaded.rerender(workspace())
+    expect(visible()).toEqual(['row-1', 'row-3'])
+    expect(current()).toContain('Summary')
+    expect(toastMocks.showToast).not.toHaveBeenCalled()
+    expect(cells).toEqual(original)
   })
 
   it('reports a deep link whose cell no longer exists', async () => {
@@ -3270,15 +3375,10 @@ describe('Action component', () => {
     const localUri = 'local://file/imported'
     const page = 'page://notebook/' + encodeURIComponent(localUri) + '/review'
     const open = vi
-      .spyOn(driveLinkCoordinator, 'openWithStatus')
-      .mockResolvedValue({
-        status: 'opened',
-        code: 'DRIVE_LINK_OPENED',
-        intentId: 'intent',
-        fileId: 'file123',
-        stage: 'open',
-        message: 'Imported',
-        localUri,
+      .spyOn(driveLinkCoordinator, 'enqueue')
+      .mockImplementation(async (_, __, options) => {
+        // Simulate the host resolving a mirror while React still shows the source.
+        navigateNotebookFragment(localUri, options?.pageId, options?.cellRefId)
       })
     const cell = create(parser_pb.CellSchema, {
       refId: 'markdown-drive-link',
@@ -3314,6 +3414,7 @@ describe('Action component', () => {
       await waitFor(() => expect(window.location.hash).toBe('#cell=target'))
       expect(open).toHaveBeenCalledWith(targetUri, 'manual', {
         pageId: 'review',
+        cellRefId: 'target',
       })
       expect(contextMocks.openNotebook).not.toHaveBeenCalled()
       expect(toastMocks.showToast).not.toHaveBeenCalled()
