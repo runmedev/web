@@ -546,8 +546,8 @@ function insertCells(
 
   try {
     if (location.beforeRefId) {
-      for (let i = specs.length - 1; i >= 0; i -= 1) {
-        const spec = specs[i]!
+      // Each insertion advances the same anchor past the new cell.
+      for (const spec of specs) {
         const inserted = addCellBeforeForSpec(
           notebook,
           location.beforeRefId,
