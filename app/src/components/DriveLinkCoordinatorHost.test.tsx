@@ -112,14 +112,17 @@ describe("DriveLinkCoordinatorHost", () => {
     const { openNotebook } = mocks.configure.mock.calls[0][0];
     window.history.replaceState(null, "", "/#cell=previous");
     try {
-      await openNotebook(localUri, { focus: false, cellRefId: "new" });
+      await openNotebook(localUri, () => ({ focus: false, cellRefId: "new" }));
       expect(window.location.hash).toBe("#cell=previous");
-      await openNotebook(localUri, { focus: true, cellRefId: "new" });
+      let cellRefId = "old";
+      const opening = openNotebook(localUri, () => ({ focus: true, cellRefId }));
+      cellRefId = "new";
+      await opening;
       expect(window.history.state.runmeCellLink).toEqual({
         uri: localUri,
         hash: "#cell=new",
       });
-      await openNotebook(localUri, { focus: true, cellRefId: null });
+      await openNotebook(localUri, () => ({ focus: true, cellRefId: null }));
       expect(window.location.hash).toBe("");
     } finally {
       window.history.replaceState(null, "", "/");

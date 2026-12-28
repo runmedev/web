@@ -15,10 +15,7 @@ import { useWorkspace } from "../contexts/WorkspaceContext";
 import { useCurrentDoc } from "../contexts/CurrentDocContext";
 import { useNotebookContext } from "../contexts/NotebookContext";
 import { useWorkspaceDocumentContext } from "../contexts/WorkspaceDocumentContext";
-import {
-  driveLinkCoordinator,
-  type DriveLinkNavigation,
-} from "../lib/driveLinkCoordinator";
+import { driveLinkCoordinator } from "../lib/driveLinkCoordinator";
 import { fetchSharedNotebookPreflight } from "../storage/drive";
 
 export function DriveLinkCoordinatorHost() {
@@ -61,18 +58,16 @@ export function DriveLinkCoordinatorHost() {
       addWorkspaceItem: addItem,
       removeWorkspaceItem: removeItem,
       getWorkspaceItems: getItems,
-      openNotebook: async (
-        localUri: string,
-        options?: DriveLinkNavigation,
-      ) => {
+      openNotebook: async (localUri, getNavigation) => {
         const result = await openNotebook(localUri);
-        if (options?.focus !== false) {
+        const options = getNavigation();
+        if (options?.focus) {
           showDocument(result.localUri, {
             title: result.entry.name,
           });
           setCurrentDoc(result.localUri);
-          openLinkedNotebookPage(result.localUri, options?.pageId);
-          if (options?.cellRefId !== undefined) {
+          openLinkedNotebookPage(result.localUri, options.pageId);
+          if (options.cellRefId !== undefined) {
             navigateNotebookFragment(
               result.localUri,
               options.pageId,

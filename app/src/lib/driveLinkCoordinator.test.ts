@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NotebookStoreItemType } from "../storage/notebook";
 import {
+  type DriveLinkNavigation,
   isDriveAuthError,
   isDriveMissingOrAccessDeniedError,
 } from "./driveLinkCoordinator";
@@ -46,7 +47,9 @@ function createPreflight(ownerEmail = "owner@acme.example") {
 }
 
 function createCoordinatorDeps(ownerEmail = "owner@acme.example") {
+  const navigate = vi.fn();
   return {
+    navigate,
     ensureAccessToken: vi.fn(async () => "token"),
     getEffectivePrincipal: vi.fn(() => "viewer@acme.example"),
     fetchPreflight: vi.fn(async () => createPreflight(ownerEmail)),
@@ -55,7 +58,13 @@ function createCoordinatorDeps(ownerEmail = "owner@acme.example") {
     addWorkspaceItem: vi.fn(),
     removeWorkspaceItem: vi.fn(),
     getWorkspaceItems: vi.fn(() => [] as string[]),
-    openNotebook: vi.fn(async () => undefined),
+    openNotebook: vi.fn(async (
+      uri: string,
+      getNavigation: () => DriveLinkNavigation | undefined,
+    ) => {
+      const { focus, pageId, cellRefId } = getNavigation() ?? {};
+      navigate(uri, { focus, pageId, cellRefId });
+    }),
   };
 }
 
@@ -218,7 +227,7 @@ describe("driveLinkCoordinator intent storage", () => {
         },
       }),
     );
-    expect(deps.openNotebook).toHaveBeenCalledWith("local://file/file123", {
+    expect(deps.navigate).toHaveBeenCalledWith("local://file/file123", {
       focus: true,
     });
     expect(driveLinkCoordinator.getSnapshot().intents).toEqual([]);
@@ -243,7 +252,7 @@ describe("driveLinkCoordinator intent storage", () => {
 
     await driveLinkCoordinator.enqueue(remoteUri, "manual", { focus: false });
 
-    expect(deps.openNotebook).toHaveBeenCalledWith("local://file/file123", {
+    expect(deps.navigate).toHaveBeenCalledWith("local://file/file123", {
       focus: false,
     });
   });
@@ -386,6 +395,32 @@ describe("driveLinkCoordinator intent storage", () => {
     });
   });
 
+  it("resolves a second link that arrives while opening the local mirror", async () => {
+    const remoteUri = "https://drive.google.com/file/d/file123/view";
+    const { driveLinkCoordinator } = await import("./driveLinkCoordinator");
+    const deps = createCoordinatorDeps();
+    let destination: DriveLinkNavigation | undefined;
+    driveLinkCoordinator.configure({
+      ...deps,
+      openNotebook: async (_, getNavigation) => {
+        await driveLinkCoordinator.enqueue(remoteUri, "manual", {
+          cellRefId: "new",
+        });
+        destination = getNavigation();
+      },
+    });
+    await driveLinkCoordinator.enqueue(remoteUri, "manual", {
+      pageId: "notes",
+      cellRefId: "old",
+    });
+    expect(destination).toMatchObject({
+      focus: true,
+      pageId: undefined,
+      cellRefId: "new",
+    });
+    expect(deps.importFile).toHaveBeenCalledTimes(1);
+  });
+
   it("uses the latest destination when a bare open supersedes a link during review", async () => {
     const remoteUri = "https://drive.google.com/file/d/file123/view";
     const { driveLinkCoordinator } = await import("./driveLinkCoordinator");
@@ -402,7 +437,7 @@ describe("driveLinkCoordinator intent storage", () => {
     await driveLinkCoordinator.trustAndOpen(intent.id);
 
     expect(deps.openNotebook).toHaveBeenCalledTimes(1);
-    expect(deps.openNotebook).toHaveBeenCalledWith("local://file/file123", {
+    expect(deps.navigate).toHaveBeenCalledWith("local://file/file123", {
       focus: true,
       pageId: undefined,
       cellRefId: undefined,
@@ -425,7 +460,7 @@ describe("driveLinkCoordinator intent storage", () => {
     await driveLinkCoordinator.trustAndOpen(intent.id);
 
     expect(deps.importFile).toHaveBeenCalledTimes(1);
-    expect(deps.openNotebook).toHaveBeenCalledWith("local://file/file123", {
+    expect(deps.navigate).toHaveBeenCalledWith("local://file/file123", {
       focus: true,
       pageId: "review",
       cellRefId: "row-2",
@@ -523,7 +558,7 @@ describe("deployment trust on shared links", () => {
           },
         }),
       );
-      expect(deps.openNotebook).toHaveBeenCalledWith("local://file/file123", {
+      expect(deps.navigate).toHaveBeenCalledWith("local://file/file123", {
         focus: true,
         pageId: "health",
       });

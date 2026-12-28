@@ -91,7 +91,7 @@ type DriveLinkCoordinatorDeps = {
   getWorkspaceItems: () => string[];
   openNotebook: (
     localUri: string,
-    options?: DriveLinkNavigation,
+    getNavigation: () => DriveLinkNavigation | undefined,
   ) => Promise<void> | void;
 };
 
@@ -682,14 +682,11 @@ class DriveLinkCoordinatorRuntime {
         stage = "open";
         this.updateIntent(intentId, { stage });
         deps.removeWorkspaceItem(intent.remoteUri);
-        // A second link to this file may have selected a different page during import.
-        const navigation = this.intents.find((item) => item.id === intentId);
-        if (navigation) {
-          await deps.openNotebook(localFileUri, {
-            focus: navigation.focus,
-            pageId: navigation.pageId,
-            cellRefId: navigation.cellRefId,
-          });
+        // A newer link can arrive during import or while the mirror loads.
+        const getNavigation = () =>
+          this.intents.find((item) => item.id === intentId);
+        if (getNavigation()) {
+          await deps.openNotebook(localFileUri, getNavigation);
         }
 
         if (trustDecision.basis && trustDecision.effectivePrincipal) {
