@@ -751,7 +751,7 @@ export function createNotebooksApi({
       return 'notebooks.list(query?: { openOnly?: boolean; uriPrefix?: string; nameContains?: string; limit?: number }): Promise<NotebookSummary[]>'
     }
     if (topic === 'get') {
-      return 'notebooks.get(target?: { uri } | { handle: { uri, revision } }): Promise<NotebookDocument>. When target is omitted, returns the current notebook selected in the UI.'
+      return 'notebooks.get(target?: { uri } | { handle: { uri, revision } }): Promise<NotebookDocument>. When target is omitted, returns the current notebook selected in the UI. Cells use source order for numeric edits. For reading order use notebooks.listPages({target}) and follow each page’s cellRefIds.'
     }
     if (topic === 'update') {
       return 'notebooks.update({ target, expectedRevision?, operations: NotebookMutation[], grade?: boolean }): Promise<NotebookDocument & { grading? }>. target is required. grade:true opts into content-only per-cell OpenAI predictions after persistence; grading has before/after handles and cells with status graded/error. Grading never accepts or undoes edits. An error in grading does not mean the update failed: do not repeat the mutation. Handles are content hashes, not CRDT VersionRefs.'
@@ -1110,7 +1110,7 @@ export function createRunmeConsoleApi({
   const help = () =>
     [
       'runme.clear()                  - Clear outputs in the current visible notebook',
-      'runme.runAll()                 - Run all non-empty code cells in the current visible notebook',
+      'runme.runAll()                 - Start non-empty code cells across all pages in source order',
       'runme.rerun()                  - Clear outputs, then run all cells in the current visible notebook',
       'runme.getCurrentNotebook()     - Advanced: return notebook handle for scripting',
       'runme.clearOutputs()           - Alias for runme.clear()',

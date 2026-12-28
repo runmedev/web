@@ -47,6 +47,25 @@ export function notebookPages(
   )
 }
 
+/** Reading order is Outline order, then source order within each page.
+ * Keep the editable array untouched: numeric edits use its positions. */
+export function groupCellsByPage<
+  T extends { metadata: Record<string, string> },
+>(notebook: { metadata: Record<string, string>; cells: T[] }) {
+  const pages = notebookPages(notebook.metadata)
+  const groups = (pages.length ? pages : [{ id: null, name: 'Main' }]).map(
+    ({ id, name }) => ({ id, name, cells: [] as T[] })
+  )
+  const byId = new Map(groups.map((group) => [group.id, group]))
+  const fallback = resolvePage(undefined, pages)
+  for (const cell of notebook.cells) {
+    const id = cell.metadata[CELL_PAGE] || fallback
+    const group = byId.get(id ?? null) ?? groups[0]
+    group.cells.push(cell)
+  }
+  return groups
+}
+
 /** Use a unique allocation site even for concurrent insertions in the same gap. */
 export function pagePosition(
   left?: NotebookPage,

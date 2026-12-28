@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  CELL_PAGE,
   DEFAULT_PAGE,
+  groupCellsByPage,
   createPageProperties,
   movePageProperties,
   notebookPages,
@@ -13,6 +15,26 @@ import {
 } from './notebookPages'
 
 describe('notebook pages', () => {
+  it('groups duplicate names by ID and recovers deleted and unassigned cells', () => {
+    const { changes, id } = createPageProperties([], 'Main')
+    const pages = notebookPages(changes)
+    const metadata = {
+      ...changes,
+      ...movePageProperties(pages, id, undefined, pages[0]),
+    }
+    const cells = ['', 'deleted', id, pages[0].id].map((page) => ({
+      metadata: { [CELL_PAGE]: page },
+    }))
+    const groups = groupCellsByPage({ metadata, cells })
+    expect(groups.map((page) => page.cells)).toEqual([
+      [cells[1], cells[2]],
+      [cells[0], cells[3]],
+    ])
+    expect(groupCellsByPage({ metadata: {}, cells })).toEqual([
+      { id: null, name: 'Main', cells },
+    ])
+  })
+
   it('keeps the original default after renaming and reordering', () => {
     const { id, changes } = createPageProperties([], 'Investigation')
     const main = notebookPages(changes)[0]!.id

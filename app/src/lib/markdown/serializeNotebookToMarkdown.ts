@@ -5,6 +5,7 @@ import {
   linkedResourceMarkdown,
   parseLinkedResource,
 } from '../linkedResource'
+import { groupCellsByPage } from '../notebookPages'
 import { isOutputReferenceCell } from '../outputReference'
 import { isRecoveredOutput } from '../recoveredOutputs'
 
@@ -29,8 +30,8 @@ function normalizeBinaryData(
 export function serializeNotebookToMarkdown(
   notebook: parser_pb.Notebook
 ): string {
-  const parts = notebook.cells
-    .map((cell) => serializeCell(cell))
+  const parts = groupCellsByPage(notebook)
+    .flatMap((page) => page.cells.map(serializeCell))
     .filter((part) => part.trim().length > 0)
 
   if (parts.length === 0) {

@@ -7,6 +7,7 @@ import {
   type DerivedNotebookSource,
 } from './derivedNotebook'
 import { type IpynbNotebook, encodeIpynb } from './ipynb'
+import { groupCellsByPage } from './notebookPages'
 
 /** Export a full materialized snapshot with a notice visible in Colab too. */
 export function encodeDerivedIpynb(
@@ -14,6 +15,7 @@ export function encodeDerivedIpynb(
   source: DerivedNotebookSource
 ): string {
   const copy = clone(parser_pb.NotebookSchema, notebook)
+  copy.cells = groupCellsByPage(copy).flatMap((page) => page.cells)
   delete copy.metadata[AUTO_IPYNB_KEY]
   copy.metadata[DERIVED_NOTEBOOK_KEY] = JSON.stringify(source)
   const result = JSON.parse(encodeIpynb(copy).text) as IpynbNotebook

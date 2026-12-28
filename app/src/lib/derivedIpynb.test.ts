@@ -12,6 +12,41 @@ import {
 import { decodeIpynb } from './ipynb'
 
 describe('derived Colab copy', () => {
+  it('follows Outline order without moving the source cells', () => {
+    const notebook = create(parser_pb.NotebookSchema, {
+      metadata: {
+        'runme.dev/pages/defaultPageId': 'notes',
+        'runme.dev/pages/notes/name': 'Notes',
+        'runme.dev/pages/notes/position': '[[0,"a",1]]',
+        'runme.dev/pages/summary/name': 'Summary',
+        'runme.dev/pages/summary/position': '[[-1,"a",2]]',
+      },
+      cells: ['n1', 's1', 'n2', 's2'].map((value) =>
+        create(parser_pb.CellSchema, {
+          refId: value,
+          value,
+          kind: parser_pb.CellKind.MARKUP,
+          languageId: 'markdown',
+          metadata: value.startsWith('s')
+            ? { 'runme.dev/pageId': 'summary' }
+            : {},
+        })
+      ),
+    })
+    const exported = JSON.parse(
+      encodeDerivedIpynb(notebook, {
+        version: 1,
+        uri: 'https://drive.google.com/file/d/source/view',
+        notebookId: 'source-id',
+        generatedAt: '2026-09-05T00:00:00Z',
+      })
+    )
+    expect(
+      exported.cells.slice(1).map((c: { source: string }) => c.source)
+    ).toEqual(['s1', 's2', 'n1', 'n2'])
+    expect(notebook.cells.map((c) => c.refId)).toEqual(['n1', 's1', 'n2', 's2'])
+  })
+
   it('preserves notebook cells and outputs, adds portable provenance and a notice', () => {
     const notebook = create(parser_pb.NotebookSchema, {
       metadata: { [AUTO_IPYNB_KEY]: 'true' },

@@ -18,6 +18,8 @@ import {
   CELL_PAGE,
   DEFAULT_PAGE,
   createPageProperties,
+  groupCellsByPage,
+  movePageProperties,
   notebookPages,
   pageNameKey,
   pagePosition,
@@ -292,6 +294,38 @@ it('merges page organization separately from source edits in either delivery ord
       'invest'
     )
   }
+})
+
+it('replays a page move without moving cells or creating edits on resave', async () => {
+  const initial = notebook(
+    ['n1', 's1', 'n2', 's2'].map((id) => ({ id, value: id }))
+  )
+  const { id, changes } = createPageProperties([], 'Summary')
+  initial.metadata = changes
+  const pages = notebookPages(changes)
+  initial.cells[1].metadata[CELL_PAGE] = id
+  initial.cells[2].metadata[CELL_PAGE] = pages[0].id
+  initial.cells[3].metadata[CELL_PAGE] = id
+  const seed = await apply(notebook([]), initial, [], 'seed')
+  const moved = cloneNotebook(initial)
+  Object.assign(
+    moved.metadata,
+    movePageProperties(pages, id, undefined, pages[0])
+  )
+  const edits = await apply(initial, moved, seed, 'editor')
+  expect(edits.map((op) => op.kind)).toEqual(['page.set'])
+  const history = [...seed, ...edits]
+  const reopened = materializedLogToNotebook(materializeOperationLog(history))
+  expect(
+    groupCellsByPage(reopened).map((p) => p.cells.map((c) => c.refId))
+  ).toEqual([
+    ['s1', 's2'],
+    ['n1', 'n2'],
+  ])
+  expect(reopened.cells.map((c) => c.refId)).toEqual(['n1', 's1', 'n2', 's2'])
+  expect(
+    await apply(reopened, cloneNotebook(reopened), history, 'writer')
+  ).toEqual([])
 })
 
 it.each([true, false])(

@@ -25,3 +25,10 @@
 2. Select each tab. Its white surface, including its close button, should meet the document below. Inactive tabs have a short vertical separator.
 3. Right-click a middle tab and choose **Close All Tabs to the Right**. Verify the clicked tab and its left neighbors remain. The command is disabled on the last tab.
 4. Right-click a remaining tab and choose **Close All Tabs**. Reopen the notebook from Explorer and verify its pages and cells are still available.
+
+## Check reading order in generated copies
+
+1. Create a disposable .runme notebook with four Markdown cells in order N1, S1, N2, S2. Name the original page Notes, add Summary, and assign S1 and S2 to Summary.
+2. Move Summary first. Save and reopen. Check that Summary contains S1 then S2 and Notes contains N1 then N2.
+3. Generate a Drive Markdown index and a Colab copy. Both should read S1, S2, N1, N2 after any generated notice. Move Notes first and regenerate. Expect N1, N2, S1, S2.
+4. Compare the cell IDs with `notebooks.listPages({target})` in Outline order. The editable `notebooks.get(target).notebook.cells` array stays in source order N1, S1, N2, S2. Numeric insertions and Runme's Run All use that source order. Colab runs its own copy in exported order, so review cross-page dependencies before running it.
